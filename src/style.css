@@ -828,6 +828,67 @@ input[type='range'] {
   display: inline-flex;
 }
 
+.tool-btn.danger-tool {
+  color: var(--danger);
+}
+
+.tool-btn.danger-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+  color: var(--ink-muted);
+}
+
+.selection-fab {
+  position: absolute;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 999px;
+  background: rgba(24, 25, 27, 0.92);
+  backdrop-filter: blur(8px);
+  color: #ffffff;
+  box-shadow: var(--shadow-md);
+  white-space: nowrap;
+}
+
+.fab-label {
+  font: 600 12px var(--font-sans);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font: 600 12px var(--font-sans);
+  cursor: pointer;
+}
+
+.fab-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.fab-btn.danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.fab-btn.danger:hover {
+  background: #a93226;
+}
+
 .inspector-drawer-header {
   display: flex;
   align-items: center;

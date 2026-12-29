@@ -641,9 +641,35 @@ function syncSettingsUI() {
   chkCeiling.checked = s.showCeiling;
 }
 
-// Selection Inspector
-btnDeleteSelected.addEventListener('click', () => {
-  if (store.deleteSelected()) editor2D.render();
+// Selection Inspector & Floating Quick-Action Bar (Delete / Rotate)
+const btnRailDelete = document.getElementById('btn-rail-delete');
+const selectionFab = document.getElementById('selection-fab');
+const fabLabel = document.getElementById('fab-label');
+const btnFabRotate = document.getElementById('btn-fab-rotate');
+const btnFabDelete = document.getElementById('btn-fab-delete');
+
+function deleteCurrentSelection() {
+  if (store.deleteSelected()) {
+    editor2D.render();
+    showToast('Deleted selected item');
+  }
+}
+
+btnDeleteSelected.addEventListener('click', deleteCurrentSelection);
+btnRailDelete.addEventListener('click', deleteCurrentSelection);
+btnFabDelete.addEventListener('click', (e) => {
+  e.stopPropagation();
+  deleteCurrentSelection();
+});
+btnFabRotate.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const sel = store.state.selected;
+  if (!sel || sel.type !== 'furniture') return;
+  const item = store.getFurniture(sel.id);
+  if (!item) return;
+  item.rotation = ((item.rotation || 0) + Math.PI / 2) % (Math.PI * 2);
+  store.emit('geometry');
+  editor2D.render();
 });
 
 function renderSelectionPanel() {
@@ -653,13 +679,25 @@ function renderSelectionPanel() {
   if (!selected) {
     selectionTitle.textContent = 'Selection';
     btnDeleteSelected.classList.add('hidden');
+    btnRailDelete.disabled = true;
+    selectionFab.classList.add('hidden');
     selectionBody.className = 'selection-empty';
     selectionBody.innerHTML =
-      'Select a wall, door, or window to edit dimensions, or switch to <strong>3D Walkthrough</strong> to explore.';
+      'Select a wall, door, window, or furniture piece to edit or delete, or switch to <strong>3D Walkthrough</strong> to explore.';
     return;
   }
 
   btnDeleteSelected.classList.remove('hidden');
+  btnRailDelete.disabled = false;
+  selectionFab.classList.remove('hidden');
+  btnFabRotate.classList.toggle('hidden', selected.type !== 'furniture');
+  if (selected.type === 'wall') fabLabel.textContent = 'Wall';
+  else if (selected.type === 'door') fabLabel.textContent = 'Door';
+  else if (selected.type === 'window') fabLabel.textContent = 'Window';
+  else if (selected.type === 'furniture') {
+    const f = store.getFurniture(selected.id);
+    fabLabel.textContent = f ? f.name : 'Furniture';
+  }
   selectionBody.className = 'prop-grid';
 
   if (selected.type === 'wall') {

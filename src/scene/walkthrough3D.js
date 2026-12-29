@@ -317,7 +317,16 @@ export class Walkthrough3D {
     const rect = this.container.getBoundingClientRect();
     const w = Math.max(1, rect.width);
     const h = Math.max(1, rect.height);
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    // Widen vertical FOV on portrait screens so horizontal view feels natural (~55 deg) instead of zoomed-in
+    if (aspect < 0.85) {
+      const targetHFovRad = THREE.MathUtils.degToRad(58);
+      const vFovRad = 2 * Math.atan(Math.tan(targetHFovRad / 2) / Math.max(0.42, aspect));
+      this.camera.fov = Math.min(92, Math.max(68, THREE.MathUtils.radToDeg(vFovRad)));
+    } else {
+      this.camera.fov = 68;
+    }
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }

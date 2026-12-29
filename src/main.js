@@ -126,6 +126,25 @@ function showToast(msg, duration = 3200) {
   toastTimer = setTimeout(() => toastEl.classList.add('hidden'), duration);
 }
 
+function parseLengthToMeters(raw) {
+  if (!raw || typeof raw !== 'string') return NaN;
+  const s = raw.trim().toLowerCase();
+  if (!s) return NaN;
+  // Feet & inches format: 15' 1", 15'1, 15 ft 1 in
+  const ftIn = s.match(/^(\d+(?:\.\d+)?)\s*(?:'|ft|feet|foot)\s*(?:(\d+(?:\.\d+)?)\s*(?:"|in|inch|inches)?)?$/);
+  if (ftIn) {
+    const feet = parseFloat(ftIn[1]) || 0;
+    const inches = parseFloat(ftIn[2]) || 0;
+    return feet * 0.3048 + inches * 0.0254;
+  }
+  const num = parseFloat(s);
+  if (!Number.isFinite(num)) return NaN;
+  if (/\bmm\b/.test(s)) return num * 0.001;
+  if (/\bcm\b/.test(s)) return num * 0.01;
+  if (/"|\bin\b|\binch/.test(s)) return num * 0.0254;
+  return num;
+}
+
 // Initialize 2D Blueprint Editor
 const editor2D = new BlueprintEditor(blueprintCanvas, store, {
   onStatusChange: (msg) => {
@@ -133,10 +152,10 @@ const editor2D = new BlueprintEditor(blueprintCanvas, store, {
   },
   onCalibrateComplete: (measuredMeters) => {
     const input = window.prompt(
-      `Measured segment is currently ${measuredMeters.toFixed(2)} m.\nEnter the real-world length in meters (e.g. 4.0):`,
+      `Measured segment is currently ${measuredMeters.toFixed(2)} m.\nEnter the real-world length (e.g. 4.6 m, 15' 1", or 460 cm):`,
       measuredMeters.toFixed(2)
     );
-    const target = parseFloat(input);
+    const target = parseLengthToMeters(input);
     if (Number.isFinite(target) && target > 0.1 && target < 200) {
       const factor = target / measuredMeters;
       store.rescaleAll(factor);

@@ -62,12 +62,12 @@ function getProceduralTexture(kind) {
   } else if (kind === 'concrete') {
     ctx.fillStyle = '#B9B7B1';
     ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 4000; i++) {
-      const x = (i * 73) % 512;
-      const y = (i * 197) % 512;
-      const a = (i % 5) * 0.015;
+    for (let i = 0; i < 6000; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const a = 0.015 + Math.random() * 0.025;
       ctx.fillStyle = i % 2 ? `rgba(255,255,255,${a})` : `rgba(40,40,40,${a})`;
-      ctx.fillRect(x, y, 3, 3);
+      ctx.fillRect(x, y, 2, 2);
     }
   } else if (kind === 'brick') {
     ctx.fillStyle = '#CFC8BC';
@@ -83,14 +83,15 @@ function getProceduralTexture(kind) {
       }
     }
   } else {
-    // Subtle architectural plaster
+    // Smooth architectural matte plaster with ultra-fine organic grain
     ctx.fillStyle = '#F2EFE9';
     ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 2500; i++) {
-      const x = (i * 97) % 512;
-      const y = (i * 223) % 512;
-      ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.06)' : 'rgba(130,120,105,0.04)';
-      ctx.fillRect(x, y, 4, 4);
+    for (let i = 0; i < 5000; i++) {
+      const x = Math.random() * 512;
+      const y = Math.random() * 512;
+      const a = 0.01 + Math.random() * 0.02;
+      ctx.fillStyle = i % 2 ? `rgba(255,255,255,${a})` : `rgba(120,112,100,${a})`;
+      ctx.fillRect(x, y, 2, 2);
     }
   }
 

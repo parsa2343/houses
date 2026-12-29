@@ -101,10 +101,47 @@ function getProceduralTexture(kind) {
   return tex;
 }
 
-function createMaterials(settings) {
+const dataUrlTextureCache = new Map();
+const textureLoader = new THREE.TextureLoader();
+
+function getDataUrlTexture(dataUrl, { wrap = true, repeatX = 1, repeatY = 1 } = {}) {
+  let base = dataUrlTextureCache.get(dataUrl);
+  if (!base) {
+    base = textureLoader.load(dataUrl);
+    base.colorSpace = THREE.SRGBColorSpace;
+    dataUrlTextureCache.set(dataUrl, base);
+  }
+  const tex = base.clone();
+  tex.needsUpdate = true;
+  if (wrap) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeatX, repeatY);
+  } else {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  return tex;
+}
+
+function createMaterials(settings, roomPhotos) {
+  const useRoom = Boolean(roomPhotos && roomPhotos.enabled);
+
   // Wall material
   let wallMat;
-  if (settings.wallStyle === 'brick') {
+  if (useRoom && roomPhotos.useTextures && roomPhotos.wallTextureUrl) {
+    const tex = getDataUrlTexture(roomPhotos.wallTextureUrl, { wrap: true, repeatX: 1.5, repeatY: 1.5 });
+    wallMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.86, metalness: 0.02 });
+  } else if (useRoom && roomPhotos.wallColor) {
+    const tex = getProceduralTexture('plaster').clone();
+    tex.needsUpdate = true;
+    wallMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      color: new THREE.Color(roomPhotos.wallColor),
+      roughness: 0.86,
+      metalness: 0.0,
+    });
+  } else if (settings.wallStyle === 'brick') {
     const tex = getProceduralTexture('brick').clone();
     tex.needsUpdate = true;
     tex.repeat.set(1.2, 1.2);
@@ -122,17 +159,37 @@ function createMaterials(settings) {
   }
 
   // Floor material
-  const floorTex = getProceduralTexture(settings.floorStyle || 'oak').clone();
-  floorTex.needsUpdate = true;
-  floorTex.repeat.set(6, 6);
-  const floorMat = new THREE.MeshStandardMaterial({
-    map: floorTex,
-    roughness: settings.floorStyle === 'tile' ? 0.38 : 0.65,
-    metalness: 0.04,
-  });
+  let floorMat;
+  if (useRoom && roomPhotos.useTextures && roomPhotos.floorTextureUrl) {
+    const floorTex = getDataUrlTexture(roomPhotos.floorTextureUrl, { wrap: true, repeatX: 5, repeatY: 5 });
+    floorMat = new THREE.MeshStandardMaterial({
+      map: floorTex,
+      roughness: roomPhotos.floorRoughness ?? 0.62,
+      metalness: 0.04,
+    });
+  } else if (useRoom && roomPhotos.floorColor) {
+    const floorTex = getProceduralTexture(settings.floorStyle || 'oak').clone();
+    floorTex.needsUpdate = true;
+    floorTex.repeat.set(6, 6);
+    floorMat = new THREE.MeshStandardMaterial({
+      map: floorTex,
+      color: new THREE.Color(roomPhotos.floorColor),
+      roughness: roomPhotos.floorRoughness ?? 0.62,
+      metalness: 0.04,
+    });
+  } else {
+    const floorTex = getProceduralTexture(settings.floorStyle || 'oak').clone();
+    floorTex.needsUpdate = true;
+    floorTex.repeat.set(6, 6);
+    floorMat = new THREE.MeshStandardMaterial({
+      map: floorTex,
+      roughness: settings.floorStyle === 'tile' ? 0.38 : 0.65,
+      metalness: 0.04,
+    });
+  }
 
   const ceilingMat = new THREE.MeshStandardMaterial({
-    color: 0xfaf9f6,
+    color: useRoom && roomPhotos.ceilingColor ? new THREE.Color(roomPhotos.ceilingColor) : 0xfaf9f6,
     roughness: 0.92,
     side: THREE.DoubleSide,
   });
@@ -192,8 +249,8 @@ function createMaterials(settings) {
  * Builds the entire 3D house group, collision segments, and interactive door controllers.
  */
 export function buildHouse3D(state) {
-  const { walls, doors, windows, settings } = state;
-  const mats = createMaterials(settings);
+  const { walls, doors, windows, settings, roomPhotos } = state;
+  const mats = createMaterials(settings, roomPhotos);
 
   const root = new THREE.Group();
   root.name = 'HouseModel';
@@ -227,6 +284,15 @@ export function buildHouse3D(state) {
     const dz = wall.y2 - wall.y1;
     const len = Math.hypot(dx, dz);
     if (len < 0.08) continue;
+
+    // Optional per-wall photo texture (e.g., accent wall, cabinetry, artwork)
+    const activeWallMat = wall.photoUrl
+      ? new THREE.MeshStandardMaterial({
+          map: getDataUrlTexture(wall.photoUrl, { wrap: false }),
+          roughness: 0.78,
+          metalness: 0.02,
+        })
+      : mats.wallMat;
 
     const ux = dx / len;
     const uz = dz / len;
@@ -276,7 +342,7 @@ export function buildHouse3D(state) {
       const uMid = (uStart + uEnd) / 2;
       const yMid = (yBottom + yTop) / 2;
       const geo = new THREE.BoxGeometry(segW, segH, depth);
-      const mesh = new THREE.Mesh(geo, material);
+      const mesh = new THREE.Mesh(geo, material === mats.wallMat ? activeWallMat : material);
       mesh.name = name;
       mesh.position.set(wall.x1 + ux * uMid, yMid, wall.y1 + uz * uMid);
       mesh.rotation.y = angleY;

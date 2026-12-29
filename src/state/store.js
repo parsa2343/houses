@@ -42,6 +42,20 @@ export function createDefaultState() {
       minWallMeters: 0.6,
       mergeGapMeters: 0.25,
     },
+    roomPhotos: {
+      enabled: false,
+      useTextures: true,
+      wallColor: null,
+      floorColor: null,
+      ceilingColor: null,
+      wallTextureUrl: null,
+      floorTextureUrl: null,
+      floorRoughness: 0.62,
+      lightWarmth: 0.05,
+      lightBrightness: 1.05,
+      exteriorViewUrl: null,
+      thumbs: [],
+    },
   };
 }
 
@@ -205,6 +219,7 @@ export class Store {
       y2: w.y2,
       thickness: w.thickness ?? this.state.settings.wallThickness,
       height: w.height ?? this.state.settings.wallHeight,
+      photoUrl: w.photoUrl || null,
     }));
     const validWallIds = new Set(this.state.walls.map((w) => w.id));
     this.state.doors = (data.doors || [])

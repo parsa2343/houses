@@ -257,6 +257,13 @@ export class Walkthrough3D {
     }
     this.interiorLights = [];
 
+    if (this.exteriorBackdrop) {
+      this.scene.remove(this.exteriorBackdrop);
+      this.exteriorBackdrop.geometry.dispose();
+      this.exteriorBackdrop.material.dispose();
+      this.exteriorBackdrop = null;
+    }
+
     const built = buildHouse3D(this.store.state);
     this.houseRoot = built.root;
     this.ceilingGroup = built.ceilingGroup;
@@ -265,7 +272,23 @@ export class Walkthrough3D {
     this.bounds = built.bounds;
     this.scene.add(this.houseRoot);
 
-    // Add gentle warm interior fill lights so rooms stay legible even with ceiling on
+    const rp = this.store.state.roomPhotos;
+    // Tune interior lighting color temperature & brightness from uploaded room photos
+    let lightColor = 0xfff4e0;
+    let lightIntensity = 0.78;
+    if (rp && rp.enabled) {
+      const warmth = rp.lightWarmth ?? 0.05;
+      const r = warmth >= 0 ? 1.0 : Math.max(0.84, 1.0 + warmth * 0.8);
+      const g = 0.96 - Math.abs(warmth) * 0.1;
+      const b = warmth >= 0 ? Math.max(0.76, 0.96 - warmth * 0.85) : 1.0;
+      lightColor = new THREE.Color(r, g, b);
+      lightIntensity = 0.75 * (rp.lightBrightness ?? 1.05);
+      this.renderer.toneMappingExposure = Math.max(0.88, Math.min(1.28, 0.96 * (rp.lightBrightness ?? 1.05)));
+    } else {
+      this.renderer.toneMappingExposure = 1.06;
+    }
+
+    // Add gentle interior fill lights so rooms stay legible even with ceiling on
     const { cx, cz, minX, maxX, minZ, maxZ, maxWallH } = this.bounds;
     const spanX = Math.max(2, maxX - minX);
     const spanZ = Math.max(2, maxZ - minZ);
@@ -275,10 +298,29 @@ export class Walkthrough3D {
       [cx + spanX * 0.28, maxWallH - 0.3, cz + spanZ * 0.25],
     ];
     for (const [lx, ly, lz] of lightPositions) {
-      const pt = new THREE.PointLight(0xfff4e0, 0.75, 14, 1.5);
+      const pt = new THREE.PointLight(lightColor, lightIntensity, 15, 1.45);
       pt.position.set(lx, ly, lz);
       this.scene.add(pt);
       this.interiorLights.push(pt);
+    }
+
+    // Optional real exterior window view panorama surrounding the house
+    if (rp && rp.exteriorViewUrl) {
+      const tex = new THREE.TextureLoader().load(rp.exteriorViewUrl);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.repeat.set(3, 1);
+      const radius = Math.max(26, Math.hypot(spanX, spanZ) * 2.2);
+      const cylGeo = new THREE.CylinderGeometry(radius, radius, 26, 48, 1, true);
+      const cylMat = new THREE.MeshBasicMaterial({
+        map: tex,
+        side: THREE.BackSide,
+        fog: false,
+      });
+      this.exteriorBackdrop = new THREE.Mesh(cylGeo, cylMat);
+      this.exteriorBackdrop.name = 'ExteriorWindowView';
+      this.exteriorBackdrop.position.set(cx, 7.5, cz);
+      this.scene.add(this.exteriorBackdrop);
     }
 
     this.applyCameraMode(this.store.state.cameraMode3D, true);

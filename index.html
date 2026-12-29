@@ -297,6 +297,43 @@
               </div>
             </section>
 
+            <!-- Room Photos for Realistic Materials & Lighting -->
+            <section class="panel-section">
+              <div class="section-head">
+                <h2>Room Photos</h2>
+                <button id="btn-reset-photos" class="link-btn danger hidden" type="button">Reset</button>
+              </div>
+
+              <div class="btn-row">
+                <button id="btn-upload-room-photos" class="btn btn-secondary" type="button">
+                  + Room Photos
+                </button>
+                <button id="btn-upload-window-view" class="btn btn-secondary" type="button">
+                  + Window View
+                </button>
+              </div>
+              <input type="file" id="input-room-photos" accept="image/*" multiple hidden />
+              <input type="file" id="input-window-view" accept="image/*" hidden />
+              <input type="file" id="input-wall-photo" accept="image/*" hidden />
+
+              <p class="helper-copy" id="room-photos-hint">
+                Upload photos of your rooms to auto-match real wall, floor, ceiling, and lighting tones in 3D.
+              </p>
+
+              <div id="room-photos-summary" class="sub-panel hidden">
+                <div id="room-photo-thumbs" class="photo-thumbs"></div>
+                <div class="swatch-row">
+                  <div class="swatch-chip"><span id="swatch-wall" class="swatch-dot"></span>Wall</div>
+                  <div class="swatch-chip"><span id="swatch-floor" class="swatch-dot"></span>Floor</div>
+                  <div class="swatch-chip"><span id="swatch-ceiling" class="swatch-dot"></span>Ceiling</div>
+                </div>
+                <label class="toggle-row">
+                  <input type="checkbox" id="chk-photo-textures" checked />
+                  <span>Use Photo Surface Textures</span>
+                </label>
+              </div>
+            </section>
+
             <!-- Selected Object Properties -->
             <section class="panel-section" id="selection-panel">
               <div class="section-head">

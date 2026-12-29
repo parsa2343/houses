@@ -1,6 +1,7 @@
 import './style.css';
 import { store } from './state/store.js';
 import { detectWallsFromImage } from './cv/wallDetector.js';
+import { analyzeRoomPhotos, resizeImageToDataUrl } from './cv/photoAnalyzer.js';
 import { BlueprintEditor } from './editor/blueprintEditor.js';
 import { Walkthrough3D } from './scene/walkthrough3D.js';
 import { exportGLB, exportOBJ, exportBlenderPython, downloadBlob } from './export/exporters.js';
@@ -674,6 +675,10 @@ function renderSelectionPanel() {
         <label>Thickness (m)</label>
         <input type="number" id="prop-wall-t" step="0.02" min="0.08" max="0.6" value="${wall.thickness.toFixed(2)}" />
       </div>
+      <div class="btn-row">
+        <button type="button" id="btn-wall-photo" class="btn btn-secondary">${wall.photoUrl ? 'Change Wall Photo' : '+ Wall Photo'}</button>
+        ${wall.photoUrl ? '<button type="button" id="btn-clear-wall-photo" class="btn btn-secondary">Clear Photo</button>' : ''}
+      </div>
     `;
     document.getElementById('prop-wall-h').addEventListener('change', (e) => {
       wall.height = Math.max(1.5, Math.min(6, Number(e.target.value) || 2.8));
@@ -684,6 +689,18 @@ function renderSelectionPanel() {
       store.emit('geometry');
       editor2D.render();
     });
+    document.getElementById('btn-wall-photo').addEventListener('click', () => {
+      pendingWallPhotoId = wall.id;
+      inputWallPhoto.click();
+    });
+    const clearWallPhotoBtn = document.getElementById('btn-clear-wall-photo');
+    if (clearWallPhotoBtn) {
+      clearWallPhotoBtn.addEventListener('click', () => {
+        wall.photoUrl = null;
+        store.emit('geometry');
+        showToast('Removed wall photo');
+      });
+    }
   } else if (selected.type === 'door') {
     const door = doors.find((d) => d.id === selected.id);
     if (!door) return;
@@ -819,10 +836,151 @@ store.subscribe((_, reason) => {
   }
 });
 
+// Room Photos, Exterior Window View & Per-Wall Photo Controls
+const btnUploadRoomPhotos = document.getElementById('btn-upload-room-photos');
+const btnUploadWindowView = document.getElementById('btn-upload-window-view');
+const btnResetPhotos = document.getElementById('btn-reset-photos');
+const inputRoomPhotos = document.getElementById('input-room-photos');
+const inputWindowView = document.getElementById('input-window-view');
+const inputWallPhoto = document.getElementById('input-wall-photo');
+const roomPhotosHint = document.getElementById('room-photos-hint');
+const roomPhotosSummary = document.getElementById('room-photos-summary');
+const roomPhotoThumbs = document.getElementById('room-photo-thumbs');
+const swatchWall = document.getElementById('swatch-wall');
+const swatchFloor = document.getElementById('swatch-floor');
+const swatchCeiling = document.getElementById('swatch-ceiling');
+const chkPhotoTextures = document.getElementById('chk-photo-textures');
+
+let pendingWallPhotoId = null;
+
+function loadImageFromFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderRoomPhotosUI() {
+  const rp = store.state.roomPhotos;
+  const hasAny = rp.enabled || Boolean(rp.exteriorViewUrl);
+  btnResetPhotos.classList.toggle('hidden', !hasAny);
+  roomPhotosSummary.classList.toggle('hidden', !rp.enabled);
+
+  if (rp.enabled) {
+    swatchWall.style.background = rp.wallColor || '#f2efe9';
+    swatchFloor.style.background = rp.floorColor || '#c9a478';
+    swatchCeiling.style.background = rp.ceilingColor || '#faf9f6';
+    chkPhotoTextures.checked = rp.useTextures;
+    roomPhotoThumbs.innerHTML = rp.thumbs
+      .map((url) => `<img src="${url}" alt="Uploaded room photo" />`)
+      .join('');
+    roomPhotosHint.textContent = rp.exteriorViewUrl
+      ? 'Matched wall, floor, ceiling, lighting & exterior window view.'
+      : 'Matched wall, floor, ceiling & lighting from your room photos.';
+  } else if (rp.exteriorViewUrl) {
+    roomPhotosHint.textContent = 'Exterior window view applied! Add room photos to match interior surfaces.';
+  } else {
+    roomPhotosHint.textContent =
+      'Upload photos of your rooms to auto-match real wall, floor, ceiling, and lighting tones in 3D.';
+  }
+}
+
+btnUploadRoomPhotos.addEventListener('click', () => inputRoomPhotos.click());
+btnUploadWindowView.addEventListener('click', () => inputWindowView.click());
+
+inputRoomPhotos.addEventListener('change', async (e) => {
+  const files = Array.from(e.target.files || []).filter((f) => f.type.startsWith('image/'));
+  e.target.value = '';
+  if (files.length === 0) return;
+
+  try {
+    const images = await Promise.all(files.slice(0, 8).map(loadImageFromFile));
+    const extracted = analyzeRoomPhotos(images);
+    if (!extracted) return;
+
+    const thumbs = images.slice(0, 5).map((img) => resizeImageToDataUrl(img, 120, 0.72));
+    Object.assign(store.state.roomPhotos, {
+      enabled: true,
+      wallColor: extracted.wallColor,
+      floorColor: extracted.floorColor,
+      ceilingColor: extracted.ceilingColor,
+      wallTextureUrl: extracted.wallTextureUrl,
+      floorTextureUrl: extracted.floorTextureUrl,
+      floorRoughness: extracted.floorRoughness,
+      lightWarmth: extracted.lightWarmth,
+      lightBrightness: extracted.lightBrightness,
+      thumbs,
+    });
+    renderRoomPhotosUI();
+    showToast(`Matched 3D surfaces & lighting from ${images.length} room photo${images.length > 1 ? 's' : ''}!`, 4000);
+  } catch (err) {
+    console.error(err);
+    showToast('Could not analyze room photo(s).');
+  }
+});
+
+inputWindowView.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || !file.type.startsWith('image/')) return;
+  try {
+    const img = await loadImageFromFile(file);
+    store.state.roomPhotos.exteriorViewUrl = resizeImageToDataUrl(img, 1280, 0.84);
+    renderRoomPhotosUI();
+    showToast('Applied exterior window view for 3D walkthrough!');
+  } catch {
+    showToast('Could not load window view image.');
+  }
+});
+
+inputWallPhoto.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || !file.type.startsWith('image/') || !pendingWallPhotoId) return;
+  const wall = store.getWall(pendingWallPhotoId);
+  pendingWallPhotoId = null;
+  if (!wall) return;
+  try {
+    const img = await loadImageFromFile(file);
+    wall.photoUrl = resizeImageToDataUrl(img, 1024, 0.84);
+    store.emit('geometry');
+    showToast('Applied photo texture to selected wall!');
+  } catch {
+    showToast('Could not load wall photo.');
+  }
+});
+
+chkPhotoTextures.addEventListener('change', () => {
+  store.state.roomPhotos.useTextures = chkPhotoTextures.checked;
+});
+
+btnResetPhotos.addEventListener('click', () => {
+  Object.assign(store.state.roomPhotos, {
+    enabled: false,
+    wallColor: null,
+    floorColor: null,
+    ceilingColor: null,
+    wallTextureUrl: null,
+    floorTextureUrl: null,
+    exteriorViewUrl: null,
+    thumbs: [],
+  });
+  renderRoomPhotosUI();
+  showToast('Reset to default architectural materials');
+});
+
 // Boot with Modern 1BR Apartment sample so the app is immediately rich & interactive
 store.loadPlanData(SAMPLE_PLANS.apartment);
 syncSettingsUI();
 renderSelectionPanel();
+renderRoomPhotosUI();
 editor2D.fitToContent();
 
 // PWA Service Worker Registration & Native Install Prompt

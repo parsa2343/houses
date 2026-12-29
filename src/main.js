@@ -641,14 +641,53 @@ rngWallHeight.addEventListener('input', () => {
   store.emit('settings');
 });
 
+const inputWallColor = document.getElementById('input-wall-color');
+const btnResetWallColor = document.getElementById('btn-reset-wall-color');
+const inputFloorColor = document.getElementById('input-floor-color');
+const btnResetFloorColor = document.getElementById('btn-reset-floor-color');
+
 selectWallStyle.addEventListener('change', () => {
   store.state.settings.wallStyle = selectWallStyle.value;
+  store.state.settings.wallColor = null;
+  syncSettingsUI();
   store.emit('settings');
+  if (store.state.mode === '3d') viewer3D.rebuildHouse({ preserveOrbit: true });
 });
 
 selectFloorStyle.addEventListener('change', () => {
   store.state.settings.floorStyle = selectFloorStyle.value;
+  store.state.settings.floorColor = null;
+  syncSettingsUI();
   store.emit('settings');
+  if (store.state.mode === '3d') viewer3D.rebuildHouse({ preserveOrbit: true });
+});
+
+inputWallColor.addEventListener('input', () => {
+  store.state.settings.wallColor = inputWallColor.value;
+  btnResetWallColor.classList.remove('hidden');
+  store.emit('settings');
+  if (store.state.mode === '3d') viewer3D.rebuildHouse({ preserveOrbit: true });
+});
+
+btnResetWallColor.addEventListener('click', () => {
+  store.state.settings.wallColor = null;
+  syncSettingsUI();
+  store.emit('settings');
+  if (store.state.mode === '3d') viewer3D.rebuildHouse({ preserveOrbit: true });
+});
+
+inputFloorColor.addEventListener('input', () => {
+  store.state.settings.floorColor = inputFloorColor.value;
+  btnResetFloorColor.classList.remove('hidden');
+  store.emit('settings');
+  if (store.state.mode === '3d') viewer3D.rebuildHouse({ preserveOrbit: true });
+});
+
+btnResetFloorColor.addEventListener('click', () => {
+  store.state.settings.floorColor = null;
+  syncSettingsUI();
+  store.emit('settings');
+  if (store.state.mode === '3d') viewer3D.rebuildHouse({ preserveOrbit: true });
 });
 
 chkCeiling.addEventListener('change', () => {
@@ -662,6 +701,10 @@ function syncSettingsUI() {
   valWallHeight.textContent = `${Number(s.wallHeight).toFixed(1)} m`;
   selectWallStyle.value = s.wallStyle;
   selectFloorStyle.value = s.floorStyle;
+  inputWallColor.value = s.wallColor || '#f6f4ef';
+  inputFloorColor.value = s.floorColor || '#c9a478';
+  btnResetWallColor.classList.toggle('hidden', !s.wallColor);
+  btnResetFloorColor.classList.toggle('hidden', !s.floorColor);
   chkCeiling.checked = s.showCeiling;
 }
 
@@ -738,6 +781,45 @@ function renderMeasurementPill() {
     fabActions.appendChild(btn);
   };
 
+  const addColorChip = (prefix, value, onChange) => {
+    const label = document.createElement('label');
+    label.className = 'fab-dim-chip';
+    label.innerHTML = `<span>${prefix}</span><input type="color" value="${value}" />`;
+    const input = label.querySelector('input');
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('input', (e) => {
+      onChange(e.target.value);
+      syncAfterEdit();
+    });
+    fabDims.appendChild(label);
+  };
+
+  if (selected.type === 'floor') {
+    fabLabel.textContent = 'Floor';
+    addColorChip('Color', store.state.settings.floorColor || '#c9a478', (hex) => {
+      store.state.settings.floorColor = hex;
+      syncSettingsUI();
+    });
+    addActionBtn('Finish', () => {
+      const order = ['oak', 'walnut', 'tile', 'concrete'];
+      const next = order[(order.indexOf(store.state.settings.floorStyle) + 1) % order.length];
+      store.state.settings.floorStyle = next;
+      store.state.settings.floorColor = null;
+      syncSettingsUI();
+      syncAfterEdit();
+      showToast(`Floor finish: ${next}`);
+    });
+    if (store.state.settings.floorColor) {
+      addActionBtn('Reset Color', () => {
+        store.state.settings.floorColor = null;
+        syncSettingsUI();
+        syncAfterEdit();
+        renderMeasurementPill();
+      });
+    }
+    return;
+  }
+
   if (selected.type === 'wall') {
     const wall = store.getWall(selected.id);
     if (!wall) {
@@ -749,6 +831,10 @@ function renderMeasurementPill() {
     addReadoutChip(`L ${len.toFixed(2)}m`);
     addInputChip('H', wall.height, 1.5, 6.0, 0.1, (v) => (wall.height = v));
     addInputChip('T', wall.thickness, 0.08, 0.6, 0.02, (v) => (wall.thickness = v));
+    addColorChip('Color', wall.color || store.state.settings.wallColor || '#f6f4ef', (hex) => {
+      wall.color = hex;
+      wall.photoUrl = null;
+    });
     addActionBtn('+ Door', () => {
       store.addDoor(wall.id, 0.5);
       syncAfterEdit();

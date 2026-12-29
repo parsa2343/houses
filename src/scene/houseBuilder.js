@@ -128,9 +128,18 @@ function getDataUrlTexture(dataUrl, { wrap = true, repeatX = 1, repeatY = 1 } = 
 function createMaterials(settings, roomPhotos) {
   const useRoom = Boolean(roomPhotos && roomPhotos.enabled);
 
-  // Wall material
+  // Wall material (explicit user wallColor overrides roomPhotos/preset)
   let wallMat;
-  if (useRoom && roomPhotos.useTextures && roomPhotos.wallTextureUrl) {
+  if (settings.wallColor) {
+    const tex = getProceduralTexture('plaster').clone();
+    tex.needsUpdate = true;
+    wallMat = new THREE.MeshStandardMaterial({
+      map: tex,
+      color: new THREE.Color(settings.wallColor),
+      roughness: 0.85,
+      metalness: 0.0,
+    });
+  } else if (useRoom && roomPhotos.useTextures && roomPhotos.wallTextureUrl) {
     const tex = getDataUrlTexture(roomPhotos.wallTextureUrl, { wrap: true, repeatX: 1.5, repeatY: 1.5 });
     wallMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.86, metalness: 0.02 });
   } else if (useRoom && roomPhotos.wallColor) {
@@ -159,9 +168,19 @@ function createMaterials(settings, roomPhotos) {
     wallMat = new THREE.MeshStandardMaterial({ map: tex, color: 0xf6f4ef, roughness: 0.86, metalness: 0.0 });
   }
 
-  // Floor material
+  // Floor material (explicit user floorColor overrides roomPhotos/preset)
   let floorMat;
-  if (useRoom && roomPhotos.useTextures && roomPhotos.floorTextureUrl) {
+  if (settings.floorColor) {
+    const floorTex = getProceduralTexture('concrete').clone();
+    floorTex.needsUpdate = true;
+    floorTex.repeat.set(6, 6);
+    floorMat = new THREE.MeshStandardMaterial({
+      map: floorTex,
+      color: new THREE.Color(settings.floorColor),
+      roughness: settings.floorStyle === 'tile' ? 0.38 : 0.62,
+      metalness: 0.04,
+    });
+  } else if (useRoom && roomPhotos.useTextures && roomPhotos.floorTextureUrl) {
     const floorTex = getDataUrlTexture(roomPhotos.floorTextureUrl, { wrap: true, repeatX: 5, repeatY: 5 });
     floorMat = new THREE.MeshStandardMaterial({
       map: floorTex,
@@ -286,14 +305,24 @@ export function buildHouse3D(state) {
     const len = Math.hypot(dx, dz);
     if (len < 0.08) continue;
 
-    // Optional per-wall photo texture (e.g., accent wall, cabinetry, artwork)
-    const activeWallMat = wall.photoUrl
-      ? new THREE.MeshStandardMaterial({
-          map: getDataUrlTexture(wall.photoUrl, { wrap: false }),
-          roughness: 0.78,
-          metalness: 0.02,
-        })
-      : mats.wallMat;
+    // Optional per-wall photo texture or per-wall accent paint color
+    let activeWallMat = mats.wallMat;
+    if (wall.photoUrl) {
+      activeWallMat = new THREE.MeshStandardMaterial({
+        map: getDataUrlTexture(wall.photoUrl, { wrap: false }),
+        roughness: 0.78,
+        metalness: 0.02,
+      });
+    } else if (wall.color) {
+      const tex = getProceduralTexture('plaster').clone();
+      tex.needsUpdate = true;
+      activeWallMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        color: new THREE.Color(wall.color),
+        roughness: 0.85,
+        metalness: 0.0,
+      });
+    }
 
     const ux = dx / len;
     const uz = dz / len;
@@ -457,6 +486,7 @@ export function buildHouse3D(state) {
     floorMesh.name = 'FloorSlab';
     floorMesh.position.set(cx, -0.06, cz);
     floorMesh.receiveShadow = true;
+    floorMesh.userData.entity = { type: 'floor', id: 'floor' };
     floorGroup.add(floorMesh);
 
     const ceilingMesh = new THREE.Mesh(new THREE.BoxGeometry(fw, 0.1, fd), mats.ceilingMat);

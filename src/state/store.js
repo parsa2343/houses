@@ -29,6 +29,8 @@ export function createDefaultState() {
       showCeiling: true,
       wallStyle: 'plaster', // 'plaster' | 'concrete' | 'warm-stone' | 'brick'
       floorStyle: 'oak', // 'oak' | 'walnut' | 'tile' | 'concrete'
+      wallColor: null,
+      floorColor: null,
       pixelsPerMeter: 50,
     },
     blueprint: {
@@ -317,6 +319,7 @@ export class Store {
       thickness: w.thickness ?? this.state.settings.wallThickness,
       height: w.height ?? this.state.settings.wallHeight,
       photoUrl: w.photoUrl || null,
+      color: w.color || null,
     }));
     const validWallIds = new Set(this.state.walls.map((w) => w.id));
     this.state.doors = (data.doors || [])

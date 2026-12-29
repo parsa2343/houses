@@ -192,6 +192,7 @@ function setMode(mode) {
     resetJoystickVisual();
     editor2D.resize();
     editor2D.render();
+    renderMeasurementPill();
   }
 }
 
@@ -209,6 +210,9 @@ function update3DOverlayState() {
 
   if (!isWalk || (!mobile && !viewer3D.isLocked)) {
     doorPrompt.classList.add('hidden');
+  }
+  if (typeof renderMeasurementPill === 'function') {
+    renderMeasurementPill();
   }
 }
 
@@ -661,63 +665,167 @@ function syncSettingsUI() {
   chkCeiling.checked = s.showCeiling;
 }
 
-// Selection Inspector & Floating Quick-Action Bar (Delete / Rotate)
+// Selection Inspector & Unified Bottom Measurement Pill (2D + 3D Dollhouse Orbit)
 const btnRailDelete = document.getElementById('btn-rail-delete');
 const selectionFab = document.getElementById('selection-fab');
 const fabLabel = document.getElementById('fab-label');
-const btnFabRotate = document.getElementById('btn-fab-rotate');
-const btnFabDelete = document.getElementById('btn-fab-delete');
+const fabDims = document.getElementById('fab-dims');
+const fabActions = document.getElementById('fab-actions');
+
+function syncAfterEdit() {
+  if (store.state.mode === '3d') {
+    viewer3D.rebuildHouse({ preserveOrbit: true });
+  } else {
+    editor2D.render();
+  }
+}
 
 function deleteCurrentSelection() {
   if (store.deleteSelected()) {
-    editor2D.render();
+    syncAfterEdit();
     showToast('Deleted selected item');
   }
 }
 
 btnDeleteSelected.addEventListener('click', deleteCurrentSelection);
 btnRailDelete.addEventListener('click', deleteCurrentSelection);
-btnFabDelete.addEventListener('click', (e) => {
-  e.stopPropagation();
-  deleteCurrentSelection();
-});
-const btnFabDoorStyle = document.getElementById('btn-fab-door-style');
-btnFabDoorStyle.addEventListener('click', (e) => {
-  e.stopPropagation();
-  const sel = store.state.selected;
-  if (!sel || sel.type !== 'door') return;
-  const door = store.state.doors.find((d) => d.id === sel.id);
-  if (!door) return;
-  const order = ['single', 'double', 'closet'];
-  const next = order[(order.indexOf(door.style || 'single') + 1) % order.length];
-  door.style = next;
-  if (next === 'double' && door.width < 1.2) door.width = 1.6;
-  else if (next === 'closet' && door.width < 1.1) door.width = 1.5;
-  else if (next === 'single' && door.width > 1.25) door.width = 0.92;
-  store.emit('geometry');
-  editor2D.render();
-});
 
-btnFabRotate.addEventListener('click', (e) => {
-  e.stopPropagation();
-  const sel = store.state.selected;
-  if (!sel || sel.type !== 'furniture') return;
-  const item = store.getFurniture(sel.id);
-  if (!item) return;
-  item.rotation = ((item.rotation || 0) + Math.PI / 2) % (Math.PI * 2);
-  store.emit('geometry');
-  editor2D.render();
-});
+function renderMeasurementPill() {
+  const { selected, mode, cameraMode3D, doors, windows } = store.state;
+  const allowPill = mode === '2d' || (mode === '3d' && cameraMode3D === 'orbit');
+  if (!selected || !allowPill) {
+    selectionFab.classList.add('hidden');
+    return;
+  }
+
+  selectionFab.classList.remove('hidden');
+  fabDims.innerHTML = '';
+  fabActions.innerHTML = '';
+
+  const addReadoutChip = (text) => {
+    const span = document.createElement('span');
+    span.className = 'fab-dim-chip';
+    span.textContent = text;
+    fabDims.appendChild(span);
+  };
+
+  const addInputChip = (prefix, value, min, max, step, onChange) => {
+    const label = document.createElement('label');
+    label.className = 'fab-dim-chip';
+    label.innerHTML = `<span>${prefix}</span><input type="number" step="${step}" min="${min}" max="${max}" value="${Number(value).toFixed(2)}" /><span>m</span>`;
+    const input = label.querySelector('input');
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('change', (e) => {
+      const v = parseFloat(e.target.value);
+      if (Number.isFinite(v)) {
+        onChange(Math.max(min, Math.min(max, v)));
+        store.emit('geometry');
+        syncAfterEdit();
+      }
+    });
+    fabDims.appendChild(label);
+  };
+
+  const addActionBtn = (text, onClick, isDanger = false) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = isDanger ? 'fab-btn danger' : 'fab-btn';
+    btn.textContent = text;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onClick();
+    });
+    fabActions.appendChild(btn);
+  };
+
+  if (selected.type === 'wall') {
+    const wall = store.getWall(selected.id);
+    if (!wall) {
+      selectionFab.classList.add('hidden');
+      return;
+    }
+    const len = store.getWallLength(wall);
+    fabLabel.textContent = 'Wall';
+    addReadoutChip(`L ${len.toFixed(2)}m`);
+    addInputChip('H', wall.height, 1.5, 6.0, 0.1, (v) => (wall.height = v));
+    addInputChip('T', wall.thickness, 0.08, 0.6, 0.02, (v) => (wall.thickness = v));
+    addActionBtn('+ Door', () => {
+      store.addDoor(wall.id, 0.5);
+      syncAfterEdit();
+    });
+    addActionBtn('+ Window', () => {
+      store.addWindow(wall.id, 0.5);
+      syncAfterEdit();
+    });
+    addActionBtn('Delete', deleteCurrentSelection, true);
+  } else if (selected.type === 'door') {
+    const door = doors.find((d) => d.id === selected.id);
+    if (!door) {
+      selectionFab.classList.add('hidden');
+      return;
+    }
+    const st = door.style || 'single';
+    fabLabel.textContent = st === 'double' ? 'Double Door' : st === 'closet' ? 'Closet Door' : 'Single Door';
+    addInputChip('W', door.width, 0.55, 2.6, 0.05, (v) => (door.width = v));
+    addInputChip('H', door.height, 1.7, 2.6, 0.05, (v) => (door.height = v));
+    addActionBtn('Type', () => {
+      const order = ['single', 'double', 'closet'];
+      const next = order[(order.indexOf(door.style || 'single') + 1) % order.length];
+      door.style = next;
+      if (next === 'double' && door.width < 1.2) door.width = 1.6;
+      else if (next === 'closet' && door.width < 1.1) door.width = 1.5;
+      else if (next === 'single' && door.width > 1.25) door.width = 0.92;
+      store.emit('geometry');
+      syncAfterEdit();
+    });
+    if (st !== 'closet') {
+      addActionBtn('Flip', () => {
+        door.swingDir = -(door.swingDir || 1);
+        store.emit('geometry');
+        syncAfterEdit();
+      });
+    }
+    addActionBtn('Delete', deleteCurrentSelection, true);
+  } else if (selected.type === 'window') {
+    const win = windows.find((w) => w.id === selected.id);
+    if (!win) {
+      selectionFab.classList.add('hidden');
+      return;
+    }
+    fabLabel.textContent = 'Window';
+    addInputChip('W', win.width, 0.4, 4.0, 0.1, (v) => (win.width = v));
+    addInputChip('H', win.height, 0.4, 2.4, 0.1, (v) => (win.height = v));
+    addInputChip('Sill', win.sillHeight, 0.1, 2.0, 0.05, (v) => (win.sillHeight = v));
+    addActionBtn('Delete', deleteCurrentSelection, true);
+  } else if (selected.type === 'furniture') {
+    const item = store.getFurniture(selected.id);
+    if (!item) {
+      selectionFab.classList.add('hidden');
+      return;
+    }
+    fabLabel.textContent = item.name || 'Furniture';
+    addInputChip('W', item.width, 0.15, 10, 0.05, (v) => (item.width = v));
+    addInputChip('D', item.depth, 0.15, 10, 0.05, (v) => (item.depth = v));
+    addInputChip('H', item.height, 0.02, 4, 0.05, (v) => (item.height = v));
+    addActionBtn('Rotate 90°', () => {
+      item.rotation = ((item.rotation || 0) + Math.PI / 2) % (Math.PI * 2);
+      store.emit('geometry');
+      syncAfterEdit();
+    });
+    addActionBtn('Delete', deleteCurrentSelection, true);
+  }
+}
 
 function renderSelectionPanel() {
   const { selected, walls, doors, windows } = store.state;
   planStats.textContent = `${walls.length}w · ${doors.length}d · ${windows.length}win`;
 
+  renderMeasurementPill();
+
   if (!selected) {
     selectionTitle.textContent = 'Selection';
     btnDeleteSelected.classList.add('hidden');
     btnRailDelete.disabled = true;
-    selectionFab.classList.add('hidden');
     selectionBody.className = 'selection-empty';
     selectionBody.innerHTML =
       'Select a wall, door, window, or furniture piece to edit or delete, or switch to <strong>3D Walkthrough</strong> to explore.';
@@ -726,19 +834,6 @@ function renderSelectionPanel() {
 
   btnDeleteSelected.classList.remove('hidden');
   btnRailDelete.disabled = false;
-  selectionFab.classList.remove('hidden');
-  btnFabRotate.classList.toggle('hidden', selected.type !== 'furniture');
-  btnFabDoorStyle.classList.toggle('hidden', selected.type !== 'door');
-  if (selected.type === 'wall') fabLabel.textContent = 'Wall';
-  else if (selected.type === 'door') {
-    const d = doors.find((item) => item.id === selected.id);
-    const st = d?.style || 'single';
-    fabLabel.textContent = st === 'double' ? 'Double Door' : st === 'closet' ? 'Closet Door' : 'Single Door';
-  } else if (selected.type === 'window') fabLabel.textContent = 'Window';
-  else if (selected.type === 'furniture') {
-    const f = store.getFurniture(selected.id);
-    fabLabel.textContent = f ? f.name : 'Furniture';
-  }
   selectionBody.className = 'prop-grid';
 
   if (selected.type === 'wall') {

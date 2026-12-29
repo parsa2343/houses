@@ -871,44 +871,97 @@ input[type='range'] {
 
 .selection-fab {
   position: absolute;
-  bottom: max(18px, env(safe-area-inset-bottom));
+  bottom: max(16px, env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
-  z-index: 22;
-  display: inline-flex;
+  z-index: 28;
+  max-width: min(94vw, 560px);
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px 6px 14px;
-  border-radius: 999px;
-  background: rgba(24, 25, 27, 0.92);
-  backdrop-filter: blur(8px);
+  gap: 7px;
+  padding: 9px 12px;
+  border-radius: 16px;
+  background: rgba(24, 25, 27, 0.93);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   color: #ffffff;
   box-shadow: var(--shadow-md);
-  white-space: nowrap;
+}
+
+.fab-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
 }
 
 .fab-label {
-  font: 600 12px var(--font-sans);
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font: 700 12.5px var(--font-sans);
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.fab-dims {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px;
+}
+
+.fab-dim-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.11);
+  font: 500 11px var(--font-mono);
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.fab-dim-chip input {
+  width: 48px;
+  padding: 2px 4px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+  font: 600 11.5px var(--font-mono);
+  text-align: center;
+}
+
+.fab-dim-chip input:focus {
+  outline: none;
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.fab-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .fab-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 6px 11px;
+  padding: 5px 11px;
   border: none;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.15);
   color: #ffffff;
-  font: 600 12px var(--font-sans);
+  font: 600 11.5px var(--font-sans);
   cursor: pointer;
 }
 
 .fab-btn:hover {
-  background: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.25);
 }
 
 .fab-btn.danger {

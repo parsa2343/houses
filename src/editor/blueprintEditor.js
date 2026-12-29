@@ -452,11 +452,14 @@ export class BlueprintEditor {
       return;
     }
 
-    // Select tool
+    // Select tool: tap objects to select/drag, or drag empty space with 1 finger to pan
     const hit = this.hitTest(wpt.x, wpt.y);
     if (!hit) {
       this.store.state.selected = null;
       this.store.emit('selection');
+      this.isPanning = true;
+      this.panStart = { x: sx, y: sy, panX: this.panX, panY: this.panY };
+      this.updateCursor();
       this.render();
       return;
     }

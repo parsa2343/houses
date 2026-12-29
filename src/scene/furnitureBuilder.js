@@ -20,6 +20,7 @@ export function buildFurnitureGroup(furnitureList = []) {
   for (const item of furnitureList) {
     const obj = buildSingleFurniture(item);
     obj.name = item.name || item.category;
+    obj.userData.entity = { type: 'furniture', id: item.id };
     obj.position.set(item.x, 0, item.y);
     // 2D rotation clockwise matches Three.js negative Y rotation
     obj.rotation.y = -(item.rotation || 0);

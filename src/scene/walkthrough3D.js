@@ -235,6 +235,84 @@ export class Walkthrough3D {
     }
   }
 
+  bindOrbitSelection() {
+    const dom = this.renderer.domElement;
+    let downPt = null;
+
+    dom.addEventListener('pointerdown', (e) => {
+      if (this.store.state.mode !== '3d' || this.store.state.cameraMode3D !== 'orbit') return;
+      downPt = { x: e.clientX, y: e.clientY, time: performance.now(), id: e.pointerId };
+    });
+
+    dom.addEventListener('pointerup', (e) => {
+      if (!downPt || e.pointerId !== downPt.id) return;
+      const dist = Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y);
+      const elapsed = performance.now() - downPt.time;
+      downPt = null;
+      if (this.store.state.mode !== '3d' || this.store.state.cameraMode3D !== 'orbit') return;
+      if (dist < 10 && elapsed < 380) {
+        this.handleOrbitTap(e.clientX, e.clientY);
+      }
+    });
+  }
+
+  handleOrbitTap(clientX, clientY) {
+    if (!this.houseRoot) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const hits = ray.intersectObjects(this.houseRoot.children, true);
+
+    let foundEntity = null;
+    for (const hit of hits) {
+      let cur = hit.object;
+      while (cur && cur !== this.houseRoot) {
+        if (cur.userData && cur.userData.entity) {
+          foundEntity = cur.userData.entity;
+          break;
+        }
+        cur = cur.parent;
+      }
+      if (foundEntity) break;
+    }
+
+    this.store.state.selected = foundEntity ? { ...foundEntity } : null;
+    this.updateSelectionHighlight();
+    this.store.emit('selection');
+  }
+
+  updateSelectionHighlight() {
+    if (this.selectionHelper) {
+      this.scene.remove(this.selectionHelper);
+      this.selectionHelper.geometry.dispose();
+      this.selectionHelper.material.dispose();
+      this.selectionHelper = null;
+    }
+
+    const sel = this.store.state.selected;
+    if (!sel || !this.houseRoot || this.store.state.cameraMode3D !== 'orbit') return;
+
+    const box = new THREE.Box3();
+    let found = false;
+    this.houseRoot.traverse((obj) => {
+      if (obj.userData && obj.userData.entity) {
+        if (obj.userData.entity.type === sel.type && obj.userData.entity.id === sel.id) {
+          box.expandByObject(obj);
+          found = true;
+        }
+      }
+    });
+
+    if (found && !box.isEmpty()) {
+      box.expandByScalar(0.03);
+      this.selectionHelper = new THREE.Box3Helper(box, new THREE.Color(0xc85a32));
+      this.scene.add(this.selectionHelper);
+    }
+  }
+
   resize() {
     const rect = this.container.getBoundingClientRect();
     const w = Math.max(1, rect.width);
@@ -244,7 +322,12 @@ export class Walkthrough3D {
     this.renderer.setSize(w, h);
   }
 
-  rebuildHouse() {
+  rebuildHouse({ preserveOrbit = false } = {}) {
+    if (!this._orbitSelectionBound) {
+      this._orbitSelectionBound = true;
+      this.bindOrbitSelection();
+    }
+
     // Clean up previous house
     if (this.houseRoot) {
       this.scene.remove(this.houseRoot);
@@ -323,7 +406,12 @@ export class Walkthrough3D {
       this.scene.add(this.exteriorBackdrop);
     }
 
-    this.applyCameraMode(this.store.state.cameraMode3D, true);
+    if (preserveOrbit && this.store.state.cameraMode3D === 'orbit') {
+      if (this.ceilingGroup) this.ceilingGroup.visible = false;
+      this.updateSelectionHighlight();
+    } else {
+      this.applyCameraMode(this.store.state.cameraMode3D, true);
+    }
   }
 
   applyCameraMode(mode, resetPosition = false) {
@@ -340,11 +428,13 @@ export class Walkthrough3D {
       this.camera.position.set(cx + radius * 0.65, radius * 0.78, cz + radius * 0.65);
       this.orbit.update();
       this.onDoorPrompt(null);
+      this.updateSelectionHighlight();
     } else {
       this.orbit.enabled = false;
       if (this.ceilingGroup) {
         this.ceilingGroup.visible = this.store.state.settings.showCeiling;
       }
+      this.updateSelectionHighlight();
       if (resetPosition) {
         this.resetToSpawn();
       }

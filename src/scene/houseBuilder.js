@@ -349,6 +349,7 @@ export function buildHouse3D(state) {
       mesh.rotation.y = angleY;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      mesh.userData.entity = { type: 'wall', id: wall.id };
       targetGroup.add(mesh);
       return mesh;
     };
@@ -403,7 +404,8 @@ export function buildHouse3D(state) {
           op.bottom,
           op.top,
           thick,
-          mats
+          mats,
+          op.data.id
         );
       } else if (op.kind === 'door') {
         const ctrl = buildDoorAssembly(
@@ -485,13 +487,14 @@ export function buildHouse3D(state) {
   };
 }
 
-function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom, yTop, thick, mats) {
+function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom, yTop, thick, mats, winId) {
   const width = u2 - u1;
   const height = yTop - yBottom;
   if (width < 0.1 || height < 0.1) return;
 
   const winGroup = new THREE.Group();
   winGroup.name = 'Window';
+  winGroup.userData.entity = { type: 'window', id: winId };
   const uMid = (u1 + u2) / 2;
   winGroup.position.set(wall.x1 + ux * uMid, yBottom + height / 2, wall.y1 + uz * uMid);
   winGroup.rotation.y = angleY;
@@ -548,6 +551,7 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
 
   const doorRoot = new THREE.Group();
   doorRoot.name = `Door_${style}_${doorData.id}`;
+  doorRoot.userData.entity = { type: 'door', id: doorData.id };
   const uMid = (u1 + u2) / 2;
   doorRoot.position.set(wall.x1 + ux * uMid, 0, wall.y1 + uz * uMid);
   doorRoot.rotation.y = angleY;

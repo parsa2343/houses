@@ -1,0 +1,594 @@
+import './style.css';
+import { store } from './state/store.js';
+import { detectWallsFromImage } from './cv/wallDetector.js';
+import { BlueprintEditor } from './editor/blueprintEditor.js';
+import { Walkthrough3D } from './scene/walkthrough3D.js';
+import { exportGLB, exportOBJ, exportBlenderPython, downloadBlob } from './export/exporters.js';
+import { SAMPLE_PLANS } from './data/samplePlans.js';
+
+// DOM references
+const view2D = document.getElementById('view-2d');
+const view3D = document.getElementById('view-3d');
+const btnMode2D = document.getElementById('btn-mode-2d');
+const btnMode3D = document.getElementById('btn-mode-3d');
+const blueprintCanvas = document.getElementById('blueprint-canvas');
+const canvasStage2D = document.getElementById('canvas-stage-2d');
+const dropOverlay = document.getElementById('drop-overlay');
+const editorHint = document.getElementById('editor-hint');
+
+const btnUploadPlan = document.getElementById('btn-upload-plan');
+const inputPlanFile = document.getElementById('input-plan-file');
+const inputJsonFile = document.getElementById('input-json-file');
+const selectSample = document.getElementById('select-sample');
+const blueprintControls = document.getElementById('blueprint-controls');
+const blueprintFilename = document.getElementById('blueprint-filename');
+const chkBpVisible = document.getElementById('chk-bp-visible');
+const rngBpOpacity = document.getElementById('rng-bp-opacity');
+const valBpOpacity = document.getElementById('val-bp-opacity');
+const rngCvThreshold = document.getElementById('rng-cv-threshold');
+const valCvThreshold = document.getElementById('val-cv-threshold');
+const rngCvMinLen = document.getElementById('rng-cv-minlen');
+const valCvMinLen = document.getElementById('val-cv-minlen');
+const btnAutoDetect = document.getElementById('btn-auto-detect');
+const btnClearWalls = document.getElementById('btn-clear-walls');
+
+const selectionTitle = document.getElementById('selection-title');
+const selectionBody = document.getElementById('selection-body');
+const btnDeleteSelected = document.getElementById('btn-delete-selected');
+
+const planStats = document.getElementById('plan-stats');
+const rngWallHeight = document.getElementById('rng-wall-height');
+const valWallHeight = document.getElementById('val-wall-height');
+const selectWallStyle = document.getElementById('select-wall-style');
+const selectFloorStyle = document.getElementById('select-floor-style');
+const chkCeiling = document.getElementById('chk-ceiling');
+
+const viewport3D = document.getElementById('viewport-3d');
+const btnCamWalk = document.getElementById('btn-cam-walk');
+const btnCamOrbit = document.getElementById('btn-cam-orbit');
+const btnResetSpawn = document.getElementById('btn-reset-spawn');
+const crosshair = document.getElementById('crosshair');
+const doorPrompt = document.getElementById('door-prompt');
+const doorPromptText = document.getElementById('door-prompt-text');
+const walkOverlay = document.getElementById('walk-overlay');
+const btnEnterWalk = document.getElementById('btn-enter-walk');
+
+const exportDropdown = document.getElementById('export-dropdown');
+const btnExportMenu = document.getElementById('btn-export-menu');
+const toastEl = document.getElementById('toast');
+
+let toastTimer = null;
+function showToast(msg, duration = 3200) {
+  toastEl.textContent = msg;
+  toastEl.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.add('hidden'), duration);
+}
+
+// Initialize 2D Blueprint Editor
+const editor2D = new BlueprintEditor(blueprintCanvas, store, {
+  onStatusChange: (msg) => {
+    editorHint.textContent = msg;
+  },
+  onCalibrateComplete: (measuredMeters) => {
+    const input = window.prompt(
+      `Measured segment is currently ${measuredMeters.toFixed(2)} m.\nEnter the real-world length in meters (e.g. 4.0):`,
+      measuredMeters.toFixed(2)
+    );
+    const target = parseFloat(input);
+    if (Number.isFinite(target) && target > 0.1 && target < 200) {
+      const factor = target / measuredMeters;
+      store.rescaleAll(factor);
+      editor2D.fitToContent();
+      showToast(`Scale calibrated (${target.toFixed(2)} m)`);
+    }
+    setTool('select');
+  },
+});
+
+// Initialize 3D Walkthrough Engine
+const viewer3D = new Walkthrough3D(viewport3D, store, {
+  onPointerLockChange: (locked) => {
+    const isWalk = store.state.cameraMode3D === 'walk';
+    walkOverlay.classList.toggle('hidden', locked || !isWalk);
+    crosshair.classList.toggle('hidden', !locked || !isWalk);
+    if (!locked) {
+      doorPrompt.classList.add('hidden');
+    }
+  },
+  onDoorPrompt: (info) => {
+    if (!info || store.state.cameraMode3D !== 'walk') {
+      doorPrompt.classList.add('hidden');
+      return;
+    }
+    doorPromptText.textContent = info.isOpen ? 'Close Door' : 'Open Door';
+    doorPrompt.classList.remove('hidden');
+  },
+});
+
+// Mode Switching (2D <-> 3D)
+function setMode(mode) {
+  store.state.mode = mode;
+  btnMode2D.classList.toggle('active', mode === '2d');
+  btnMode3D.classList.toggle('active', mode === '3d');
+  view2D.classList.toggle('active', mode === '2d');
+  view3D.classList.toggle('active', mode === '3d');
+
+  if (mode === '3d') {
+    if (store.state.walls.length === 0) {
+      showToast('Add some walls first (or upload a floor plan) to walk through in 3D.');
+    }
+    viewer3D.rebuildHouse();
+    viewer3D.start();
+    update3DOverlayState();
+  } else {
+    viewer3D.stop();
+    editor2D.resize();
+    editor2D.render();
+  }
+}
+
+function update3DOverlayState() {
+  const isWalk = store.state.cameraMode3D === 'walk';
+  btnCamWalk.classList.toggle('active', isWalk);
+  btnCamOrbit.classList.toggle('active', !isWalk);
+  walkOverlay.classList.toggle('hidden', !isWalk || viewer3D.isLocked);
+  crosshair.classList.toggle('hidden', !isWalk || !viewer3D.isLocked);
+  if (!isWalk) doorPrompt.classList.add('hidden');
+}
+
+btnMode2D.addEventListener('click', () => setMode('2d'));
+btnMode3D.addEventListener('click', () => setMode('3d'));
+
+btnCamWalk.addEventListener('click', () => {
+  store.state.cameraMode3D = 'walk';
+  viewer3D.applyCameraMode('walk', false);
+  update3DOverlayState();
+});
+
+btnCamOrbit.addEventListener('click', () => {
+  store.state.cameraMode3D = 'orbit';
+  viewer3D.applyCameraMode('orbit', false);
+  update3DOverlayState();
+});
+
+btnResetSpawn.addEventListener('click', () => {
+  viewer3D.resetToSpawn();
+  showToast('Returned to spawn point');
+});
+
+btnEnterWalk.addEventListener('click', () => {
+  viewer3D.requestPointerLock();
+});
+
+viewport3D.addEventListener('click', () => {
+  if (store.state.mode === '3d' && store.state.cameraMode3D === 'walk' && !viewer3D.isLocked) {
+    viewer3D.requestPointerLock();
+  }
+});
+
+// Tool Selection
+const TOOL_HINTS = {
+  select: 'Click walls, doors, or windows to select · Drag endpoints to reshape · Delete key to remove',
+  wall: 'Click to place wall points (chains automatically) · Hold Shift for 45°/90° lock · Right-click or Esc to stop',
+  door: 'Hover over any wall and click to place an interactive hinged door',
+  window: 'Hover over any wall and click to cut a window opening with glass',
+  calibrate: 'Click the first point of a known wall length on your blueprint...',
+  spawn: 'Click and drag to place the walkthrough start position and look direction',
+  pan: 'Drag to pan the drafting board · Scroll wheel to zoom',
+};
+
+function setTool(tool) {
+  store.state.tool = tool;
+  editor2D.drawStart = null;
+  editor2D.calibrateStart = null;
+  editor2D.updateCursor();
+  document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tool === tool);
+  });
+  editorHint.textContent = TOOL_HINTS[tool] || '';
+  editor2D.render();
+}
+
+document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
+  btn.addEventListener('click', () => setTool(btn.dataset.tool));
+});
+
+document.getElementById('btn-undo').addEventListener('click', () => {
+  if (store.undo()) editor2D.render();
+});
+document.getElementById('btn-redo').addEventListener('click', () => {
+  if (store.redo()) editor2D.render();
+});
+document.getElementById('btn-fit-view').addEventListener('click', () => {
+  editor2D.fitToContent();
+});
+
+// Keyboard shortcuts in 2D mode
+window.addEventListener('keydown', (e) => {
+  if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault();
+    if (e.shiftKey) store.redo();
+    else store.undo();
+    editor2D.render();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+    e.preventDefault();
+    store.redo();
+    editor2D.render();
+    return;
+  }
+
+  if (store.state.mode !== '2d') return;
+  const k = e.key.toLowerCase();
+  if (k === 'v') setTool('select');
+  else if (k === 'w') setTool('wall');
+  else if (k === 'd') setTool('door');
+  else if (k === 'n') setTool('window');
+  else if (k === 'c') setTool('calibrate');
+  else if (k === 's') setTool('spawn');
+  else if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (store.deleteSelected()) {
+      editor2D.render();
+    }
+  }
+});
+
+// Upload Floor Plan Image (File Picker & Drag-and-Drop)
+function loadBlueprintFile(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    showToast('Please upload a valid image file (PNG, JPG, WebP, or SVG).');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      // Auto-estimate a sensible initial scale (~12m wide house)
+      const estPxPerMeter = Math.max(20, Math.round(Math.max(img.width, img.height) / 12));
+      store.state.settings.pixelsPerMeter = estPxPerMeter;
+      store.state.blueprint = {
+        image: img,
+        name: file.name,
+        widthPx: img.width,
+        heightPx: img.height,
+        opacity: Number(rngBpOpacity.value) / 100,
+        visible: true,
+      };
+      blueprintFilename.textContent = file.name;
+      blueprintControls.classList.remove('hidden');
+      chkBpVisible.checked = true;
+
+      // Immediately run client-side wall detection
+      runAutoDetect();
+      editor2D.fitToContent();
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function runAutoDetect() {
+  const { blueprint, cv, settings } = store.state;
+  if (!blueprint.image) {
+    showToast('Upload a floor plan image first.');
+    return;
+  }
+  const result = detectWallsFromImage(blueprint.image, {
+    threshold: cv.threshold,
+    pixelsPerMeter: settings.pixelsPerMeter,
+    minWallMeters: cv.minWallMeters,
+    mergeGapMeters: cv.mergeGapMeters,
+    defaultWallHeight: settings.wallHeight,
+    defaultWallThickness: settings.wallThickness,
+  });
+
+  store.loadPlanData(
+    {
+      walls: result.walls,
+      doors: [],
+      windows: [],
+    },
+    { keepBlueprint: true }
+  );
+  editor2D.render();
+  if (result.walls.length > 0) {
+    showToast(
+      `Detected ${result.walls.length} walls locally. Refine walls or add Doors (D) & Windows (N)!`,
+      4200
+    );
+  } else {
+    showToast('No walls detected at this threshold — try raising Wall Darkness Threshold or trace manually (W).', 4200);
+  }
+}
+
+btnUploadPlan.addEventListener('click', () => inputPlanFile.click());
+inputPlanFile.addEventListener('change', (e) => {
+  if (e.target.files[0]) loadBlueprintFile(e.target.files[0]);
+  e.target.value = '';
+});
+
+// Drag & Drop onto 2D stage
+let dragCounter = 0;
+canvasStage2D.addEventListener('dragenter', (e) => {
+  e.preventDefault();
+  dragCounter++;
+  dropOverlay.classList.add('visible');
+});
+canvasStage2D.addEventListener('dragover', (e) => e.preventDefault());
+canvasStage2D.addEventListener('dragleave', () => {
+  dragCounter = Math.max(0, dragCounter - 1);
+  if (dragCounter === 0) dropOverlay.classList.remove('visible');
+});
+canvasStage2D.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragCounter = 0;
+  dropOverlay.classList.remove('visible');
+  const file = e.dataTransfer.files[0];
+  if (file) loadBlueprintFile(file);
+});
+
+// Blueprint & CV Controls
+chkBpVisible.addEventListener('change', () => {
+  store.state.blueprint.visible = chkBpVisible.checked;
+  editor2D.render();
+});
+
+rngBpOpacity.addEventListener('input', () => {
+  valBpOpacity.textContent = `${rngBpOpacity.value}%`;
+  store.state.blueprint.opacity = Number(rngBpOpacity.value) / 100;
+  editor2D.render();
+});
+
+rngCvThreshold.addEventListener('input', () => {
+  valCvThreshold.textContent = rngCvThreshold.value;
+  store.state.cv.threshold = Number(rngCvThreshold.value);
+});
+
+rngCvMinLen.addEventListener('input', () => {
+  valCvMinLen.textContent = `${Number(rngCvMinLen.value).toFixed(2)} m`;
+  store.state.cv.minWallMeters = Number(rngCvMinLen.value);
+});
+
+btnAutoDetect.addEventListener('click', runAutoDetect);
+
+btnClearWalls.addEventListener('click', () => {
+  store.clearWalls();
+  editor2D.render();
+  showToast('Cleared all walls, doors, and windows');
+});
+
+// Sample Plans
+selectSample.addEventListener('change', () => {
+  const sample = SAMPLE_PLANS[selectSample.value];
+  if (!sample) return;
+  store.loadPlanData(sample, { keepBlueprint: false });
+  blueprintControls.classList.add('hidden');
+  syncSettingsUI();
+  editor2D.fitToContent();
+  showToast(`Loaded "${sample.label}"`);
+});
+
+// Building Settings
+rngWallHeight.addEventListener('input', () => {
+  const h = Number(rngWallHeight.value);
+  valWallHeight.textContent = `${h.toFixed(1)} m`;
+  store.state.settings.wallHeight = h;
+  for (const w of store.state.walls) {
+    w.height = h;
+  }
+  store.emit('settings');
+});
+
+selectWallStyle.addEventListener('change', () => {
+  store.state.settings.wallStyle = selectWallStyle.value;
+  store.emit('settings');
+});
+
+selectFloorStyle.addEventListener('change', () => {
+  store.state.settings.floorStyle = selectFloorStyle.value;
+  store.emit('settings');
+});
+
+chkCeiling.addEventListener('change', () => {
+  store.state.settings.showCeiling = chkCeiling.checked;
+  store.emit('settings');
+});
+
+function syncSettingsUI() {
+  const s = store.state.settings;
+  rngWallHeight.value = s.wallHeight;
+  valWallHeight.textContent = `${Number(s.wallHeight).toFixed(1)} m`;
+  selectWallStyle.value = s.wallStyle;
+  selectFloorStyle.value = s.floorStyle;
+  chkCeiling.checked = s.showCeiling;
+}
+
+// Selection Inspector
+btnDeleteSelected.addEventListener('click', () => {
+  if (store.deleteSelected()) editor2D.render();
+});
+
+function renderSelectionPanel() {
+  const { selected, walls, doors, windows } = store.state;
+  planStats.textContent = `${walls.length}w · ${doors.length}d · ${windows.length}win`;
+
+  if (!selected) {
+    selectionTitle.textContent = 'Selection';
+    btnDeleteSelected.classList.add('hidden');
+    selectionBody.className = 'selection-empty';
+    selectionBody.innerHTML =
+      'Select a wall, door, or window to edit dimensions, or switch to <strong>3D Walkthrough</strong> to explore.';
+    return;
+  }
+
+  btnDeleteSelected.classList.remove('hidden');
+  selectionBody.className = 'prop-grid';
+
+  if (selected.type === 'wall') {
+    const wall = store.getWall(selected.id);
+    if (!wall) return;
+    const len = store.getWallLength(wall);
+    selectionTitle.textContent = `Wall (${len.toFixed(2)} m)`;
+    selectionBody.innerHTML = `
+      <div class="field-row">
+        <label>Height (m)</label>
+        <input type="number" id="prop-wall-h" step="0.1" min="1.5" max="6" value="${wall.height.toFixed(2)}" />
+      </div>
+      <div class="field-row">
+        <label>Thickness (m)</label>
+        <input type="number" id="prop-wall-t" step="0.02" min="0.08" max="0.6" value="${wall.thickness.toFixed(2)}" />
+      </div>
+    `;
+    document.getElementById('prop-wall-h').addEventListener('change', (e) => {
+      wall.height = Math.max(1.5, Math.min(6, Number(e.target.value) || 2.8));
+      store.emit('geometry');
+    });
+    document.getElementById('prop-wall-t').addEventListener('change', (e) => {
+      wall.thickness = Math.max(0.08, Math.min(0.6, Number(e.target.value) || 0.18));
+      store.emit('geometry');
+      editor2D.render();
+    });
+  } else if (selected.type === 'door') {
+    const door = doors.find((d) => d.id === selected.id);
+    if (!door) return;
+    selectionTitle.textContent = 'Interactive Door';
+    selectionBody.innerHTML = `
+      <div class="field-row">
+        <label>Width (m)</label>
+        <input type="number" id="prop-door-w" step="0.05" min="0.55" max="2.2" value="${door.width.toFixed(2)}" />
+      </div>
+      <div class="field-row">
+        <label>Height (m)</label>
+        <input type="number" id="prop-door-h" step="0.05" min="1.7" max="2.6" value="${door.height.toFixed(2)}" />
+      </div>
+      <div class="btn-row">
+        <button type="button" id="btn-flip-swing" class="btn btn-secondary">Flip Swing</button>
+        <button type="button" id="btn-flip-hinge" class="btn btn-secondary">Flip Hinge</button>
+      </div>
+    `;
+    document.getElementById('prop-door-w').addEventListener('change', (e) => {
+      door.width = Math.max(0.55, Math.min(2.2, Number(e.target.value) || 0.92));
+      store.emit('geometry');
+      editor2D.render();
+    });
+    document.getElementById('prop-door-h').addEventListener('change', (e) => {
+      door.height = Math.max(1.7, Math.min(2.6, Number(e.target.value) || 2.1));
+      store.emit('geometry');
+    });
+    document.getElementById('btn-flip-swing').addEventListener('click', () => {
+      door.swingDir = -(door.swingDir || 1);
+      store.emit('geometry');
+      editor2D.render();
+    });
+    document.getElementById('btn-flip-hinge').addEventListener('click', () => {
+      door.hingeSide = door.hingeSide === 'end' ? 'start' : 'end';
+      store.emit('geometry');
+      editor2D.render();
+    });
+  } else if (selected.type === 'window') {
+    const win = windows.find((w) => w.id === selected.id);
+    if (!win) return;
+    selectionTitle.textContent = 'Window';
+    selectionBody.innerHTML = `
+      <div class="field-row">
+        <label>Width (m)</label>
+        <input type="number" id="prop-win-w" step="0.1" min="0.4" max="4.0" value="${win.width.toFixed(2)}" />
+      </div>
+      <div class="field-row">
+        <label>Height (m)</label>
+        <input type="number" id="prop-win-h" step="0.1" min="0.4" max="2.4" value="${win.height.toFixed(2)}" />
+      </div>
+      <div class="field-row">
+        <label>Sill Height (m)</label>
+        <input type="number" id="prop-win-sill" step="0.05" min="0.1" max="2.0" value="${win.sillHeight.toFixed(2)}" />
+      </div>
+    `;
+    document.getElementById('prop-win-w').addEventListener('change', (e) => {
+      win.width = Math.max(0.4, Math.min(4.0, Number(e.target.value) || 1.4));
+      store.emit('geometry');
+      editor2D.render();
+    });
+    document.getElementById('prop-win-h').addEventListener('change', (e) => {
+      win.height = Math.max(0.4, Math.min(2.4, Number(e.target.value) || 1.35));
+      store.emit('geometry');
+    });
+    document.getElementById('prop-win-sill').addEventListener('change', (e) => {
+      win.sillHeight = Math.max(0.1, Math.min(2.0, Number(e.target.value) || 0.9));
+      store.emit('geometry');
+    });
+  }
+}
+
+// Export Dropdown Menu
+btnExportMenu.addEventListener('click', (e) => {
+  e.stopPropagation();
+  exportDropdown.classList.toggle('open');
+});
+window.addEventListener('click', () => exportDropdown.classList.remove('open'));
+
+document.getElementById('btn-export-glb').addEventListener('click', async () => {
+  try {
+    await exportGLB(store.state, 'floorplan-house.glb');
+    showToast('Exported floorplan-house.glb — open in Blender via File → Import → glTF 2.0', 4500);
+  } catch (err) {
+    console.error(err);
+    showToast('Failed to export .glb file.');
+  }
+});
+
+document.getElementById('btn-export-obj').addEventListener('click', () => {
+  exportOBJ(store.state, 'floorplan-house.obj');
+  showToast('Exported floorplan-house.obj');
+});
+
+document.getElementById('btn-export-bpy').addEventListener('click', () => {
+  exportBlenderPython(store.state, 'build_house_in_blender.py');
+  showToast('Exported build_house_in_blender.py — run in Blender Scripting tab', 4500);
+});
+
+document.getElementById('btn-export-json').addEventListener('click', () => {
+  const json = store.exportProjectJSON();
+  downloadBlob(new Blob([json], { type: 'application/json' }), 'floorplan-project.json');
+  showToast('Saved floorplan-project.json');
+});
+
+document.getElementById('btn-import-json').addEventListener('click', () => {
+  inputJsonFile.click();
+});
+
+inputJsonFile.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      store.loadPlanData(data, { keepBlueprint: false });
+      syncSettingsUI();
+      editor2D.fitToContent();
+      showToast(`Loaded ${file.name}`);
+    } catch {
+      showToast('Invalid project JSON file.');
+    }
+  };
+  reader.readAsText(file);
+  e.target.value = '';
+});
+
+// Store Subscriptions
+store.subscribe((_, reason) => {
+  renderSelectionPanel();
+  if (reason === 'planLoaded') {
+    editor2D.render();
+  }
+});
+
+// Boot with Modern 1BR Apartment sample so the app is immediately rich & interactive
+store.loadPlanData(SAMPLE_PLANS.apartment);
+syncSettingsUI();
+renderSelectionPanel();
+editor2D.fitToContent();

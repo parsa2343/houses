@@ -1,0 +1,312 @@
+/**
+ * Central state store for Floorplan-to-3D Studio.
+ * Coordinates are stored in real-world meters:
+ *   2D X -> 3D X (east/right)
+ *   2D Y -> 3D Z (south/down)
+ *   3D Y -> elevation (up)
+ */
+
+let nextId = 1;
+export function genId(prefix = 'id') {
+  return `${prefix}_${nextId++}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function createDefaultState() {
+  return {
+    mode: '2d', // '2d' | '3d'
+    cameraMode3D: 'walk', // 'walk' | 'orbit'
+    tool: 'select', // 'select' | 'wall' | 'door' | 'window' | 'calibrate' | 'spawn' | 'pan'
+    selected: null, // { type: 'wall'|'door'|'window', id: string } | null
+    walls: [],
+    doors: [],
+    windows: [],
+    spawn: { x: 0, y: 0, angle: 0 },
+    settings: {
+      wallHeight: 2.8,
+      wallThickness: 0.18,
+      showCeiling: true,
+      wallStyle: 'plaster', // 'plaster' | 'concrete' | 'warm-stone' | 'brick'
+      floorStyle: 'oak', // 'oak' | 'walnut' | 'tile' | 'concrete'
+      pixelsPerMeter: 50,
+    },
+    blueprint: {
+      image: null,
+      name: '',
+      widthPx: 0,
+      heightPx: 0,
+      opacity: 0.55,
+      visible: true,
+    },
+    cv: {
+      threshold: 145,
+      minWallMeters: 0.6,
+      mergeGapMeters: 0.25,
+    },
+  };
+}
+
+export class Store {
+  constructor() {
+    this.state = createDefaultState();
+    this.listeners = new Set();
+    this.history = [];
+    this.future = [];
+    this.maxHistory = 60;
+  }
+
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  emit(reason = 'update') {
+    for (const fn of this.listeners) {
+      fn(this.state, reason);
+    }
+  }
+
+  snapshot() {
+    return JSON.stringify({
+      walls: this.state.walls,
+      doors: this.state.doors,
+      windows: this.state.windows,
+      spawn: this.state.spawn,
+      settings: this.state.settings,
+    });
+  }
+
+  pushHistory() {
+    const snap = this.snapshot();
+    if (this.history.length > 0 && this.history[this.history.length - 1] === snap) {
+      return;
+    }
+    this.history.push(snap);
+    if (this.history.length > this.maxHistory) {
+      this.history.shift();
+    }
+    this.future = [];
+  }
+
+  undo() {
+    if (this.history.length === 0) return false;
+    this.future.push(this.snapshot());
+    const prev = JSON.parse(this.history.pop());
+    Object.assign(this.state, prev);
+    this.state.selected = null;
+    this.emit('geometry');
+    return true;
+  }
+
+  redo() {
+    if (this.future.length === 0) return false;
+    this.history.push(this.snapshot());
+    const next = JSON.parse(this.future.pop());
+    Object.assign(this.state, next);
+    this.state.selected = null;
+    this.emit('geometry');
+    return true;
+  }
+
+  getWall(id) {
+    return this.state.walls.find((w) => w.id === id) || null;
+  }
+
+  getWallLength(wall) {
+    return Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
+  }
+
+  addWall(x1, y1, x2, y2, opts = {}) {
+    if (Math.hypot(x2 - x1, y2 - y1) < 0.15) return null;
+    this.pushHistory();
+    const wall = {
+      id: genId('w'),
+      x1,
+      y1,
+      x2,
+      y2,
+      thickness: opts.thickness ?? this.state.settings.wallThickness,
+      height: opts.height ?? this.state.settings.wallHeight,
+    };
+    this.state.walls.push(wall);
+    this.emit('geometry');
+    return wall;
+  }
+
+  addDoor(wallId, t, opts = {}) {
+    const wall = this.getWall(wallId);
+    if (!wall) return null;
+    const len = this.getWallLength(wall);
+    const width = Math.min(opts.width ?? 0.92, Math.max(0.5, len - 0.2));
+    const margin = (width / 2 + 0.08) / len;
+    const clampedT = Math.max(margin, Math.min(1 - margin, t));
+    this.pushHistory();
+    const door = {
+      id: genId('d'),
+      wallId,
+      t: clampedT,
+      width,
+      height: opts.height ?? 2.1,
+      swingDir: opts.swingDir ?? 1,
+      hingeSide: opts.hingeSide ?? 'start',
+    };
+    this.state.doors.push(door);
+    this.state.selected = { type: 'door', id: door.id };
+    this.emit('geometry');
+    return door;
+  }
+
+  addWindow(wallId, t, opts = {}) {
+    const wall = this.getWall(wallId);
+    if (!wall) return null;
+    const len = this.getWallLength(wall);
+    const width = Math.min(opts.width ?? 1.4, Math.max(0.45, len - 0.2));
+    const margin = (width / 2 + 0.08) / len;
+    const clampedT = Math.max(margin, Math.min(1 - margin, t));
+    this.pushHistory();
+    const win = {
+      id: genId('win'),
+      wallId,
+      t: clampedT,
+      width,
+      height: opts.height ?? 1.35,
+      sillHeight: opts.sillHeight ?? 0.9,
+    };
+    this.state.windows.push(win);
+    this.state.selected = { type: 'window', id: win.id };
+    this.emit('geometry');
+    return win;
+  }
+
+  deleteSelected() {
+    const sel = this.state.selected;
+    if (!sel) return false;
+    this.pushHistory();
+    if (sel.type === 'wall') {
+      this.state.walls = this.state.walls.filter((w) => w.id !== sel.id);
+      this.state.doors = this.state.doors.filter((d) => d.wallId !== sel.id);
+      this.state.windows = this.state.windows.filter((w) => w.wallId !== sel.id);
+    } else if (sel.type === 'door') {
+      this.state.doors = this.state.doors.filter((d) => d.id !== sel.id);
+    } else if (sel.type === 'window') {
+      this.state.windows = this.state.windows.filter((w) => w.id !== sel.id);
+    }
+    this.state.selected = null;
+    this.emit('geometry');
+    return true;
+  }
+
+  loadPlanData(data, { keepBlueprint = false } = {}) {
+    this.pushHistory();
+    this.state.walls = (data.walls || []).map((w) => ({
+      id: w.id || genId('w'),
+      x1: w.x1,
+      y1: w.y1,
+      x2: w.x2,
+      y2: w.y2,
+      thickness: w.thickness ?? this.state.settings.wallThickness,
+      height: w.height ?? this.state.settings.wallHeight,
+    }));
+    const validWallIds = new Set(this.state.walls.map((w) => w.id));
+    this.state.doors = (data.doors || [])
+      .filter((d) => validWallIds.has(d.wallId))
+      .map((d) => ({
+        id: d.id || genId('d'),
+        wallId: d.wallId,
+        t: d.t,
+        width: d.width ?? 0.92,
+        height: d.height ?? 2.1,
+        swingDir: d.swingDir ?? 1,
+        hingeSide: d.hingeSide ?? 'start',
+      }));
+    this.state.windows = (data.windows || [])
+      .filter((w) => validWallIds.has(w.wallId))
+      .map((w) => ({
+        id: w.id || genId('win'),
+        wallId: w.wallId,
+        t: w.t,
+        width: w.width ?? 1.4,
+        height: w.height ?? 1.35,
+        sillHeight: w.sillHeight ?? 0.9,
+      }));
+    if (data.spawn) {
+      this.state.spawn = { ...data.spawn };
+    } else {
+      this.autoCenterSpawn();
+    }
+    if (data.settings) {
+      this.state.settings = { ...this.state.settings, ...data.settings };
+    }
+    if (!keepBlueprint) {
+      this.state.blueprint = {
+        image: null,
+        name: '',
+        widthPx: 0,
+        heightPx: 0,
+        opacity: 0.55,
+        visible: true,
+      };
+    }
+    this.state.selected = null;
+    this.emit('planLoaded');
+  }
+
+  autoCenterSpawn() {
+    if (this.state.walls.length === 0) {
+      this.state.spawn = { x: 0, y: 0, angle: 0 };
+      return;
+    }
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const w of this.state.walls) {
+      minX = Math.min(minX, w.x1, w.x2);
+      maxX = Math.max(maxX, w.x1, w.x2);
+      minY = Math.min(minY, w.y1, w.y2);
+      maxY = Math.max(maxY, w.y1, w.y2);
+    }
+    this.state.spawn = {
+      x: (minX + maxX) / 2,
+      y: (minY + maxY) / 2,
+      angle: 0,
+    };
+  }
+
+  clearWalls() {
+    this.pushHistory();
+    this.state.walls = [];
+    this.state.doors = [];
+    this.state.windows = [];
+    this.state.selected = null;
+    this.emit('geometry');
+  }
+
+  rescaleAll(factor) {
+    if (!Number.isFinite(factor) || factor <= 0.05 || factor > 20) return;
+    this.pushHistory();
+    for (const w of this.state.walls) {
+      w.x1 *= factor;
+      w.y1 *= factor;
+      w.x2 *= factor;
+      w.y2 *= factor;
+    }
+    this.state.spawn.x *= factor;
+    this.state.spawn.y *= factor;
+    this.state.settings.pixelsPerMeter = this.state.settings.pixelsPerMeter / factor;
+    this.emit('geometry');
+  }
+
+  exportProjectJSON() {
+    return JSON.stringify(
+      {
+        version: 1,
+        walls: this.state.walls,
+        doors: this.state.doors,
+        windows: this.state.windows,
+        spawn: this.state.spawn,
+        settings: this.state.settings,
+      },
+      null,
+      2
+    );
+  }
+}
+
+export const store = new Store();

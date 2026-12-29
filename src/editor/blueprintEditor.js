@@ -71,6 +71,80 @@ export class BlueprintEditor {
         this.updateCursor();
       }
     });
+
+    // Touch support: single-finger tool interaction + two-finger pinch zoom/pan
+    this.pinchState = null;
+    this.canvas.addEventListener(
+      'touchstart',
+      (e) => {
+        if (this.store.state.mode !== '2d') return;
+        e.preventDefault();
+        if (e.touches.length === 2) {
+          this.dragTarget = null;
+          this.isPanning = false;
+          const [t1, t2] = e.touches;
+          const rect = this.canvas.getBoundingClientRect();
+          const cx = (t1.clientX + t2.clientX) / 2 - rect.left;
+          const cy = (t1.clientY + t2.clientY) / 2 - rect.top;
+          this.pinchState = {
+            dist: Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY),
+            cx,
+            cy,
+            zoom: this.zoom,
+            panX: this.panX,
+            panY: this.panY,
+          };
+          return;
+        }
+        if (e.touches.length === 1) {
+          this.pinchState = null;
+          const t = e.touches[0];
+          this.onMouseDown({ clientX: t.clientX, clientY: t.clientY, button: 0, shiftKey: false });
+        }
+      },
+      { passive: false }
+    );
+
+    this.canvas.addEventListener(
+      'touchmove',
+      (e) => {
+        if (this.store.state.mode !== '2d') return;
+        e.preventDefault();
+        if (e.touches.length === 2 && this.pinchState) {
+          const [t1, t2] = e.touches;
+          const rect = this.canvas.getBoundingClientRect();
+          const cx = (t1.clientX + t2.clientX) / 2 - rect.left;
+          const cy = (t1.clientY + t2.clientY) / 2 - rect.top;
+          const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+          const ratio = dist / Math.max(10, this.pinchState.dist);
+          const nextZoom = Math.max(12, Math.min(260, this.pinchState.zoom * ratio));
+
+          const worldCenterX = (this.pinchState.cx - this.pinchState.panX) / this.pinchState.zoom;
+          const worldCenterY = (this.pinchState.cy - this.pinchState.panY) / this.pinchState.zoom;
+          this.zoom = nextZoom;
+          this.panX = cx - worldCenterX * nextZoom;
+          this.panY = cy - worldCenterY * nextZoom;
+          this.render();
+          return;
+        }
+        if (e.touches.length === 1 && !this.pinchState) {
+          const t = e.touches[0];
+          this.onMouseMove({ clientX: t.clientX, clientY: t.clientY, shiftKey: false });
+        }
+      },
+      { passive: false }
+    );
+
+    const endTouch = (e) => {
+      if (e.touches.length < 2) {
+        this.pinchState = null;
+      }
+      if (e.touches.length === 0) {
+        this.onMouseUp();
+      }
+    };
+    this.canvas.addEventListener('touchend', endTouch, { passive: true });
+    this.canvas.addEventListener('touchcancel', endTouch, { passive: true });
   }
 
   resize() {

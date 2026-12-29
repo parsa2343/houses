@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>PlanWalk 3D — Floor Plan to 3D Walkthrough &amp; Blender Exporter</title>
     <meta
       name="description"
@@ -175,6 +175,14 @@
           <!-- Drafting Canvas Stage -->
           <div class="canvas-stage" id="canvas-stage-2d">
             <canvas id="blueprint-canvas"></canvas>
+            <button id="btn-toggle-inspector" class="mobile-inspector-btn" type="button" aria-label="Toggle Inspector Panel">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="4" y1="6" x2="20" y2="6" />
+                <line x1="4" y1="12" x2="20" y2="12" />
+                <line x1="4" y1="18" x2="20" y2="18" />
+              </svg>
+              <span>Panel</span>
+            </button>
             <div class="stage-hint" id="editor-hint">
               Click walls to select · Drag endpoints to reshape · Scroll to zoom · Space+drag to pan
             </div>
@@ -323,14 +331,24 @@
             </button>
           </div>
 
-          <!-- Center Crosshair & Door Interaction Prompt -->
+          <!-- Center Crosshair & Tappable Door Interaction Prompt -->
           <div id="crosshair" class="crosshair hidden" aria-hidden="true"></div>
-          <div id="door-prompt" class="door-prompt hidden">
-            <kbd>E</kbd>
+          <button id="door-prompt" class="door-prompt hidden" type="button">
+            <kbd id="door-prompt-key">E</kbd>
             <span id="door-prompt-text">Open Door</span>
+          </button>
+
+          <!-- Mobile Virtual Joystick & Subtle Touch Hint -->
+          <div id="mobile-joystick" class="mobile-joystick hidden" aria-label="Move joystick">
+            <div id="joystick-base" class="joystick-base">
+              <div id="joystick-knob" class="joystick-knob"></div>
+            </div>
+          </div>
+          <div id="mobile-walk-hint" class="mobile-walk-hint hidden">
+            Joystick to move · Swipe to look · Tap door to open
           </div>
 
-          <!-- Click to Start / Pause Overlay -->
+          <!-- Click to Start / Pause Overlay (Desktop Pointer Lock) -->
           <div id="walk-overlay" class="walk-overlay">
             <div class="walk-card">
               <h2>First-Person Walkthrough</h2>

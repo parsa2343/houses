@@ -49,13 +49,40 @@ const btnCamOrbit = document.getElementById('btn-cam-orbit');
 const btnResetSpawn = document.getElementById('btn-reset-spawn');
 const crosshair = document.getElementById('crosshair');
 const doorPrompt = document.getElementById('door-prompt');
+const doorPromptKey = document.getElementById('door-prompt-key');
 const doorPromptText = document.getElementById('door-prompt-text');
 const walkOverlay = document.getElementById('walk-overlay');
 const btnEnterWalk = document.getElementById('btn-enter-walk');
+const mobileJoystick = document.getElementById('mobile-joystick');
+const joystickBase = document.getElementById('joystick-base');
+const joystickKnob = document.getElementById('joystick-knob');
+const mobileWalkHint = document.getElementById('mobile-walk-hint');
+const btnToggleInspector = document.getElementById('btn-toggle-inspector');
+const inspectorEl = document.querySelector('.inspector');
 
 const exportDropdown = document.getElementById('export-dropdown');
 const btnExportMenu = document.getElementById('btn-export-menu');
 const toastEl = document.getElementById('toast');
+
+let touchDetected = false;
+window.addEventListener(
+  'touchstart',
+  () => {
+    if (!touchDetected) {
+      touchDetected = true;
+      if (store.state.mode === '3d') update3DOverlayState();
+    }
+  },
+  { passive: true }
+);
+
+function isMobileMode() {
+  return (
+    touchDetected ||
+    window.matchMedia('(pointer: coarse)').matches ||
+    window.innerWidth <= 768
+  );
+}
 
 let toastTimer = null;
 function showToast(msg, duration = 3200) {
@@ -88,19 +115,19 @@ const editor2D = new BlueprintEditor(blueprintCanvas, store, {
 
 // Initialize 3D Walkthrough Engine
 const viewer3D = new Walkthrough3D(viewport3D, store, {
-  onPointerLockChange: (locked) => {
-    const isWalk = store.state.cameraMode3D === 'walk';
-    walkOverlay.classList.toggle('hidden', locked || !isWalk);
-    crosshair.classList.toggle('hidden', !locked || !isWalk);
-    if (!locked) {
-      doorPrompt.classList.add('hidden');
-    }
+  onPointerLockChange: () => {
+    update3DOverlayState();
   },
   onDoorPrompt: (info) => {
     if (!info || store.state.cameraMode3D !== 'walk') {
       doorPrompt.classList.add('hidden');
       return;
     }
+    if (!isMobileMode() && !viewer3D.isLocked) {
+      doorPrompt.classList.add('hidden');
+      return;
+    }
+    doorPromptKey.textContent = isMobileMode() ? 'Tap' : 'E';
     doorPromptText.textContent = info.isOpen ? 'Close Door' : 'Open Door';
     doorPrompt.classList.remove('hidden');
   },
@@ -115,6 +142,7 @@ function setMode(mode) {
   view3D.classList.toggle('active', mode === '3d');
 
   if (mode === '3d') {
+    inspectorEl.classList.remove('mobile-open');
     if (store.state.walls.length === 0) {
       showToast('Add some walls first (or upload a floor plan) to walk through in 3D.');
     }
@@ -123,6 +151,7 @@ function setMode(mode) {
     update3DOverlayState();
   } else {
     viewer3D.stop();
+    resetJoystickVisual();
     editor2D.resize();
     editor2D.render();
   }
@@ -130,15 +159,36 @@ function setMode(mode) {
 
 function update3DOverlayState() {
   const isWalk = store.state.cameraMode3D === 'walk';
+  const mobile = isMobileMode();
   btnCamWalk.classList.toggle('active', isWalk);
   btnCamOrbit.classList.toggle('active', !isWalk);
-  walkOverlay.classList.toggle('hidden', !isWalk || viewer3D.isLocked);
-  crosshair.classList.toggle('hidden', !isWalk || !viewer3D.isLocked);
-  if (!isWalk) doorPrompt.classList.add('hidden');
+
+  // Mobile/touch skips desktop Pointer Lock modal and shows virtual joystick instead
+  walkOverlay.classList.toggle('hidden', !isWalk || mobile || viewer3D.isLocked);
+  crosshair.classList.toggle('hidden', !isWalk || (!mobile && !viewer3D.isLocked));
+  mobileJoystick.classList.toggle('hidden', !isWalk || !mobile);
+  mobileWalkHint.classList.toggle('hidden', !isWalk || !mobile);
+
+  if (!isWalk || (!mobile && !viewer3D.isLocked)) {
+    doorPrompt.classList.add('hidden');
+  }
 }
+
+window.addEventListener('resize', () => {
+  if (store.state.mode === '3d') update3DOverlayState();
+});
 
 btnMode2D.addEventListener('click', () => setMode('2d'));
 btnMode3D.addEventListener('click', () => setMode('3d'));
+
+btnToggleInspector.addEventListener('click', (e) => {
+  e.stopPropagation();
+  inspectorEl.classList.toggle('mobile-open');
+});
+
+blueprintCanvas.addEventListener('touchstart', () => {
+  inspectorEl.classList.remove('mobile-open');
+}, { passive: true });
 
 btnCamWalk.addEventListener('click', () => {
   store.state.cameraMode3D = 'walk';
@@ -149,6 +199,7 @@ btnCamWalk.addEventListener('click', () => {
 btnCamOrbit.addEventListener('click', () => {
   store.state.cameraMode3D = 'orbit';
   viewer3D.applyCameraMode('orbit', false);
+  resetJoystickVisual();
   update3DOverlayState();
 });
 
@@ -161,10 +212,117 @@ btnEnterWalk.addEventListener('click', () => {
   viewer3D.requestPointerLock();
 });
 
+// Tappable door prompt (mobile & desktop)
+doorPrompt.addEventListener('click', (e) => {
+  e.stopPropagation();
+  viewer3D.interactFocusedDoor();
+});
+doorPrompt.addEventListener(
+  'touchend',
+  (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    viewer3D.interactFocusedDoor();
+  },
+  { passive: false }
+);
+
 viewport3D.addEventListener('click', () => {
-  if (store.state.mode === '3d' && store.state.cameraMode3D === 'walk' && !viewer3D.isLocked) {
+  if (
+    !isMobileMode() &&
+    store.state.mode === '3d' &&
+    store.state.cameraMode3D === 'walk' &&
+    !viewer3D.isLocked
+  ) {
     viewer3D.requestPointerLock();
   }
+});
+
+// Mobile Virtual Joystick (multi-touch safe + mouse fallback)
+let joyTouchId = null;
+let joyMouseActive = false;
+const JOY_MAX_RADIUS = 34;
+
+function updateJoystickFromClient(clientX, clientY) {
+  const rect = joystickBase.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  let dx = clientX - cx;
+  let dy = clientY - cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist > JOY_MAX_RADIUS) {
+    dx = (dx / dist) * JOY_MAX_RADIUS;
+    dy = (dy / dist) * JOY_MAX_RADIUS;
+  }
+  joystickKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+  // Screen Y down = backward, screen Y up = forward
+  viewer3D.setJoystickInput(dx / JOY_MAX_RADIUS, -dy / JOY_MAX_RADIUS);
+}
+
+function resetJoystickVisual() {
+  joyTouchId = null;
+  joyMouseActive = false;
+  joystickKnob.classList.remove('dragging');
+  joystickKnob.style.transform = 'translate(0px, 0px)';
+  viewer3D.setJoystickInput(0, 0);
+}
+
+joystickBase.addEventListener(
+  'touchstart',
+  (e) => {
+    if (joyTouchId !== null) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    joyTouchId = t.identifier;
+    joystickKnob.classList.add('dragging');
+    updateJoystickFromClient(t.clientX, t.clientY);
+    e.preventDefault();
+    e.stopPropagation();
+  },
+  { passive: false }
+);
+
+window.addEventListener(
+  'touchmove',
+  (e) => {
+    if (joyTouchId === null) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouchId) {
+        updateJoystickFromClient(t.clientX, t.clientY);
+        e.preventDefault();
+        break;
+      }
+    }
+  },
+  { passive: false }
+);
+
+const endJoyTouch = (e) => {
+  if (joyTouchId === null) return;
+  for (const t of e.changedTouches) {
+    if (t.identifier === joyTouchId) {
+      resetJoystickVisual();
+      break;
+    }
+  }
+};
+window.addEventListener('touchend', endJoyTouch, { passive: true });
+window.addEventListener('touchcancel', endJoyTouch, { passive: true });
+
+// Mouse fallback for testing joystick on narrow desktop viewports
+joystickBase.addEventListener('mousedown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  joyMouseActive = true;
+  joystickKnob.classList.add('dragging');
+  updateJoystickFromClient(e.clientX, e.clientY);
+});
+window.addEventListener('mousemove', (e) => {
+  if (!joyMouseActive) return;
+  updateJoystickFromClient(e.clientX, e.clientY);
+});
+window.addEventListener('mouseup', () => {
+  if (joyMouseActive) resetJoystickVisual();
 });
 
 // Tool Selection

@@ -44,10 +44,17 @@ export class Walkthrough3D {
     this.eyeHeight = 1.65;
     this.playerRadius = 0.28;
     this.keys = new Set();
+    this.joystickInput = { x: 0, y: 0 }; // x: right [-1..1], y: forward [-1..1]
     this.velocity = new THREE.Vector3();
     this.raycaster = new THREE.Raycaster();
     this.raycaster.far = 2.8;
     this.focusedDoor = null;
+
+    // Mobile touch-look & tap-to-interact state
+    this.lookTouchId = null;
+    this.lookTouchLast = { x: 0, y: 0 };
+    this.lookTouchStart = { x: 0, y: 0, time: 0 };
+    this.lookTouchMoved = 0;
 
     // House assembly references
     this.houseRoot = null;
@@ -133,6 +140,99 @@ export class Walkthrough3D {
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
     });
+
+    // Mobile touch-look (swipe) and tap-to-interact on the 3D canvas
+    const dom = this.renderer.domElement;
+    dom.addEventListener(
+      'touchstart',
+      (e) => {
+        if (this.store.state.mode !== '3d' || this.store.state.cameraMode3D !== 'walk') return;
+        if (this.lookTouchId !== null) return;
+        const touch = e.changedTouches[0];
+        if (!touch) return;
+        this.lookTouchId = touch.identifier;
+        this.lookTouchLast = { x: touch.clientX, y: touch.clientY };
+        this.lookTouchStart = { x: touch.clientX, y: touch.clientY, time: performance.now() };
+        this.lookTouchMoved = 0;
+        e.preventDefault();
+      },
+      { passive: false }
+    );
+
+    dom.addEventListener(
+      'touchmove',
+      (e) => {
+        if (this.lookTouchId === null) return;
+        if (this.store.state.mode !== '3d' || this.store.state.cameraMode3D !== 'walk') return;
+        for (const touch of e.changedTouches) {
+          if (touch.identifier !== this.lookTouchId) continue;
+          const dx = touch.clientX - this.lookTouchLast.x;
+          const dy = touch.clientY - this.lookTouchLast.y;
+          this.lookTouchLast = { x: touch.clientX, y: touch.clientY };
+          this.lookTouchMoved += Math.hypot(dx, dy);
+
+          const sens = 0.0048;
+          this.yaw -= dx * sens;
+          this.pitch -= dy * sens;
+          const limit = Math.PI * 0.46;
+          this.pitch = Math.max(-limit, Math.min(limit, this.pitch));
+          e.preventDefault();
+          break;
+        }
+      },
+      { passive: false }
+    );
+
+    const endLookTouch = (e) => {
+      if (this.lookTouchId === null) return;
+      for (const touch of e.changedTouches) {
+        if (touch.identifier !== this.lookTouchId) continue;
+        const elapsed = performance.now() - this.lookTouchStart.time;
+        const moved = this.lookTouchMoved;
+        this.lookTouchId = null;
+
+        // Short tap without dragging -> interact with tapped door (or focused door)
+        if (e.type === 'touchend' && elapsed < 320 && moved < 14) {
+          this.handleTapInteract(touch.clientX, touch.clientY);
+        }
+        break;
+      }
+    };
+
+    dom.addEventListener('touchend', endLookTouch, { passive: true });
+    dom.addEventListener('touchcancel', endLookTouch, { passive: true });
+  }
+
+  setJoystickInput(x, y) {
+    this.joystickInput.x = x;
+    this.joystickInput.y = y;
+  }
+
+  handleTapInteract(clientX, clientY) {
+    if (this.doorControllers.length === 0) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+    const tapRay = new THREE.Raycaster();
+    tapRay.far = 3.8;
+    tapRay.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    const meshes = this.doorControllers.flatMap((d) => d.interactMeshes);
+    const hits = tapRay.intersectObjects(meshes, false);
+
+    if (hits.length > 0) {
+      const doorId = hits[0].object.userData.doorId;
+      const door = this.doorControllers.find((d) => d.id === doorId);
+      if (door) {
+        this.toggleDoor(door);
+        return;
+      }
+    }
+
+    // Fallback: if user tapped anywhere while facing a nearby door prompt
+    if (this.focusedDoor) {
+      this.toggleDoor(this.focusedDoor);
+    }
   }
 
   resize() {
@@ -242,6 +342,9 @@ export class Walkthrough3D {
   stop() {
     this.running = false;
     this.keys.clear();
+    this.joystickInput.x = 0;
+    this.joystickInput.y = 0;
+    this.lookTouchId = null;
     this.exitPointerLock();
   }
 
@@ -278,20 +381,22 @@ export class Walkthrough3D {
   updateFirstPerson(dt) {
     this.updateFirstPersonCameraRotation();
 
-    // Movement vector in XZ plane
-    let forward = 0;
-    let right = 0;
+    // Movement vector in XZ plane (keyboard + mobile virtual joystick)
+    let forward = this.joystickInput.y;
+    let right = this.joystickInput.x;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) forward += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) forward -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) right += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) right -= 1;
 
     const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 5.2 : 3.0;
+    const mag = Math.hypot(forward, right);
 
-    if (forward !== 0 || right !== 0) {
-      const len = Math.hypot(forward, right);
-      forward /= len;
-      right /= len;
+    if (mag > 0.02) {
+      // Preserve analog magnitude <= 1 for joystick, clamp > 1 for diagonal keyboard
+      const scale = mag > 1 ? 1 / mag : 1;
+      forward *= scale;
+      right *= scale;
 
       const sinY = Math.sin(this.yaw);
       const cosY = Math.cos(this.yaw);
@@ -397,12 +502,19 @@ export class Walkthrough3D {
     }
   }
 
+  toggleDoor(door) {
+    if (!door) return;
+    door.isOpen = !door.isOpen;
+    door.targetAngle = door.isOpen ? door.openAngle : 0;
+    if (door === this.focusedDoor) {
+      this.onDoorPrompt({ isOpen: door.isOpen });
+    }
+    this.playDoorSound(door.isOpen);
+  }
+
   interactFocusedDoor() {
     if (!this.focusedDoor) return;
-    this.focusedDoor.isOpen = !this.focusedDoor.isOpen;
-    this.focusedDoor.targetAngle = this.focusedDoor.isOpen ? this.focusedDoor.openAngle : 0;
-    this.onDoorPrompt({ isOpen: this.focusedDoor.isOpen });
-    this.playDoorSound(this.focusedDoor.isOpen);
+    this.toggleDoor(this.focusedDoor);
   }
 
   playDoorSound(opening) {

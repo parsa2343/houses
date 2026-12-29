@@ -123,6 +123,12 @@ body {
   box-shadow: var(--shadow-sm);
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;

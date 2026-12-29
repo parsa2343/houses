@@ -824,3 +824,43 @@ store.loadPlanData(SAMPLE_PLANS.apartment);
 syncSettingsUI();
 renderSelectionPanel();
 editor2D.fitToContent();
+
+// PWA Service Worker Registration & Native Install Prompt
+const btnInstallPwa = document.getElementById('btn-install-pwa');
+let deferredInstallPrompt = null;
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('Service worker registration skipped:', err);
+    });
+  });
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (btnInstallPwa) {
+    btnInstallPwa.classList.remove('hidden');
+  }
+});
+
+if (btnInstallPwa) {
+  btnInstallPwa.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    const { outcome } = await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+    btnInstallPwa.classList.add('hidden');
+    if (outcome === 'accepted') {
+      showToast('Installing PlanWalk 3D...');
+    }
+  });
+}
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  if (btnInstallPwa) btnInstallPwa.classList.add('hidden');
+  showToast('PlanWalk 3D installed on your device!');
+});
+

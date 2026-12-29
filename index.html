@@ -8,6 +8,13 @@
       name="description"
       content="Upload any floor plan image, auto-detect walls in the browser, place doors and windows, walk through in 3D with WASD and mouse look, and export directly to Blender (.glb, .obj, .py)."
     />
+    <meta name="theme-color" content="#18191b" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="PlanWalk 3D" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link
       rel="icon"
       type="image/svg+xml"
@@ -52,6 +59,13 @@
         </nav>
 
         <div class="topbar-actions">
+          <button id="btn-install-pwa" class="btn btn-secondary hidden" type="button" title="Install PlanWalk 3D App">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M12 3v12m0 0l-4-4m4 4l4-4" />
+              <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+            </svg>
+            <span>Install</span>
+          </button>
           <div class="dropdown" id="export-dropdown">
             <button id="btn-export-menu" class="btn btn-primary" type="button">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">

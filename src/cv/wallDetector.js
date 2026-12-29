@@ -89,13 +89,18 @@ export function detectWallsFromImage(img, options = {}) {
   // 5. Snap endpoints to nearby endpoints and perpendicular T-junctions
   snapEndpoints(segments, 0.28);
 
-  // 6. Final deduplication and cleanup
+  // 6. Detect doorway-sized gaps between collinear walls, bridge them, and place actual doors
+  const { bridgedSegments, detectedOpenings } = bridgeDoorwayGaps(segments, 0.52, 2.35, 0.24);
+
+  // 7. Final deduplication and cleanup
   const walls = [];
-  for (const s of segments) {
+  const doors = [];
+  for (const s of bridgedSegments) {
     const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
     if (len < Math.max(0.35, minWallMeters * 0.7)) continue;
+    const wallId = genId('w');
     walls.push({
-      id: genId('w'),
+      id: wallId,
       x1: round3(s.x1),
       y1: round3(s.y1),
       x2: round3(s.x2),
@@ -103,14 +108,101 @@ export function detectWallsFromImage(img, options = {}) {
       thickness: round3(s.thickness || defaultWallThickness),
       height: defaultWallHeight,
     });
+
+    const openings = detectedOpenings.get(s) || [];
+    for (const op of openings) {
+      const distFromStart = Math.hypot(op.cx - s.x1, op.cy - s.y1);
+      const t = clamp(distFromStart / len, 0.08, 0.92);
+      const doorWidth = round3(clamp(op.gapWidth, 0.74, Math.min(2.2, len - 0.16)));
+      let style = 'single';
+      if (doorWidth >= 1.55) style = 'double';
+      else if (doorWidth >= 1.18) style = 'closet';
+
+      doors.push({
+        id: genId('d'),
+        wallId,
+        t: round3(t),
+        width: doorWidth,
+        height: 2.1,
+        style,
+        swingDir: 1,
+        hingeSide: 'start',
+      });
+    }
   }
 
   return {
     walls,
+    doors,
     stats: {
       rawBands,
       finalWalls: walls.length,
+      finalDoors: doors.length,
     },
+  };
+}
+
+function bridgeDoorwayGaps(segments, minDoorGap, maxDoorGap, perpTol) {
+  const horiz = segments
+    .filter((s) => s.dir === 'h')
+    .map((s) => ({ ...s, x1: Math.min(s.x1, s.x2), x2: Math.max(s.x1, s.x2) }))
+    .sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
+  const vert = segments
+    .filter((s) => s.dir === 'v')
+    .map((s) => ({ ...s, y1: Math.min(s.y1, s.y2), y2: Math.max(s.y1, s.y2) }))
+    .sort((a, b) => a.x1 - b.x1 || a.y1 - b.y1);
+
+  const detectedOpenings = new Map();
+
+  // Group horizontal walls by Y band and bridge doorway gaps
+  const finalH = [];
+  for (const s of horiz) {
+    let bridged = false;
+    for (const m of finalH) {
+      if (Math.abs(m.y1 - s.y1) <= perpTol) {
+        const gap = s.x1 - m.x2;
+        if (gap >= minDoorGap && gap <= maxDoorGap) {
+          const cx = (m.x2 + s.x1) / 2;
+          const cy = (m.y1 + s.y1) / 2;
+          m.x2 = Math.max(m.x2, s.x2);
+          m.y1 = m.y2 = cy;
+          m.thickness = Math.max(m.thickness, s.thickness);
+          if (!detectedOpenings.has(m)) detectedOpenings.set(m, []);
+          detectedOpenings.get(m).push({ cx, cy, gapWidth: gap });
+          bridged = true;
+          break;
+        }
+      }
+    }
+    if (!bridged) finalH.push(s);
+  }
+
+  // Group vertical walls by X band and bridge doorway gaps
+  const finalV = [];
+  for (const s of vert) {
+    let bridged = false;
+    for (const m of finalV) {
+      if (Math.abs(m.x1 - s.x1) <= perpTol) {
+        const gap = s.y1 - m.y2;
+        if (gap >= minDoorGap && gap <= maxDoorGap) {
+          const cx = (m.x1 + s.x1) / 2;
+          const cy = (m.y2 + s.y1) / 2;
+          m.y2 = Math.max(m.y2, s.y2);
+          m.x1 = m.x2 = cx;
+          m.thickness = Math.max(m.thickness, s.thickness);
+          if (!detectedOpenings.has(m)) detectedOpenings.set(m, []);
+          detectedOpenings.get(m).push({ cx, cy, gapWidth: gap });
+          bridged = true;
+          break;
+        }
+      }
+    }
+    if (!bridged) finalV.push(s);
+  }
+
+  return {
+    bridgedSegments: [...finalH, ...finalV],
+    detectedOpenings,
   };
 }
 

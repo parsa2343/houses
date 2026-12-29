@@ -396,12 +396,12 @@ export class Walkthrough3D {
 
     const dt = Math.min(this.clock.getDelta(), 0.05);
 
-    // Animate doors smoothly
+    // Animate single, double, and sliding closet doors smoothly
     for (const door of this.doorControllers) {
-      const diff = door.targetAngle - door.currentAngle;
+      const diff = door.targetOpen - door.currentOpen;
       if (Math.abs(diff) > 0.002) {
-        door.currentAngle += diff * Math.min(1, dt * 8.5);
-        door.pivot.rotation.y = door.currentAngle;
+        door.currentOpen += diff * Math.min(1, dt * 8.5);
+        door.applyProgress(door.currentOpen);
       }
     }
 
@@ -468,7 +468,7 @@ export class Walkthrough3D {
     const activeColliders = [...this.colliders];
     for (const door of this.doorControllers) {
       // Allow walking through once door is at least ~55% open
-      if (Math.abs(door.currentAngle) < Math.abs(door.openAngle) * 0.55) {
+      if (door.currentOpen < 0.55) {
         activeColliders.push(door.collider);
       }
     }
@@ -547,7 +547,7 @@ export class Walkthrough3D {
   toggleDoor(door) {
     if (!door) return;
     door.isOpen = !door.isOpen;
-    door.targetAngle = door.isOpen ? door.openAngle : 0;
+    door.targetOpen = door.isOpen ? 1 : 0;
     if (door === this.focusedDoor) {
       this.onDoorPrompt({ isOpen: door.isOpen });
     }

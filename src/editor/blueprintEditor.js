@@ -402,16 +402,24 @@ export class BlueprintEditor {
     }
 
     if (tool === 'door') {
-      const hit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.45, 24 / this.zoom));
-      if (hit) {
-        this.store.addDoor(hit.wall.id, hit.t);
+      const tightHit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.32, 18 / this.zoom));
+      if (tightHit) {
+        this.store.addDoor(tightHit.wall.id, tightHit.t);
+      } else {
+        // First try bridging an open doorway hole between two collinear wall ends
+        const bridged = this.store.bridgeGapAndAddDoor(wpt.x, wpt.y);
+        if (!bridged) {
+          // Otherwise snap generously to the nearest wall
+          const wideHit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.85, 48 / this.zoom));
+          if (wideHit) this.store.addDoor(wideHit.wall.id, wideHit.t);
+        }
       }
       this.render();
       return;
     }
 
     if (tool === 'window') {
-      const hit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.45, 24 / this.zoom));
+      const hit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.75, 42 / this.zoom));
       if (hit) {
         this.store.addWindow(hit.wall.id, hit.t);
       }
@@ -652,7 +660,9 @@ export class BlueprintEditor {
     if (this.hoverOpening) {
       const { wall, t, type } = this.hoverOpening;
       if (type === 'door') {
-        this.drawDoor(ctx, wall, { t, width: 0.92, swingDir: 1, hingeSide: 'start' }, false, true);
+        const style = this.store.state.doorStyle || 'single';
+        const w = style === 'double' ? 1.6 : style === 'closet' ? 1.5 : 0.92;
+        this.drawDoor(ctx, wall, { t, width: w, style, swingDir: 1, hingeSide: 'start' }, false, true);
       } else {
         this.drawWindow(ctx, wall, { t, width: 1.4 }, false, true);
       }
@@ -862,9 +872,8 @@ export class BlueprintEditor {
 
     const a = this.worldToScreen(pStart.x, pStart.y);
     const b = this.worldToScreen(pEnd.x, pEnd.y);
-    const hScr = this.worldToScreen(hinge.x, hinge.y);
-    const openEnd = this.worldToScreen(hinge.x + nx * door.width, hinge.y + ny * door.width);
     const thickPx = Math.max(5, wall.thickness * this.zoom);
+    const style = door.style || 'single';
 
     ctx.save();
     if (isPreview) ctx.globalAlpha = 0.7;
@@ -878,30 +887,66 @@ export class BlueprintEditor {
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
 
-    // Swing arc
-    const closedAngle = Math.atan2(latch.y - hinge.y, latch.x - hinge.x);
-    const openAngle = Math.atan2(ny, nx);
-    let diff = openAngle - closedAngle;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    const anticlockwise = diff < 0;
+    const drawSwingLeaf = (hingePt, latchPt, leafLen) => {
+      const hScr = this.worldToScreen(hingePt.x, hingePt.y);
+      const openEnd = this.worldToScreen(hingePt.x + nx * leafLen, hingePt.y + ny * leafLen);
+      const closedAngle = Math.atan2(latchPt.y - hingePt.y, latchPt.x - hingePt.x);
+      const openAngle = Math.atan2(ny, nx);
+      let diff = openAngle - closedAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      const anticlockwise = diff < 0;
 
-    ctx.strokeStyle = isSelected ? '#C85A32' : '#8B5E3C';
-    ctx.lineWidth = 1.4;
-    ctx.setLineDash([4, 4]);
-    ctx.beginPath();
-    ctx.arc(hScr.x, hScr.y, door.width * this.zoom, closedAngle, openAngle, anticlockwise);
-    ctx.stroke();
-    ctx.setLineDash([]);
+      ctx.strokeStyle = isSelected ? '#C85A32' : '#8B5E3C';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(hScr.x, hScr.y, leafLen * this.zoom, closedAngle, openAngle, anticlockwise);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-    // Door leaf
-    ctx.strokeStyle = isSelected ? '#C85A32' : '#7A4B2A';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(hScr.x, hScr.y);
-    ctx.lineTo(openEnd.x, openEnd.y);
-    ctx.stroke();
+      ctx.strokeStyle = isSelected ? '#C85A32' : '#7A4B2A';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(hScr.x, hScr.y);
+      ctx.lineTo(openEnd.x, openEnd.y);
+      ctx.stroke();
+    };
+
+    if (style === 'closet') {
+      // Overlapping sliding bypass closet doors (two parallel offset panels)
+      const pnx = -uy;
+      const pny = ux;
+      const trackOff = Math.max(2.5, thickPx * 0.22);
+      const midPt = { x: cx, y: cy };
+      const overlap = door.width * 0.06;
+      const leftEnd = this.worldToScreen(midPt.x + ux * overlap, midPt.y + uy * overlap);
+      const rightStart = this.worldToScreen(midPt.x - ux * overlap, midPt.y - uy * overlap);
+
+      ctx.strokeStyle = isSelected ? '#C85A32' : '#6B4F3B';
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'butt';
+      // Back sliding panel
+      ctx.beginPath();
+      ctx.moveTo(a.x + pnx * trackOff, a.y + pny * trackOff);
+      ctx.lineTo(leftEnd.x + pnx * trackOff, leftEnd.y + pny * trackOff);
+      ctx.stroke();
+      // Front sliding panel
+      ctx.beginPath();
+      ctx.moveTo(rightStart.x - pnx * trackOff, rightStart.y - pny * trackOff);
+      ctx.lineTo(b.x - pnx * trackOff, b.y - pny * trackOff);
+      ctx.stroke();
+    } else if (style === 'double') {
+      // Two opposing hinged leaves meeting at center
+      const midPt = { x: cx, y: cy };
+      drawSwingLeaf(pStart, midPt, door.width / 2);
+      drawSwingLeaf(pEnd, midPt, door.width / 2);
+    } else {
+      // Single hinged door
+      drawSwingLeaf(hinge, latch, door.width);
+    }
+
     ctx.restore();
   }
 

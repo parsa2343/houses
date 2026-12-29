@@ -544,9 +544,10 @@ function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom,
 function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thick, doorData, mats) {
   const width = u2 - u1;
   const height = yTop;
+  const style = doorData.style || 'single';
 
   const doorRoot = new THREE.Group();
-  doorRoot.name = `Door_${doorData.id}`;
+  doorRoot.name = `Door_${style}_${doorData.id}`;
   const uMid = (u1 + u2) / 2;
   doorRoot.position.set(wall.x1 + ux * uMid, 0, wall.y1 + uz * uMid);
   doorRoot.rotation.y = angleY;
@@ -563,49 +564,129 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
   topJamb.position.set(0, height - jambW / 2, 0);
   doorRoot.add(leftJamb, rightJamb, topJamb);
 
-  // Hinged leaf pivot
-  const leafW = Math.max(0.25, width - jambW * 2 - 0.01);
+  const innerW = Math.max(0.3, width - jambW * 2);
   const leafH = Math.max(0.5, height - jambW - 0.015);
-  const leafThick = 0.046;
-  const hingeAtEnd = doorData.hingeSide === 'end';
+  const leafThick = 0.044;
+  const interactMeshes = [];
+  let applyProgress = () => {};
 
-  const pivot = new THREE.Group();
-  pivot.name = 'DoorPivot';
-  pivot.position.set(hingeAtEnd ? width / 2 - jambW : -width / 2 + jambW, 0, 0);
-  doorRoot.add(pivot);
+  const addLeafWithHandle = (parent, leafW, leafDir, mat) => {
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, leafThick), mat);
+    leaf.name = 'DoorLeaf';
+    leaf.position.set((leafW / 2) * leafDir, leafH / 2 + 0.008, 0);
+    leaf.castShadow = true;
+    leaf.receiveShadow = true;
+    leaf.userData.doorId = doorData.id;
+    parent.add(leaf);
+    interactMeshes.push(leaf);
 
-  const leafDir = hingeAtEnd ? -1 : 1;
-  const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, leafThick), mats.doorLeafMat);
-  leaf.name = 'DoorLeaf';
-  leaf.position.set((leafW / 2) * leafDir, leafH / 2 + 0.008, 0);
-  leaf.castShadow = true;
-  leaf.receiveShadow = true;
-  leaf.userData.doorId = doorData.id;
-  pivot.add(leaf);
+    const handleOffsetX = Math.max(0.08, leafW - 0.1) * leafDir;
+    const handleGeo = new THREE.BoxGeometry(0.1, 0.024, 0.024);
+    const handleFront = new THREE.Mesh(handleGeo, mats.handleMat);
+    handleFront.position.set(handleOffsetX, 1.02, leafThick / 2 + 0.028);
+    handleFront.userData.doorId = doorData.id;
+    const handleBack = handleFront.clone();
+    handleBack.position.z = -(leafThick / 2 + 0.028);
+    handleBack.userData.doorId = doorData.id;
+    const spindle = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.011, 0.011, leafThick + 0.056, 8),
+      mats.handleMat
+    );
+    spindle.rotation.x = Math.PI / 2;
+    spindle.position.set(handleOffsetX + 0.035 * leafDir, 1.02, 0);
+    spindle.userData.doorId = doorData.id;
+    parent.add(handleFront, handleBack, spindle);
+    interactMeshes.push(handleFront, handleBack, spindle);
+  };
 
-  // Subtle decorative trim frame on door leaf
-  const handleOffsetX = (leafW - 0.11) * leafDir;
-  const handleGeo = new THREE.BoxGeometry(0.11, 0.024, 0.024);
-  const handleFront = new THREE.Mesh(handleGeo, mats.handleMat);
-  handleFront.position.set(handleOffsetX, 1.02, leafThick / 2 + 0.03);
-  handleFront.userData.doorId = doorData.id;
-  const handleBack = handleFront.clone();
-  handleBack.position.z = -(leafThick / 2 + 0.03);
-  handleBack.userData.doorId = doorData.id;
-  const spindle = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.012, 0.012, leafThick + 0.06, 8),
-    mats.handleMat
-  );
-  spindle.rotation.x = Math.PI / 2;
-  spindle.position.set(handleOffsetX + 0.04 * leafDir, 1.02, 0);
-  spindle.userData.doorId = doorData.id;
-  pivot.add(handleFront, handleBack, spindle);
+  if (style === 'closet') {
+    // Sliding bypass closet doors: top metal track + 2 overlapping offset panels with recessed pulls
+    const closetMat = new THREE.MeshStandardMaterial({ color: 0xebe7df, roughness: 0.58 });
+    const track = new THREE.Mesh(new THREE.BoxGeometry(innerW, 0.035, 0.095), mats.frameMat);
+    track.position.set(0, height - jambW - 0.018, 0);
+    doorRoot.add(track);
+
+    const panelW = innerW * 0.53;
+    const zOff = 0.028;
+
+    const backPanel = new THREE.Mesh(new THREE.BoxGeometry(panelW, leafH, 0.036), closetMat);
+    backPanel.name = 'ClosetPanelBack';
+    backPanel.position.set(-innerW / 2 + panelW / 2, leafH / 2 + 0.008, -zOff);
+    backPanel.castShadow = true;
+    backPanel.receiveShadow = true;
+    backPanel.userData.doorId = doorData.id;
+    doorRoot.add(backPanel);
+    interactMeshes.push(backPanel);
+
+    const frontGroup = new THREE.Group();
+    frontGroup.name = 'ClosetPanelFront';
+    const closedX = innerW / 2 - panelW / 2;
+    const openX = -innerW / 2 + panelW / 2 + 0.06;
+    frontGroup.position.set(closedX, 0, zOff);
+
+    const frontPanel = new THREE.Mesh(new THREE.BoxGeometry(panelW, leafH, 0.036), closetMat);
+    frontPanel.position.set(0, leafH / 2 + 0.008, 0);
+    frontPanel.castShadow = true;
+    frontPanel.receiveShadow = true;
+    frontPanel.userData.doorId = doorData.id;
+    frontGroup.add(frontPanel);
+    interactMeshes.push(frontPanel);
+
+    // Subtle vertical pull handles on front & back of sliding panel
+    const pullF = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.16, 0.02), mats.frameMat);
+    pullF.position.set(panelW / 2 - 0.09, 1.05, 0.024);
+    pullF.userData.doorId = doorData.id;
+    const pullB = pullF.clone();
+    pullB.position.z = -0.024;
+    pullB.userData.doorId = doorData.id;
+    frontGroup.add(pullF, pullB);
+    interactMeshes.push(pullF, pullB);
+
+    doorRoot.add(frontGroup);
+
+    applyProgress = (p) => {
+      frontGroup.position.x = closedX + (openX - closedX) * p;
+    };
+  } else if (style === 'double') {
+    // Symmetrical double hinged doors meeting in the center
+    const singleLeafW = Math.max(0.22, innerW / 2 - 0.008);
+    const swingDir = doorData.swingDir || 1;
+
+    const leftPivot = new THREE.Group();
+    leftPivot.name = 'DoorPivotLeft';
+    leftPivot.position.set(-width / 2 + jambW, 0, 0);
+    addLeafWithHandle(leftPivot, singleLeafW, 1, mats.doorLeafMat);
+    doorRoot.add(leftPivot);
+
+    const rightPivot = new THREE.Group();
+    rightPivot.name = 'DoorPivotRight';
+    rightPivot.position.set(width / 2 - jambW, 0, 0);
+    addLeafWithHandle(rightPivot, singleLeafW, -1, mats.doorLeafMat);
+    doorRoot.add(rightPivot);
+
+    const openRad = Math.PI * 0.52;
+    applyProgress = (p) => {
+      leftPivot.rotation.y = -swingDir * openRad * p;
+      rightPivot.rotation.y = swingDir * openRad * p;
+    };
+  } else {
+    // Single hinged door
+    const leafW = Math.max(0.25, innerW - 0.01);
+    const hingeAtEnd = doorData.hingeSide === 'end';
+    const pivot = new THREE.Group();
+    pivot.name = 'DoorPivot';
+    pivot.position.set(hingeAtEnd ? width / 2 - jambW : -width / 2 + jambW, 0, 0);
+    addLeafWithHandle(pivot, leafW, hingeAtEnd ? -1 : 1, mats.doorLeafMat);
+    doorRoot.add(pivot);
+
+    const swingSign = (doorData.swingDir || 1) * (hingeAtEnd ? 1 : -1);
+    const openAngle = swingSign * (Math.PI * 0.52);
+    applyProgress = (p) => {
+      pivot.rotation.y = openAngle * p;
+    };
+  }
 
   targetGroup.add(doorRoot);
-
-  // Swing angle direction in Three.js Y rotation
-  const swingSign = (doorData.swingDir || 1) * (hingeAtEnd ? 1 : -1);
-  const openAngle = swingSign * (Math.PI * 0.52);
 
   // World-space collider when closed
   const collider = {
@@ -618,12 +699,12 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
 
   return {
     id: doorData.id,
-    pivot,
-    interactMeshes: [leaf, handleFront, handleBack, spindle],
+    style,
+    interactMeshes,
     isOpen: false,
-    currentAngle: 0,
-    targetAngle: 0,
-    openAngle,
+    currentOpen: 0,
+    targetOpen: 0,
+    applyProgress,
     collider,
     worldCenter: new THREE.Vector3(wall.x1 + ux * uMid, 1.15, wall.y1 + uz * uMid),
   };

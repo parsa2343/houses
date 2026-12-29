@@ -838,6 +838,37 @@ input[type='range'] {
   color: var(--ink-muted);
 }
 
+.door-style-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 21;
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.door-style-btn {
+  border: none;
+  background: transparent;
+  padding: 5px 11px;
+  border-radius: 6px;
+  font: 600 12px var(--font-sans);
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.door-style-btn.active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
 .selection-fab {
   position: absolute;
   bottom: max(18px, env(safe-area-inset-bottom));

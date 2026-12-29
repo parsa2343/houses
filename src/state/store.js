@@ -16,7 +16,8 @@ export function createDefaultState() {
     mode: '2d', // '2d' | '3d'
     cameraMode3D: 'walk', // 'walk' | 'orbit'
     tool: 'select', // 'select' | 'wall' | 'door' | 'window' | 'calibrate' | 'spawn' | 'pan'
-    selected: null, // { type: 'wall'|'door'|'window', id: string } | null
+    doorStyle: 'single', // 'single' | 'double' | 'closet'
+    selected: null, // { type: 'wall'|'door'|'window'|'furniture', id: string } | null
     walls: [],
     doors: [],
     windows: [],
@@ -152,8 +153,10 @@ export class Store {
     const wall = this.getWall(wallId);
     if (!wall) return null;
     const len = this.getWallLength(wall);
-    const width = Math.min(opts.width ?? 0.92, Math.max(0.5, len - 0.2));
-    const margin = (width / 2 + 0.08) / len;
+    const style = opts.style || this.state.doorStyle || 'single';
+    const defaultW = style === 'double' ? 1.6 : style === 'closet' ? 1.5 : 0.92;
+    const width = Math.min(opts.width ?? defaultW, Math.max(0.5, len - 0.16));
+    const margin = Math.min(0.45, (width / 2 + 0.06) / Math.max(0.2, len));
     const clampedT = Math.max(margin, Math.min(1 - margin, t));
     this.pushHistory();
     const door = {
@@ -162,6 +165,7 @@ export class Store {
       t: clampedT,
       width,
       height: opts.height ?? 2.1,
+      style,
       swingDir: opts.swingDir ?? 1,
       hingeSide: opts.hingeSide ?? 'start',
     };
@@ -169,6 +173,69 @@ export class Store {
     this.state.selected = { type: 'door', id: door.id };
     this.emit('geometry');
     return door;
+  }
+
+  /**
+   * If a user clicks inside an open gap/hole between two collinear wall ends
+   * with the Door tool, bridge the two walls into one and place an actual door there.
+   */
+  bridgeGapAndAddDoor(wx, wy, styleOverride = null) {
+    const walls = this.state.walls;
+    let bestPair = null;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < walls.length; i++) {
+      for (let j = i + 1; j < walls.length; j++) {
+        const a = walls[i];
+        const b = walls[j];
+        const da = Math.hypot(a.x2 - a.x1, a.y2 - a.y1);
+        const db = Math.hypot(b.x2 - b.x1, b.y2 - b.y1);
+        if (da < 0.2 || db < 0.2) continue;
+        const uax = (a.x2 - a.x1) / da;
+        const uay = (a.y2 - a.y1) / da;
+        const ubx = (b.x2 - b.x1) / db;
+        const uby = (b.y2 - b.y1) / db;
+        // Must be nearly collinear
+        if (Math.abs(uax * ubx + uay * uby) < 0.96) continue;
+
+        // Find closest pair of endpoints between wall a and wall b
+        const ptsA = [
+          { x: a.x1, y: a.y1, other: { x: a.x2, y: a.y2 } },
+          { x: a.x2, y: a.y2, other: { x: a.x1, y: a.y1 } },
+        ];
+        const ptsB = [
+          { x: b.x1, y: b.y1, other: { x: b.x2, y: b.y2 } },
+          { x: b.x2, y: b.y2, other: { x: b.x1, y: b.y1 } },
+        ];
+        for (const pa of ptsA) {
+          for (const pb of ptsB) {
+            const gap = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+            if (gap < 0.45 || gap > 2.6) continue;
+            const midX = (pa.x + pb.x) / 2;
+            const midY = (pa.y + pb.y) / 2;
+            const clickDist = Math.hypot(wx - midX, wy - midY);
+            if (clickDist <= gap * 0.65 + 0.35 && clickDist < bestScore) {
+              bestScore = clickDist;
+              bestPair = { a, b, pa, pb, gap, midX, midY };
+            }
+          }
+        }
+      }
+    }
+
+    if (!bestPair) return null;
+    const { a, b, pa, pb, gap, midX, midY } = bestPair;
+    // Create a bridging wall segment right across the gap so existing wall openings stay intact
+    const bridgeWall = this.addWall(pa.x, pa.y, pb.x, pb.y, {
+      thickness: Math.max(a.thickness, b.thickness),
+      height: Math.max(a.height, b.height),
+    });
+    if (!bridgeWall) return null;
+    const style = styleOverride || this.state.doorStyle || (gap >= 1.55 ? 'double' : gap >= 1.18 ? 'closet' : 'single');
+    return this.addDoor(bridgeWall.id, 0.5, {
+      style,
+      width: Math.max(0.65, Math.min(gap - 0.04, 2.3)),
+    });
   }
 
   addWindow(wallId, t, opts = {}) {
@@ -260,6 +327,7 @@ export class Store {
         t: d.t,
         width: d.width ?? 0.92,
         height: d.height ?? 2.1,
+        style: d.style || 'single',
         swingDir: d.swingDir ?? 1,
         hingeSide: d.hingeSide ?? 'start',
       }));

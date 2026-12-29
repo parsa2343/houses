@@ -406,6 +406,23 @@ const TOOL_HINTS = {
   pan: 'Drag to pan the drafting board · Scroll wheel to zoom',
 };
 
+const doorStyleBar = document.getElementById('door-style-bar');
+
+function setDoorStyle(style) {
+  store.state.doorStyle = style;
+  document.querySelectorAll('.door-style-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.doorStyle === style);
+  });
+  editor2D.render();
+}
+
+document.querySelectorAll('.door-style-btn').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setDoorStyle(btn.dataset.doorStyle);
+  });
+});
+
 function setTool(tool) {
   store.state.tool = tool;
   editor2D.drawStart = null;
@@ -414,6 +431,7 @@ function setTool(tool) {
   document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === tool);
   });
+  doorStyleBar.classList.toggle('hidden', tool !== 'door');
   editorHint.textContent = TOOL_HINTS[tool] || '';
   editor2D.render();
 }
@@ -523,16 +541,18 @@ function runAutoDetect() {
   store.loadPlanData(
     {
       walls: result.walls,
-      doors: [],
+      doors: result.doors || [],
       windows: [],
     },
     { keepBlueprint: true }
   );
   editor2D.render();
   if (result.walls.length > 0) {
+    const doorCount = (result.doors || []).length;
+    const doorMsg = doorCount > 0 ? ` & ${doorCount} door${doorCount === 1 ? '' : 's'}` : '';
     showToast(
-      `Detected ${result.walls.length} walls locally. Refine walls or add Doors (D) & Windows (N)!`,
-      4200
+      `Detected ${result.walls.length} walls${doorMsg}! Tap any door to switch Single / Double / Closet.`,
+      4400
     );
   } else {
     showToast('No walls detected at this threshold — try raising Wall Darkness Threshold or trace manually (W).', 4200);
@@ -661,6 +681,23 @@ btnFabDelete.addEventListener('click', (e) => {
   e.stopPropagation();
   deleteCurrentSelection();
 });
+const btnFabDoorStyle = document.getElementById('btn-fab-door-style');
+btnFabDoorStyle.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const sel = store.state.selected;
+  if (!sel || sel.type !== 'door') return;
+  const door = store.state.doors.find((d) => d.id === sel.id);
+  if (!door) return;
+  const order = ['single', 'double', 'closet'];
+  const next = order[(order.indexOf(door.style || 'single') + 1) % order.length];
+  door.style = next;
+  if (next === 'double' && door.width < 1.2) door.width = 1.6;
+  else if (next === 'closet' && door.width < 1.1) door.width = 1.5;
+  else if (next === 'single' && door.width > 1.25) door.width = 0.92;
+  store.emit('geometry');
+  editor2D.render();
+});
+
 btnFabRotate.addEventListener('click', (e) => {
   e.stopPropagation();
   const sel = store.state.selected;
@@ -691,9 +728,13 @@ function renderSelectionPanel() {
   btnRailDelete.disabled = false;
   selectionFab.classList.remove('hidden');
   btnFabRotate.classList.toggle('hidden', selected.type !== 'furniture');
+  btnFabDoorStyle.classList.toggle('hidden', selected.type !== 'door');
   if (selected.type === 'wall') fabLabel.textContent = 'Wall';
-  else if (selected.type === 'door') fabLabel.textContent = 'Door';
-  else if (selected.type === 'window') fabLabel.textContent = 'Window';
+  else if (selected.type === 'door') {
+    const d = doors.find((item) => item.id === selected.id);
+    const st = d?.style || 'single';
+    fabLabel.textContent = st === 'double' ? 'Double Door' : st === 'closet' ? 'Closet Door' : 'Single Door';
+  } else if (selected.type === 'window') fabLabel.textContent = 'Window';
   else if (selected.type === 'furniture') {
     const f = store.getFurniture(selected.id);
     fabLabel.textContent = f ? f.name : 'Furniture';
@@ -743,11 +784,21 @@ function renderSelectionPanel() {
   } else if (selected.type === 'door') {
     const door = doors.find((d) => d.id === selected.id);
     if (!door) return;
-    selectionTitle.textContent = 'Interactive Door';
+    const style = door.style || 'single';
+    selectionTitle.textContent =
+      style === 'double' ? 'Double Door' : style === 'closet' ? 'Closet Door' : 'Single Door';
     selectionBody.innerHTML = `
       <div class="field-row">
+        <label>Door Type</label>
+        <select id="prop-door-style">
+          <option value="single" ${style === 'single' ? 'selected' : ''}>Single Hinged</option>
+          <option value="double" ${style === 'double' ? 'selected' : ''}>Double Hinged</option>
+          <option value="closet" ${style === 'closet' ? 'selected' : ''}>Closet Sliding</option>
+        </select>
+      </div>
+      <div class="field-row">
         <label>Width (m)</label>
-        <input type="number" id="prop-door-w" step="0.05" min="0.55" max="2.2" value="${door.width.toFixed(2)}" />
+        <input type="number" id="prop-door-w" step="0.05" min="0.55" max="2.6" value="${door.width.toFixed(2)}" />
       </div>
       <div class="field-row">
         <label>Height (m)</label>
@@ -758,8 +809,15 @@ function renderSelectionPanel() {
         <button type="button" id="btn-flip-hinge" class="btn btn-secondary">Flip Hinge</button>
       </div>
     `;
+    document.getElementById('prop-door-style').addEventListener('change', (e) => {
+      door.style = e.target.value;
+      if (door.style === 'double' && door.width < 1.2) door.width = 1.6;
+      else if (door.style === 'closet' && door.width < 1.1) door.width = 1.5;
+      store.emit('geometry');
+      editor2D.render();
+    });
     document.getElementById('prop-door-w').addEventListener('change', (e) => {
-      door.width = Math.max(0.55, Math.min(2.2, Number(e.target.value) || 0.92));
+      door.width = Math.max(0.55, Math.min(2.6, Number(e.target.value) || 0.92));
       store.emit('geometry');
       editor2D.render();
     });

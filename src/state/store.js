@@ -20,6 +20,7 @@ export function createDefaultState() {
     walls: [],
     doors: [],
     windows: [],
+    furniture: [],
     spawn: { x: 0, y: 0, angle: 0 },
     settings: {
       wallHeight: 2.8,
@@ -84,6 +85,7 @@ export class Store {
       walls: this.state.walls,
       doors: this.state.doors,
       windows: this.state.windows,
+      furniture: this.state.furniture,
       spawn: this.state.spawn,
       settings: this.state.settings,
     });
@@ -191,6 +193,32 @@ export class Store {
     return win;
   }
 
+  getFurniture(id) {
+    return this.state.furniture.find((f) => f.id === id) || null;
+  }
+
+  addFurniture(opts = {}) {
+    this.pushHistory();
+    const item = {
+      id: genId('furn'),
+      name: opts.name || 'Furniture',
+      category: opts.category || 'sofa',
+      x: opts.x ?? 0,
+      y: opts.y ?? 0,
+      width: opts.width ?? 1.8,
+      depth: opts.depth ?? 0.9,
+      height: opts.height ?? 0.8,
+      rotation: opts.rotation ?? 0,
+      color: opts.color || '#7d756d',
+      textureUrl: opts.textureUrl || null,
+      glbDataUrl: opts.glbDataUrl || null,
+    };
+    this.state.furniture.push(item);
+    this.state.selected = { type: 'furniture', id: item.id };
+    this.emit('geometry');
+    return item;
+  }
+
   deleteSelected() {
     const sel = this.state.selected;
     if (!sel) return false;
@@ -203,6 +231,8 @@ export class Store {
       this.state.doors = this.state.doors.filter((d) => d.id !== sel.id);
     } else if (sel.type === 'window') {
       this.state.windows = this.state.windows.filter((w) => w.id !== sel.id);
+    } else if (sel.type === 'furniture') {
+      this.state.furniture = this.state.furniture.filter((f) => f.id !== sel.id);
     }
     this.state.selected = null;
     this.emit('geometry');
@@ -243,6 +273,20 @@ export class Store {
         height: w.height ?? 1.35,
         sillHeight: w.sillHeight ?? 0.9,
       }));
+    this.state.furniture = (data.furniture || []).map((f) => ({
+      id: f.id || genId('furn'),
+      name: f.name || 'Furniture',
+      category: f.category || 'sofa',
+      x: f.x ?? 0,
+      y: f.y ?? 0,
+      width: f.width ?? 1.8,
+      depth: f.depth ?? 0.9,
+      height: f.height ?? 0.8,
+      rotation: f.rotation ?? 0,
+      color: f.color || '#7d756d',
+      textureUrl: f.textureUrl || null,
+      glbDataUrl: f.glbDataUrl || null,
+    }));
     if (data.spawn) {
       this.state.spawn = { ...data.spawn };
     } else {
@@ -289,6 +333,7 @@ export class Store {
     this.state.walls = [];
     this.state.doors = [];
     this.state.windows = [];
+    this.state.furniture = [];
     this.state.selected = null;
     this.emit('geometry');
   }
@@ -302,6 +347,10 @@ export class Store {
       w.x2 *= factor;
       w.y2 *= factor;
     }
+    for (const f of this.state.furniture) {
+      f.x *= factor;
+      f.y *= factor;
+    }
     this.state.spawn.x *= factor;
     this.state.spawn.y *= factor;
     this.state.settings.pixelsPerMeter = this.state.settings.pixelsPerMeter / factor;
@@ -311,10 +360,11 @@ export class Store {
   exportProjectJSON() {
     return JSON.stringify(
       {
-        version: 1,
+        version: 2,
         walls: this.state.walls,
         doors: this.state.doors,
         windows: this.state.windows,
+        furniture: this.state.furniture,
         spawn: this.state.spawn,
         settings: this.state.settings,
       },

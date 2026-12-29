@@ -346,6 +346,25 @@ export class BlueprintEditor {
       return { kind: 'wall', wall: closest.wall };
     }
 
+    // 6. Test furniture (non-rugs first so items on top of rugs are selectable first)
+    const furniture = this.store.state.furniture || [];
+    const ordered = [
+      ...furniture.filter((f) => f.category !== 'rug'),
+      ...furniture.filter((f) => f.category === 'rug'),
+    ];
+    for (let i = ordered.length - 1; i >= 0; i--) {
+      const f = ordered[i];
+      const dx = wx - f.x;
+      const dy = wy - f.y;
+      const cos = Math.cos(-(f.rotation || 0));
+      const sin = Math.sin(-(f.rotation || 0));
+      const lx = dx * cos - dy * sin;
+      const ly = dx * sin + dy * cos;
+      if (Math.abs(lx) <= f.width / 2 + 0.06 && Math.abs(ly) <= f.depth / 2 + 0.06) {
+        return { kind: 'furniture', item: f, offsetX: dx, offsetY: dy };
+      }
+    }
+
     return null;
   }
 
@@ -453,6 +472,16 @@ export class BlueprintEditor {
     } else if (hit.kind === 'wall') {
       this.store.state.selected = { type: 'wall', id: hit.wall.id };
       this.store.emit('selection');
+    } else if (hit.kind === 'furniture') {
+      this.store.state.selected = { type: 'furniture', id: hit.item.id };
+      this.store.pushHistory();
+      this.dragTarget = {
+        kind: 'furniture',
+        item: hit.item,
+        offsetX: hit.offsetX,
+        offsetY: hit.offsetY,
+      };
+      this.store.emit('selection');
     }
     this.render();
   }
@@ -501,6 +530,11 @@ export class BlueprintEditor {
         const len = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
         const margin = Math.min(0.45, (win.width / 2 + 0.06) / Math.max(0.2, len));
         win.t = Math.max(margin, Math.min(1 - margin, proj.t));
+        this.store.emit('geometry');
+      } else if (this.dragTarget.kind === 'furniture') {
+        const { item, offsetX, offsetY } = this.dragTarget;
+        item.x = Math.round((wpt.x - offsetX) * 20) / 20;
+        item.y = Math.round((wpt.y - offsetY) * 20) / 20;
         this.store.emit('geometry');
       } else if (this.dragTarget.kind === 'spawn') {
         this.store.state.spawn.x = Math.round(wpt.x * 20) / 20;
@@ -577,6 +611,19 @@ export class BlueprintEditor {
       ctx.globalAlpha = blueprint.opacity;
       ctx.drawImage(blueprint.image, origin.x - bw / 2, origin.y - bh / 2, bw, bh);
       ctx.restore();
+    }
+
+    // Furniture (rugs first, then solid items, drawn cleanly beneath walls)
+    const furniture = this.store.state.furniture || [];
+    for (const item of furniture) {
+      if (item.category !== 'rug') continue;
+      const isSelected = selected && selected.type === 'furniture' && selected.id === item.id;
+      this.drawFurniture(ctx, item, isSelected);
+    }
+    for (const item of furniture) {
+      if (item.category === 'rug') continue;
+      const isSelected = selected && selected.type === 'furniture' && selected.id === item.id;
+      this.drawFurniture(ctx, item, isSelected);
     }
 
     // Walls
@@ -856,6 +903,78 @@ export class BlueprintEditor {
     ctx.lineTo(openEnd.x, openEnd.y);
     ctx.stroke();
     ctx.restore();
+  }
+
+  drawFurniture(ctx, item, isSelected) {
+    const p = this.worldToScreen(item.x, item.y);
+    const wPx = item.width * this.zoom;
+    const dPx = item.depth * this.zoom;
+
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(item.rotation || 0);
+
+    const fill = item.color || '#8c837a';
+    const isRug = item.category === 'rug';
+    const isRound = item.category === 'round-table';
+
+    ctx.fillStyle = fill;
+    ctx.globalAlpha = isRug ? 0.32 : 0.72;
+    ctx.strokeStyle = isSelected ? '#C85A32' : '#2E3136';
+    ctx.lineWidth = isSelected ? 2.4 : 1.2;
+
+    if (isRound) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, wPx / 2, dPx / 2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.stroke();
+    } else {
+      if (isRug) ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.roundRect(-wPx / 2, -dPx / 2, wPx, dPx, 3);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Architectural top-down detail cues (backrest / pillows / front edge)
+    ctx.strokeStyle = 'rgba(24, 25, 27, 0.35)';
+    ctx.lineWidth = 1;
+    if (item.category === 'sofa' || item.category === 'chair') {
+      const backH = Math.min(dPx * 0.28, 16);
+      ctx.strokeRect(-wPx / 2 + 2, -dPx / 2 + 2, wPx - 4, backH);
+    } else if (item.category === 'sectional') {
+      const backH = Math.min(dPx * 0.2, 16);
+      ctx.strokeRect(-wPx / 2 + 2, -dPx / 2 + 2, wPx - 4, backH);
+      ctx.strokeRect(-wPx / 2 + 2, -dPx / 2 + 2, wPx * 0.38, dPx - 4);
+    } else if (item.category === 'bed') {
+      const pillowH = Math.min(dPx * 0.22, 20);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+      ctx.fillRect(-wPx * 0.42, -dPx / 2 + 4, wPx * 0.38, pillowH);
+      ctx.fillRect(wPx * 0.04, -dPx / 2 + 4, wPx * 0.38, pillowH);
+    }
+
+    // Label when big enough on screen
+    if (wPx > 34 && dPx > 18) {
+      ctx.fillStyle = isSelected ? '#C85A32' : '#18191B';
+      ctx.font = '600 10px "Inter", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.name || item.category, 0, 0, wPx - 6);
+    }
+
+    ctx.restore();
+
+    if (isSelected) {
+      this.drawDimensionPill(
+        ctx,
+        p.x,
+        p.y - Math.max(wPx, dPx) / 2 - 14,
+        `${item.width.toFixed(2)} × ${item.depth.toFixed(2)} m`
+      );
+    }
   }
 
   drawSpawn(ctx, spawn) {

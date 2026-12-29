@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import { buildFurnitureGroup } from './furnitureBuilder.js';
 
 const textureCache = new Map();
 
@@ -462,6 +463,13 @@ export function buildHouse3D(state) {
     ceilingMesh.receiveShadow = true;
     ceilingGroup.add(ceilingMesh);
     ceilingGroup.visible = settings.showCeiling;
+  }
+
+  // True-scale 3D furniture & solid colliders
+  if (state.furniture && state.furniture.length > 0) {
+    const builtFurn = buildFurnitureGroup(state.furniture);
+    root.add(builtFurn.group);
+    colliders.push(...builtFurn.colliders);
   }
 
   const bounds = Number.isFinite(minX)

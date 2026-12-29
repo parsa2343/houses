@@ -2,6 +2,7 @@ import './style.css';
 import { store } from './state/store.js';
 import { detectWallsFromImage } from './cv/wallDetector.js';
 import { analyzeRoomPhotos, resizeImageToDataUrl } from './cv/photoAnalyzer.js';
+import { FURNITURE_PRESETS, parseDimensionsText, sampleProductPhoto } from './utils/dimensionParser.js';
 import { BlueprintEditor } from './editor/blueprintEditor.js';
 import { Walkthrough3D } from './scene/walkthrough3D.js';
 import { exportGLB, exportOBJ, exportBlenderPython, downloadBlob } from './export/exporters.js';
@@ -769,6 +770,60 @@ function renderSelectionPanel() {
       win.sillHeight = Math.max(0.1, Math.min(2.0, Number(e.target.value) || 0.9));
       store.emit('geometry');
     });
+  } else if (selected.type === 'furniture') {
+    const item = store.getFurniture(selected.id);
+    if (!item) return;
+    selectionTitle.textContent = item.name || 'Furniture';
+    selectionBody.innerHTML = `
+      <div class="field-row">
+        <label>Width (m)</label>
+        <input type="number" id="prop-furn-w" step="0.05" min="0.15" max="10" value="${item.width.toFixed(2)}" />
+      </div>
+      <div class="field-row">
+        <label>Depth (m)</label>
+        <input type="number" id="prop-furn-d" step="0.05" min="0.15" max="10" value="${item.depth.toFixed(2)}" />
+      </div>
+      <div class="field-row">
+        <label>Height (m)</label>
+        <input type="number" id="prop-furn-h" step="0.05" min="0.02" max="4" value="${item.height.toFixed(2)}" />
+      </div>
+      <div class="field-row">
+        <label>Color</label>
+        <input type="color" id="prop-furn-color" value="${item.color || '#7d756d'}" />
+      </div>
+      <div class="btn-row">
+        <button type="button" id="btn-furn-rot90" class="btn btn-secondary">Rotate 90°</button>
+        <button type="button" id="btn-furn-photo" class="btn btn-secondary">${item.textureUrl ? 'Change Photo' : '+ Product Photo'}</button>
+      </div>
+    `;
+    document.getElementById('prop-furn-w').addEventListener('change', (e) => {
+      item.width = Math.max(0.15, Math.min(10, Number(e.target.value) || item.width));
+      store.emit('geometry');
+      editor2D.render();
+    });
+    document.getElementById('prop-furn-d').addEventListener('change', (e) => {
+      item.depth = Math.max(0.15, Math.min(10, Number(e.target.value) || item.depth));
+      store.emit('geometry');
+      editor2D.render();
+    });
+    document.getElementById('prop-furn-h').addEventListener('change', (e) => {
+      item.height = Math.max(0.02, Math.min(4, Number(e.target.value) || item.height));
+      store.emit('geometry');
+    });
+    document.getElementById('prop-furn-color').addEventListener('input', (e) => {
+      item.color = e.target.value;
+      item.textureUrl = null;
+      editor2D.render();
+    });
+    document.getElementById('btn-furn-rot90').addEventListener('click', () => {
+      item.rotation = ((item.rotation || 0) + Math.PI / 2) % (Math.PI * 2);
+      store.emit('geometry');
+      editor2D.render();
+    });
+    document.getElementById('btn-furn-photo').addEventListener('click', () => {
+      pendingFurnPhotoId = item.id;
+      inputFurnPhoto.click();
+    });
   }
 }
 
@@ -974,6 +1029,114 @@ btnResetPhotos.addEventListener('click', () => {
   });
   renderRoomPhotosUI();
   showToast('Reset to default architectural materials');
+});
+
+// True-Scale Furniture Builder & .GLB Importer
+const selectFurnCat = document.getElementById('select-furn-cat');
+const inputFurnDims = document.getElementById('input-furn-dims');
+const btnAddFurn = document.getElementById('btn-add-furn');
+const btnImportGlb = document.getElementById('btn-import-glb');
+const inputFurnGlb = document.getElementById('input-furn-glb');
+const inputFurnPhoto = document.getElementById('input-furn-photo');
+
+let pendingFurnPhotoId = null;
+
+function getRoomCenter() {
+  const { walls } = store.state;
+  if (!walls || walls.length === 0) return { x: 0, y: 0 };
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const w of walls) {
+    minX = Math.min(minX, w.x1, w.x2);
+    maxX = Math.max(maxX, w.x1, w.x2);
+    minY = Math.min(minY, w.y1, w.y2);
+    maxY = Math.max(maxY, w.y1, w.y2);
+  }
+  return {
+    x: Math.round(((minX + maxX) / 2) * 20) / 20,
+    y: Math.round(((minY + maxY) / 2) * 20) / 20,
+  };
+}
+
+btnAddFurn.addEventListener('click', () => {
+  const cat = selectFurnCat.value;
+  const preset = FURNITURE_PRESETS[cat] || FURNITURE_PRESETS.sofa;
+  const parsed = parseDimensionsText(inputFurnDims.value);
+  const center = getRoomCenter();
+
+  const item = store.addFurniture({
+    name: preset.label,
+    category: cat,
+    x: center.x,
+    y: center.y,
+    width: parsed?.width ?? preset.width,
+    depth: parsed?.depth ?? preset.depth,
+    height: parsed?.height ?? preset.height,
+    color: preset.color,
+  });
+
+  setTool('select');
+  editor2D.render();
+  if (isNarrowScreen()) {
+    inspectorOpen = false;
+    syncSidebars(false);
+  }
+  showToast(
+    `Added ${item.name} (${item.width.toFixed(2)} × ${item.depth.toFixed(2)} × ${item.height.toFixed(2)} m) — drag in 2D to position`,
+    3800
+  );
+});
+
+btnImportGlb.addEventListener('click', () => inputFurnGlb.click());
+
+inputFurnGlb.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    const parsed = parseDimensionsText(inputFurnDims.value);
+    const center = getRoomCenter();
+    const cleanName = file.name.replace(/\.(glb|gltf)$/i, '').slice(0, 22) || '3D Model';
+    const item = store.addFurniture({
+      name: cleanName,
+      category: 'glb',
+      x: center.x,
+      y: center.y,
+      width: parsed?.width ?? 1.2,
+      depth: parsed?.depth ?? 0.9,
+      height: parsed?.height ?? 0.85,
+      color: '#6b7280',
+      glbDataUrl: reader.result,
+    });
+    setTool('select');
+    editor2D.render();
+    if (isNarrowScreen()) {
+      inspectorOpen = false;
+      syncSidebars(false);
+    }
+    showToast(`Imported ${item.name} (.glb) at ${item.width.toFixed(2)} × ${item.depth.toFixed(2)} × ${item.height.toFixed(2)} m`, 4000);
+  };
+  reader.readAsDataURL(file);
+});
+
+inputFurnPhoto.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || !file.type.startsWith('image/') || !pendingFurnPhotoId) return;
+  const item = store.getFurniture(pendingFurnPhotoId);
+  pendingFurnPhotoId = null;
+  if (!item) return;
+  try {
+    const img = await loadImageFromFile(file);
+    const sampled = sampleProductPhoto(img);
+    item.color = sampled.color;
+    item.textureUrl = sampled.textureUrl;
+    store.emit('geometry');
+    editor2D.render();
+    showToast(`Matched ${item.name} color & fabric texture from photo!`);
+  } catch {
+    showToast('Could not sample product photo.');
+  }
 });
 
 // Boot with Modern 1BR Apartment sample so the app is immediately rich & interactive

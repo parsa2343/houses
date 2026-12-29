@@ -334,6 +334,44 @@
               </div>
             </section>
 
+            <!-- True-Scale Furniture -->
+            <section class="panel-section">
+              <div class="section-head">
+                <h2>True-Scale Furniture</h2>
+              </div>
+
+              <div class="field-row">
+                <label for="select-furn-cat">Piece</label>
+                <select id="select-furn-cat">
+                  <option value="sofa">Sofa</option>
+                  <option value="sectional">L-Sectional Sofa</option>
+                  <option value="bed">Queen Bed</option>
+                  <option value="table">Dining Table</option>
+                  <option value="round-table">Round Table</option>
+                  <option value="desk">Desk</option>
+                  <option value="coffee-table">Coffee Table</option>
+                  <option value="chair">Armchair</option>
+                  <option value="tv-stand">TV Console</option>
+                  <option value="bookshelf">Bookshelf</option>
+                  <option value="rug">Area Rug</option>
+                </select>
+              </div>
+
+              <input
+                type="text"
+                id="input-furn-dims"
+                class="text-input"
+                placeholder='Optional size: 84" x 36" x 32" or 210x95 cm'
+              />
+
+              <div class="btn-row">
+                <button id="btn-add-furn" class="btn btn-primary" type="button">+ Add Piece</button>
+                <button id="btn-import-glb" class="btn btn-secondary" type="button">+ Import .GLB</button>
+              </div>
+              <input type="file" id="input-furn-glb" accept=".glb,.gltf" hidden />
+              <input type="file" id="input-furn-photo" accept="image/*" hidden />
+            </section>
+
             <!-- Selected Object Properties -->
             <section class="panel-section" id="selection-panel">
               <div class="section-head">

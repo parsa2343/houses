@@ -476,7 +476,8 @@ body {
 }
 
 .field-row select,
-.field-row input[type='number'] {
+.field-row input[type='number'],
+.field-row input[type='text'] {
   width: 142px;
   padding: 5px 8px;
   border: 1px solid var(--border-strong);
@@ -484,6 +485,30 @@ body {
   background: var(--bg-surface);
   color: var(--ink-primary);
   font: 500 12px var(--font-sans);
+}
+
+.field-row input[type='color'] {
+  width: 52px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+
+.text-input {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  font: 500 12px var(--font-sans);
+}
+
+.text-input::placeholder {
+  color: var(--ink-muted);
 }
 
 .slider-field {

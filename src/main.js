@@ -57,8 +57,12 @@ const mobileJoystick = document.getElementById('mobile-joystick');
 const joystickBase = document.getElementById('joystick-base');
 const joystickKnob = document.getElementById('joystick-knob');
 const mobileWalkHint = document.getElementById('mobile-walk-hint');
+const btnToggleTools = document.getElementById('btn-toggle-tools');
+const btnCloseTools = document.getElementById('btn-close-tools');
 const btnToggleInspector = document.getElementById('btn-toggle-inspector');
-const inspectorEl = document.querySelector('.inspector');
+const btnCloseInspector = document.getElementById('btn-close-inspector');
+const toolRailEl = document.getElementById('tool-rail');
+const inspectorEl = document.getElementById('inspector-panel');
 
 const exportDropdown = document.getElementById('export-dropdown');
 const btnExportMenu = document.getElementById('btn-export-menu');
@@ -82,6 +86,34 @@ function isMobileMode() {
     window.matchMedia('(pointer: coarse)').matches ||
     window.innerWidth <= 768
   );
+}
+
+function isNarrowScreen() {
+  return window.innerWidth <= 768;
+}
+
+// Collapsible Sidebars (both start closed on mobile for a clean, uncluttered canvas)
+let toolsOpen = !isNarrowScreen();
+let inspectorOpen = !isNarrowScreen();
+
+function syncSidebars(resizeCanvas = true) {
+  const narrow = isNarrowScreen();
+  if (narrow) {
+    toolRailEl.classList.toggle('mobile-open', toolsOpen);
+    toolRailEl.classList.remove('collapsed');
+    inspectorEl.classList.toggle('mobile-open', inspectorOpen);
+    inspectorEl.classList.remove('collapsed');
+  } else {
+    toolRailEl.classList.remove('mobile-open');
+    toolRailEl.classList.toggle('collapsed', !toolsOpen);
+    inspectorEl.classList.remove('mobile-open');
+    inspectorEl.classList.toggle('collapsed', !inspectorOpen);
+  }
+  btnToggleTools.classList.toggle('visible', !toolsOpen);
+  btnToggleInspector.classList.toggle('visible', !inspectorOpen);
+  if (resizeCanvas && store.state.mode === '2d' && typeof editor2D !== 'undefined') {
+    editor2D.resize();
+  }
 }
 
 let toastTimer = null;
@@ -142,7 +174,11 @@ function setMode(mode) {
   view3D.classList.toggle('active', mode === '3d');
 
   if (mode === '3d') {
-    inspectorEl.classList.remove('mobile-open');
+    if (isNarrowScreen()) {
+      toolsOpen = false;
+      inspectorOpen = false;
+      syncSidebars(false);
+    }
     if (store.state.walls.length === 0) {
       showToast('Add some walls first (or upload a floor plan) to walk through in 3D.');
     }
@@ -175,20 +211,52 @@ function update3DOverlayState() {
 }
 
 window.addEventListener('resize', () => {
+  syncSidebars(false);
   if (store.state.mode === '3d') update3DOverlayState();
 });
 
 btnMode2D.addEventListener('click', () => setMode('2d'));
 btnMode3D.addEventListener('click', () => setMode('3d'));
 
-btnToggleInspector.addEventListener('click', (e) => {
+btnToggleTools.addEventListener('click', (e) => {
   e.stopPropagation();
-  inspectorEl.classList.toggle('mobile-open');
+  toolsOpen = true;
+  if (isNarrowScreen()) inspectorOpen = false;
+  syncSidebars(true);
 });
 
-blueprintCanvas.addEventListener('touchstart', () => {
-  inspectorEl.classList.remove('mobile-open');
-}, { passive: true });
+btnCloseTools.addEventListener('click', (e) => {
+  e.stopPropagation();
+  toolsOpen = false;
+  syncSidebars(true);
+});
+
+btnToggleInspector.addEventListener('click', (e) => {
+  e.stopPropagation();
+  inspectorOpen = true;
+  if (isNarrowScreen()) toolsOpen = false;
+  syncSidebars(true);
+});
+
+btnCloseInspector.addEventListener('click', (e) => {
+  e.stopPropagation();
+  inspectorOpen = false;
+  syncSidebars(true);
+});
+
+blueprintCanvas.addEventListener(
+  'touchstart',
+  () => {
+    if (isNarrowScreen() && (toolsOpen || inspectorOpen)) {
+      toolsOpen = false;
+      inspectorOpen = false;
+      syncSidebars(false);
+    }
+  },
+  { passive: true }
+);
+
+syncSidebars(false);
 
 btnCamWalk.addEventListener('click', () => {
   store.state.cameraMode3D = 'walk';
@@ -349,7 +417,13 @@ function setTool(tool) {
 }
 
 document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
-  btn.addEventListener('click', () => setTool(btn.dataset.tool));
+  btn.addEventListener('click', () => {
+    setTool(btn.dataset.tool);
+    if (isNarrowScreen()) {
+      toolsOpen = false;
+      syncSidebars(false);
+    }
+  });
 });
 
 document.getElementById('btn-undo').addEventListener('click', () => {

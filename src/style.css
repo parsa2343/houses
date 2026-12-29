@@ -720,11 +720,10 @@ input[type='range'] {
   z-index: 16;
 }
 
-.mobile-inspector-btn {
+.stage-drawer-btn {
   display: none;
   position: absolute;
   top: 12px;
-  right: 12px;
   z-index: 20;
   align-items: center;
   gap: 6px;
@@ -737,6 +736,63 @@ input[type='range'] {
   font: 600 12px var(--font-sans);
   box-shadow: var(--shadow-sm);
   cursor: pointer;
+}
+
+.stage-drawer-btn.left {
+  left: 12px;
+}
+
+.stage-drawer-btn.right {
+  right: 12px;
+}
+
+.stage-drawer-btn.visible {
+  display: inline-flex;
+}
+
+.inspector-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font: 600 12px var(--font-sans);
+  color: var(--ink-primary);
+  flex-shrink: 0;
+}
+
+.sidebar-close-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-secondary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sidebar-close-btn:hover {
+  background: rgba(24, 25, 27, 0.08);
+  color: var(--ink-primary);
+}
+
+.rail-close-btn {
+  width: 36px;
+  height: 28px;
+  margin-bottom: 2px;
+}
+
+.tool-rail {
+  overflow-x: hidden;
+}
+
+.tool-rail.collapsed,
+.inspector.collapsed {
+  display: none;
 }
 
 .walk-overlay {
@@ -842,7 +898,7 @@ input[type='range'] {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .topbar {
     height: 50px;
     padding: 0 10px;
@@ -853,23 +909,46 @@ input[type='range'] {
     display: none;
   }
 
+  .hide-xs {
+    display: none;
+  }
+
   .mode-btn {
-    padding: 6px 10px;
-    font-size: 12px;
+    padding: 6px 12px;
+    font-size: 12.5px;
   }
 
   .btn-primary#btn-export-menu {
-    padding: 6px 10px;
-    font-size: 12px;
+    padding: 6px 11px;
+    font-size: 12.5px;
   }
 
+  /* Slide-over left tool drawer on mobile */
   .tool-rail {
-    width: 54px;
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 62px;
     padding: 8px 4px;
+    z-index: 24;
+    box-shadow: 8px 0 24px rgba(24, 25, 27, 0.16);
+    display: flex;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+  }
+
+  .tool-rail.collapsed {
+    display: flex;
+    transform: translateX(-100%);
+  }
+
+  .tool-rail.mobile-open {
+    transform: translateX(0);
   }
 
   .tool-btn {
-    width: 46px;
+    width: 50px;
     padding: 6px 2px 5px;
   }
 
@@ -881,10 +960,7 @@ input[type='range'] {
     display: none;
   }
 
-  .mobile-inspector-btn {
-    display: inline-flex;
-  }
-
+  /* Slide-over right inspector drawer on mobile */
   .inspector {
     position: absolute;
     top: 0;
@@ -893,8 +969,14 @@ input[type='range'] {
     width: min(290px, 82vw);
     z-index: 24;
     box-shadow: -8px 0 24px rgba(24, 25, 27, 0.16);
+    display: flex;
     transform: translateX(100%);
     transition: transform 0.2s ease;
+  }
+
+  .inspector.collapsed {
+    display: flex;
+    transform: translateX(100%);
   }
 
   .inspector.mobile-open {
@@ -924,4 +1006,5 @@ input[type='range'] {
     max-width: none;
   }
 }
+
 

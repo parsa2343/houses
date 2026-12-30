@@ -571,11 +571,9 @@ function runAutoDetect() {
   );
   editor2D.render();
   if (result.walls.length > 0) {
-    const doorCount = (result.doors || []).length;
-    const doorMsg = doorCount > 0 ? ` & ${doorCount} door${doorCount === 1 ? '' : 's'}` : '';
     showToast(
-      `Detected ${result.walls.length} walls${doorMsg}! Tap any door to switch Single / Double / Closet.`,
-      4400
+      `Detected ${result.walls.length} walls! Tap Tools → Door to place and drag doors onto any wall.`,
+      4200
     );
   } else {
     showToast('No walls detected at this threshold — try raising Wall Darkness Threshold or trace manually (W).', 4200);

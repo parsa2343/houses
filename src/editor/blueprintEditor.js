@@ -402,16 +402,40 @@ export class BlueprintEditor {
     }
 
     if (tool === 'door') {
+      // If tapping an existing door, grab & drag it instead of stacking a duplicate
+      for (const d of this.store.state.doors) {
+        const dw = this.store.getWall(d.wallId);
+        if (!dw) continue;
+        const dcx = dw.x1 + (dw.x2 - dw.x1) * d.t;
+        const dcy = dw.y1 + (dw.y2 - dw.y1) * d.t;
+        if (Math.hypot(wpt.x - dcx, wpt.y - dcy) < Math.max(d.width * 0.55, 22 / this.zoom)) {
+          this.store.state.selected = { type: 'door', id: d.id };
+          this.store.pushHistory();
+          this.dragTarget = { kind: 'door', door: d, wall: dw };
+          this.store.emit('selection');
+          this.render();
+          return;
+        }
+      }
+
+      let created = null;
       const tightHit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.32, 18 / this.zoom));
       if (tightHit) {
-        this.store.addDoor(tightHit.wall.id, tightHit.t);
+        created = this.store.addDoor(tightHit.wall.id, tightHit.t);
       } else {
         // First try bridging an open doorway hole between two collinear wall ends
-        const bridged = this.store.bridgeGapAndAddDoor(wpt.x, wpt.y);
-        if (!bridged) {
+        created = this.store.bridgeGapAndAddDoor(wpt.x, wpt.y);
+        if (!created) {
           // Otherwise snap generously to the nearest wall
-          const wideHit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.85, 48 / this.zoom));
-          if (wideHit) this.store.addDoor(wideHit.wall.id, wideHit.t);
+          const wideHit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.95, 54 / this.zoom));
+          if (wideHit) created = this.store.addDoor(wideHit.wall.id, wideHit.t);
+        }
+      }
+      // Immediately allow dragging the newly placed door into exact position
+      if (created) {
+        const hostWall = this.store.getWall(created.wallId);
+        if (hostWall) {
+          this.dragTarget = { kind: 'door', door: created, wall: hostWall };
         }
       }
       this.render();
@@ -421,7 +445,10 @@ export class BlueprintEditor {
     if (tool === 'window') {
       const hit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.75, 42 / this.zoom));
       if (hit) {
-        this.store.addWindow(hit.wall.id, hit.t);
+        const created = this.store.addWindow(hit.wall.id, hit.t);
+        if (created) {
+          this.dragTarget = { kind: 'window', win: created, wall: hit.wall };
+        }
       }
       this.render();
       return;
@@ -529,17 +556,30 @@ export class BlueprintEditor {
         }
         this.store.emit('geometry');
       } else if (this.dragTarget.kind === 'door') {
-        const { door, wall } = this.dragTarget;
+        const { door } = this.dragTarget;
+        // Allow seamlessly sliding along the current wall OR dragging onto another wall!
+        const nearest = this.findClosestWall(wpt.x, wpt.y, Math.max(0.9, 50 / this.zoom));
+        const wall = nearest ? nearest.wall : this.dragTarget.wall;
+        if (nearest && nearest.wall.id !== door.wallId) {
+          door.wallId = nearest.wall.id;
+          this.dragTarget.wall = nearest.wall;
+        }
         const proj = projectPointToSegment(wpt.x, wpt.y, wall.x1, wall.y1, wall.x2, wall.y2);
         const len = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
-        const margin = Math.min(0.45, (door.width / 2 + 0.06) / Math.max(0.2, len));
+        const margin = Math.min(0.45, (door.width / 2 + 0.04) / Math.max(0.2, len));
         door.t = Math.max(margin, Math.min(1 - margin, proj.t));
         this.store.emit('geometry');
       } else if (this.dragTarget.kind === 'window') {
-        const { win, wall } = this.dragTarget;
+        const { win } = this.dragTarget;
+        const nearest = this.findClosestWall(wpt.x, wpt.y, Math.max(0.9, 50 / this.zoom));
+        const wall = nearest ? nearest.wall : this.dragTarget.wall;
+        if (nearest && nearest.wall.id !== win.wallId) {
+          win.wallId = nearest.wall.id;
+          this.dragTarget.wall = nearest.wall;
+        }
         const proj = projectPointToSegment(wpt.x, wpt.y, wall.x1, wall.y1, wall.x2, wall.y2);
         const len = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
-        const margin = Math.min(0.45, (win.width / 2 + 0.06) / Math.max(0.2, len));
+        const margin = Math.min(0.45, (win.width / 2 + 0.04) / Math.max(0.2, len));
         win.t = Math.max(margin, Math.min(1 - margin, proj.t));
         this.store.emit('geometry');
       } else if (this.dragTarget.kind === 'furniture') {
@@ -948,6 +988,17 @@ export class BlueprintEditor {
     } else {
       // Single hinged door
       drawSwingLeaf(hinge, latch, door.width);
+    }
+
+    if (isSelected && !isPreview) {
+      const cScr = this.worldToScreen(cx, cy);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.strokeStyle = '#C85A32';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(cScr.x, cScr.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
     }
 
     ctx.restore();

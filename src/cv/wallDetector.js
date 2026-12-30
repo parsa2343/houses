@@ -37,22 +37,11 @@ export function detectWallsFromImage(img, options = {}) {
 
   const imgData = ctx.getImageData(0, 0, w, h).data;
   const binary = new Uint8Array(w * h);
-  const grayMask = new Uint8Array(w * h);
 
-  // 1. Grayscale wall mask (dark structural walls) + neutral-gray architectural door mask
-  //    (catches gray sliding closet tracks, gray hinged door leaves, and gray bifold/double doors
-  //     while ignoring warm beige wood flooring where max-min channel spread is higher).
+  // 1. Grayscale & darkness threshold for structural walls
   for (let i = 0, p = 0; i < imgData.length; i += 4, p++) {
-    const r = imgData[i];
-    const g = imgData[i + 1];
-    const b = imgData[i + 2];
-    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    const spread = Math.max(r, g, b) - Math.min(r, g, b);
-    if (lum < threshold) {
-      binary[p] = 1;
-    } else if (spread <= 24 && lum >= 92 && lum <= 212) {
-      grayMask[p] = 1;
-    }
+    const lum = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
+    binary[p] = lum < threshold ? 1 : 0;
   }
 
   // 2. Light morphological cleanup: remove isolated 1px speckles while preserving 2px+ walls
@@ -71,8 +60,6 @@ export function detectWallsFromImage(img, options = {}) {
   const halfOrigH = origH / 2;
   const toMetersX = (px) => (px / scale - halfOrigW) / pixelsPerMeter;
   const toMetersY = (py) => (py / scale - halfOrigH) / pixelsPerMeter;
-  const toPxX = (mx) => Math.round((mx * pixelsPerMeter + halfOrigW) * scale);
-  const toPxY = (my) => Math.round((my * pixelsPerMeter + halfOrigH) * scale);
 
   let segments = [];
   for (const b of horizBands) {
@@ -102,18 +89,13 @@ export function detectWallsFromImage(img, options = {}) {
   // 5. Snap endpoints to nearby endpoints and perpendicular T-junctions
   snapEndpoints(segments, 0.28);
 
-  // 6. Detect doorway-sized gaps between collinear walls, bridge them, and place actual doors
-  const { bridgedSegments, detectedOpenings } = bridgeDoorwayGaps(segments, 0.45, 2.4, 0.28);
-
-  // 7. Build final wall + door list from collinear doorway bridges
+  // 6. Final deduplication and cleanup (walls only — user places & drags doors cleanly)
   const walls = [];
-  const doors = [];
-  for (const s of bridgedSegments) {
+  for (const s of segments) {
     const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
     if (len < Math.max(0.35, minWallMeters * 0.7)) continue;
-    const wallId = genId('w');
     walls.push({
-      id: wallId,
+      id: genId('w'),
       x1: round3(s.x1),
       y1: round3(s.y1),
       x2: round3(s.x2),
@@ -121,105 +103,15 @@ export function detectWallsFromImage(img, options = {}) {
       thickness: round3(s.thickness || defaultWallThickness),
       height: defaultWallHeight,
     });
-
-    const openings = detectedOpenings.get(s) || [];
-    for (const op of openings) {
-      const distFromStart = Math.hypot(op.cx - s.x1, op.cy - s.y1);
-      const t = clamp(distFromStart / len, 0.08, 0.92);
-      const doorWidth = round3(clamp(op.gapWidth, 0.72, Math.min(2.25, len - 0.14)));
-      let style = 'single';
-      if (doorWidth >= 1.55) style = 'double';
-      else if (doorWidth >= 1.18) style = 'closet';
-
-      doors.push({
-        id: genId('d'),
-        wallId,
-        t: round3(t),
-        width: doorWidth,
-        height: 2.1,
-        style,
-        swingDir: 1,
-        hingeSide: 'start',
-      });
-    }
-  }
-
-  // 8. Detect neutral-gray sliding closet doors spanning between walls (e.g. bedroom reach-in closets)
-  const grayClosets = detectGraySlidingDoors(
-    grayMask,
-    w,
-    h,
-    scaledPxPerMeter,
-    toMetersX,
-    toMetersY,
-    walls,
-    defaultWallHeight
-  );
-  for (const gc of grayClosets) {
-    const wallId = genId('w');
-    walls.push({
-      id: wallId,
-      x1: round3(gc.x1),
-      y1: round3(gc.y1),
-      x2: round3(gc.x2),
-      y2: round3(gc.y2),
-      thickness: 0.14,
-      height: defaultWallHeight,
-    });
-    const len = Math.hypot(gc.x2 - gc.x1, gc.y2 - gc.y1);
-    doors.push({
-      id: genId('d'),
-      wallId,
-      t: 0.5,
-      width: round3(clamp(len - 0.14, 0.85, 2.5)),
-      height: 2.1,
-      style: 'closet',
-      swingDir: 1,
-      hingeSide: 'start',
-    });
-  }
-
-  // 9. Detect neutral-gray bifold/double doors spanning between parallel wall endpoints (e.g. laundry/closets)
-  const endpointDoors = detectGrayEndpointDoors(
-    grayMask,
-    w,
-    h,
-    toPxX,
-    toPxY,
-    walls,
-    defaultWallHeight
-  );
-  for (const ed of endpointDoors) {
-    const wallId = genId('w');
-    walls.push({
-      id: wallId,
-      x1: round3(ed.x1),
-      y1: round3(ed.y1),
-      x2: round3(ed.x2),
-      y2: round3(ed.y2),
-      thickness: 0.14,
-      height: defaultWallHeight,
-    });
-    const len = Math.hypot(ed.x2 - ed.x1, ed.y2 - ed.y1);
-    doors.push({
-      id: genId('d'),
-      wallId,
-      t: 0.5,
-      width: round3(clamp(len - 0.08, 0.65, 2.2)),
-      height: 2.1,
-      style: ed.style,
-      swingDir: 1,
-      hingeSide: 'start',
-    });
   }
 
   return {
     walls,
-    doors,
+    doors: [],
     stats: {
       rawBands,
       finalWalls: walls.length,
-      finalDoors: doors.length,
+      finalDoors: 0,
     },
   };
 }

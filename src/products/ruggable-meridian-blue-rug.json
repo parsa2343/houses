@@ -1,0 +1,29 @@
+{
+ "id": "ruggable-meridian-blue-rug",
+ "name": "Meridian blue flatwoven rug, 5' x 7'",
+ "brand": "Ruggable",
+ "price": "CA$277.50",
+ "checked": "2026-12-31",
+ "url": "https://ruggable.com/en-CA/products/meridian-blue",
+ "description": "Washable flatwoven rug with layered, wave-like bands of blue. Price includes the rug pad.",
+ "group": "Rugs",
+ "style": "Coastal",
+ "category": "rug",
+ "place": "centre",
+ "width": 152.4,
+ "depth": 213.4,
+ "height": 0.6,
+ "elevation": 0,
+ "listed": "5' x 7' (152.4 x 213.4 cm). Sale price, regular CA$370.00. Thickness estimated",
+ "materials": {
+  "pile": {
+   "kind": "rug",
+   "color": "#5d93ae",
+   "label": "Pile",
+   "picture": true
+  }
+ },
+ "parts": [
+  {"s": "box", "m": "pile", "p": [0, 0.3, 0], "d": [152.4, 0.6, 213.4], "r": 0.24}
+ ]
+}

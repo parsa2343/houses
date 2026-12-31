@@ -26,12 +26,12 @@
  "materials": {
   "o": {
    "kind": "light",
-   "color": "#cf5205",
+   "color": "#c4640c",
    "label": "Glow"
   },
   "gl": {
    "kind": "glass",
-   "color": "#b84a08",
+   "color": "#9a5410",
    "label": "Orange glass"
   },
   "b": {

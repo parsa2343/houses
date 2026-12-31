@@ -1,5 +1,6 @@
 /** Plan tab: samples, floor plan picture with wall detection, room photos and building finishes. */
-import { detectWallsFromImage } from '../cv/wallDetector.js';
+import { readPlan } from '../cv/planReader.js';
+import { nameRooms } from '../cv/planLabels.js';
 import { analyzeRoomPhotos, resizeImageToDataUrl } from '../cv/photoAnalyzer.js';
 import { SAMPLE_PLANS } from '../data/samplePlans.js';
 import { FLOORS } from '../scene/materials.js';
@@ -27,15 +28,35 @@ export function initPlanPanel(store, app) {
     s().settings.pixelsPerMeter = Math.max(20, Math.round(Math.max(image.width, image.height) / 12)); // about 12 m wide until calibrated
     s().blueprint = { image, url, name: file.name, widthPx: image.width, heightPx: image.height, opacity: 0.55, visible: true };
     app.setMode('2d');
-    detect();
+    detect(true);
     app.fitPlan();
   }
 
-  function detect() {
+  let reading = 0;
+  /** `auto` tries several darkness levels; afterwards the slider decides. */
+  function detect(auto = false) {
     const { blueprint, cv, settings } = s();
-    const r = detectWallsFromImage(blueprint.image, { threshold: cv.threshold, pixelsPerMeter: settings.pixelsPerMeter, minWallMeters: cv.minWallMeters, mergeGapMeters: cv.mergeGapMeters, defaultWallHeight: settings.wallHeight, defaultWallThickness: settings.wallThickness });
-    store.loadPlanData({ walls: r.walls, doors: r.doors || [], windows: [] }, { keepBlueprint: true });
-    if (r.walls.length) { toast(`Found ${r.walls.length} walls. Now set the scale: click both ends of a length you know.`, 7000); app.setTool('calibrate'); } else toast('No walls found. Raise the wall darkness, or trace them with the Wall tool.', 5000);
+    const r = readPlan(blueprint.image, { threshold: cv.threshold, auto, fixedScale: Boolean(blueprint.measured), pixelsPerMeter: settings.pixelsPerMeter, minWallMeters: cv.minWallMeters, mergeGapMeters: cv.mergeGapMeters, defaultWallHeight: settings.wallHeight, defaultWallThickness: settings.wallThickness });
+    settings.pixelsPerMeter = r.pixelsPerMeter;
+    const big = r.rooms[0];
+    store.loadPlanData({ walls: r.walls, doors: r.doors, windows: r.windows, ...(big ? { spawn: { ...big.center, angle: big.width >= big.depth ? 0 : Math.PI / 2 } } : {}) }, { keepBlueprint: true });
+    if (!r.walls.length) { toast('No walls found. Raise the wall darkness, or trace them with the Wall tool.', 5000); return; }
+    const n = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+    app.setTool('select');
+    toast(`Found ${n(r.rooms.length, 'room')}, ${n(r.doors.length, 'door')} and ${n(r.windows.length, 'window')}.${r.added ? ` ${n(r.added, 'door')} added where a room had no way in.` : ''} ${blueprint.measured ? 'Fix anything with the Door, Window and Wall tools.' : 'Use Scale to measure one length you know, so sizes are exact.'}`, 9000);
+    if (!blueprint.measured) labels(++reading);
+  }
+
+  /** Room names and printed sizes, read by Claude where the page can reach it. */
+  async function labels(turn) {
+    const { blueprint } = s();
+    try {
+      const got = await nameRooms(blueprint.image, s());
+      if (!got || turn !== reading || s().blueprint !== blueprint) return;
+      for (const m of got.names) store.state.roomMeta.push(m);
+      if (got.factor && !blueprint.measured) { blueprint.measured = true; store.rescaleAll(got.factor); app.fitPlan(); } else store.emit('geometry');
+      toast(got.factor ? 'Room names and the printed sizes are read, and the scale is set from them.' : 'Room names are read from the plan.', 5000);
+    } catch (e) { console.warn('Labels were not read:', e.message); }
   }
 
   function render() {
@@ -50,7 +71,7 @@ export function initPlanPanel(store, app) {
         slider('Picture strength', 10, 100, 1, Math.round(bp.opacity * 100), (v) => `${v}%`, (v) => { bp.opacity = v / 100; app.drawPlan(); }),
         slider('Wall darkness', 40, 230, 1, cv.threshold, String, (v) => { cv.threshold = v; }),
         slider('Shortest wall', 0.25, 2, 0.05, cv.minWallMeters, (v) => fmt(v, st.units), (v) => { cv.minWallMeters = v; }),
-        h('div', { class: 'actions' }, btn('Find walls again', detect), btn('Set scale', () => { app.setMode('2d'); app.setTool('calibrate'); }))),
+        h('div', { class: 'actions' }, btn('Find walls again', () => detect(false)), btn('Set scale', () => { app.setMode('2d'); app.setTool('calibrate'); }))),
       h('section', { class: 'sec' }, h('h3', {}, 'Building'),
         field('Wall height', h('input', { type: 'text', value: fmt(st.wallHeight, st.units), onchange: (e) => {
           const v = parseLength(e.target.value, defaultFactor(st.units));

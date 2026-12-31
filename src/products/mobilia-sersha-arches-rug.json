@@ -1,0 +1,35 @@
+{
+ "id": "mobilia-sersha-arches-rug",
+ "name": "Sersha rug, black arches, 150x240 cm",
+ "brand": "Mobilia",
+ "price": "CA$197.00",
+ "checked": "2026-12-31",
+ "url": "https://mobilia.ca/en-ca/products/sersha-965053319",
+ "description": "Power-loomed ivory rug with two arches of broken black lines",
+ "group": "Rugs",
+ "style": "Japandi",
+ "category": "rug",
+ "place": "centre",
+ "width": 150,
+ "depth": 240,
+ "height": 1.2,
+ "elevation": 0,
+ "listed": "5' x 8' (1.5 m x 2.4 m). Sale price (regular CA$399.00). Thickness estimated",
+ "materials": {
+  "pile": {
+   "kind": "rug",
+   "color": "#d9d0c5",
+   "label": "Pile",
+   "picture": true
+  }
+ },
+ "parts": [
+  {
+   "s": "box",
+   "m": "pile",
+   "p": [0, 0.6, 0],
+   "d": [150, 1.2, 240],
+   "r": 0.5
+  }
+ ]
+}

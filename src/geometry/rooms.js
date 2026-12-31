@@ -152,13 +152,8 @@ function visualCentre(poly) {
   return { x: best.x, y: best.y };
 }
 
-/**
- * @returns {Array<{id,poly,center,area,width,depth,bounds,edges,outer}>}
- * poly: clear inner outline; outer: centreline outline; width/depth: clear extent along x/y;
- * edges: [{wallId,u0,u1,nx,ny,mx,my}] with the normal pointing out of the room.
- */
-export function detectRooms(walls = []) {
-  const { nodes, edges } = buildWallGraph(walls);
+/** Every enclosed face of a wall graph, as loops of half edges with the inside on one side. */
+function facesOf({ nodes, edges }) {
   let live = edges.slice();
   for (;;) {
     const deg = new Map();
@@ -180,7 +175,7 @@ export function detectRooms(walls = []) {
   }
   for (const list of out.values()) list.sort((a, b) => a.angle - b.angle);
 
-  const rooms = [];
+  const faces = [];
   const used = new Set();
   for (const start of half) {
     if (used.has(start)) continue;
@@ -194,8 +189,104 @@ export function detectRooms(walls = []) {
       h = list[(back + list.length - 1) % list.length];
     }
     const outer = loop.map((l) => nodes[l.from]);
-    if (loop.length < 3 || polygonArea(outer) < MIN_AREA) continue;
+    if (loop.length >= 3 && polygonArea(outer) >= MIN_AREA) faces.push({ loop, outer });
+  }
+  return faces;
+}
 
+const MAX_GAP = 3.8;
+const DOORWAY = 1.6;
+
+/**
+ * Straight lines that close a plan where its walls stop short: at a window, a doorway or an open passage.
+ * They bound rooms (so every space gets a floor and a name) but nothing is built on them.
+ * Inside a closed room only a doorway-sized gap that parts it into two real rooms counts, so a half wall leaves it whole.
+ * @returns {Array<{id,x1,y1,x2,y2,thickness,gap:true,from,to}>} from: the wall that stops; to: the wall it reaches
+ */
+export function closeGaps(walls) {
+  const extra = [];
+  const no = new Set(); // doorways that part nothing
+  // Which walls touch no other wall: often a line of furniture that a traced picture took for a wall
+  const base = buildWallGraph(walls);
+  const at = new Map();
+  for (const e of base.edges) for (const n of [e.a, e.b]) { if (!at.has(n)) at.set(n, new Set()); at.get(n).add(e.wall.id); }
+  const joined = new Set();
+  for (const ids of at.values()) if (ids.size > 1) for (const id of ids) joined.add(id);
+
+  for (const pass of ['joined', 'any', 'straight']) {
+    for (let guard = 0; guard < 80; guard++) {
+      const graph = buildWallGraph([...walls, ...extra]);
+      const { nodes, edges } = graph;
+      const covered = facesOf(graph).map((f) => f.outer);
+      const keyOf = (p, q) => [p.x, p.y, q.x, q.y].map((v) => v.toFixed(2)).join();
+      const deg = new Map();
+      for (const e of edges) for (const n of [e.a, e.b]) deg.set(n, (deg.get(n) || 0) + 1);
+      const ends = [];
+      for (const e of edges) for (const [n, m] of [[e.a, e.b], [e.b, e.a]]) {
+        if (deg.get(n) !== 1 || e.wall.gap || (pass === 'joined' && !joined.has(e.wall.id))) continue;
+        const l = Math.hypot(nodes[n].x - nodes[m].x, nodes[n].y - nodes[m].y) || 1;
+        ends.push({ n, e, p: nodes[n], d: { x: (nodes[n].x - nodes[m].x) / l, y: (nodes[n].y - nodes[m].y) / l } });
+      }
+      let best = null;
+      const offer = (p, q, wall, to, max = MAX_GAP) => {
+        const len = Math.hypot(q.x - p.x, q.y - p.y);
+        if (len < SNAP || len > max || (best && len >= best.len)) return;
+        const inside = covered.some((c) => pointInPolygon((p.x + q.x) / 2, (p.y + q.y) / 2, c));
+        if (inside && (pass === 'straight' || len > DOORWAY || no.has(keyOf(p, q)))) return;
+        best = { len, p, q, wall, to, inside };
+      };
+      for (const { n, e, p, d } of ends) {
+        if (pass === 'straight') {
+          // The open side of a U: two ends facing the same way
+          for (const o of ends) {
+            if (o.n === n || o.d.x * d.x + o.d.y * d.y < 0.95) continue;
+            const l = Math.hypot(o.p.x - p.x, o.p.y - p.y) || 1;
+            if (Math.abs((o.p.x - p.x) * d.x + (o.p.y - p.y) * d.y) / l < 0.3) offer(p, o.p, e.wall, o.e.wall, 6);
+          }
+          continue;
+        }
+        // Straight on from the end of the wall, to the first wall or wall end in the way
+        let hit = null;
+        for (const o of edges) {
+          if (o === e) continue;
+          const A = nodes[o.a];
+          const B = nodes[o.b];
+          for (const N of [A, B]) {
+            const s = (N.x - p.x) * d.x + (N.y - p.y) * d.y;
+            if (s > 0.05 && Math.abs(cross(d.x, d.y, N.x - p.x, N.y - p.y)) < 0.25 && (!hit || s < hit.s - 0.12)) hit = { s, q: N, to: o.wall, end: true };
+          }
+          const den = cross(d.x, d.y, B.x - A.x, B.y - A.y);
+          if (Math.abs(den) < 1e-4) continue;
+          const s = cross(A.x - p.x, A.y - p.y, B.x - A.x, B.y - A.y) / den;
+          const t = cross(A.x - p.x, A.y - p.y, d.x, d.y) / den;
+          if (s > 0.05 && t >= 0 && t <= 1 && (!hit || s < hit.s - (hit.end ? -0.12 : 0.02))) hit = { s, q: { x: p.x + d.x * s, y: p.y + d.y * s }, to: o.wall };
+        }
+        if (hit) offer(p, hit.q, e.wall, hit.to);
+      }
+      if (!best) break;
+      const line = { id: `gap${extra.length}`, gap: true, x1: best.p.x, y1: best.p.y, x2: best.q.x, y2: best.q.y, thickness: best.wall.thickness || 0.18, from: best.wall.id, to: best.to.id };
+      if (best.inside) {
+        const parts = facesOf(buildWallGraph([...walls, ...extra, line])).map((f) => polygonArea(f.outer));
+        const before = covered.map(polygonArea);
+        const fresh = parts.filter((a) => !before.some((b) => Math.abs(a - b) < 0.02));
+        if (fresh.length < 2 || Math.min(...fresh) < 1.5) { no.add(keyOf(best.p, best.q)); continue; }
+      }
+      extra.push(line);
+    }
+  }
+  return extra;
+}
+
+/**
+ * @returns {Array<{id,poly,center,area,width,depth,bounds,edges,gaps,outer}>}
+ * poly: clear inner outline; outer: centreline outline; width/depth: clear extent along x/y;
+ * edges: [{wallId,u0,u1,nx,ny,mx,my}] with the normal pointing out of the room; gaps: open stretches of its outline.
+ */
+export function detectRooms(walls = []) {
+  const graph = buildWallGraph([...walls, ...closeGaps(walls)]);
+  const { nodes } = graph;
+  const rooms = [];
+  for (const { loop, outer } of facesOf(graph)) {
     const sides = loop.map((l) => ({ from: nodes[l.from], to: nodes[l.to], wall: l.e.wall }));
     const poly = innerOutline(sides);
     const area = Math.abs(polygonArea(poly));
@@ -205,7 +296,7 @@ export function detectRooms(walls = []) {
     const bounds = { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
     const center = visualCentre(poly);
     rooms.push({
-      id: loop.map((l) => l.e.wall.id).filter((v, i, a) => a.indexOf(v) === i).sort().join('|') + `@${center.x.toFixed(1)},${center.y.toFixed(1)}`,
+      id: loop.filter((l) => !l.e.wall.gap).map((l) => l.e.wall.id).filter((v, i, a) => a.indexOf(v) === i).sort().join('|') + `@${center.x.toFixed(1)},${center.y.toFixed(1)}`,
       poly,
       outer: outer.map((p) => ({ x: p.x, y: p.y })),
       center,
@@ -213,7 +304,8 @@ export function detectRooms(walls = []) {
       width: bounds.maxX - bounds.minX,
       depth: bounds.maxY - bounds.minY,
       bounds,
-      edges: loop.map((l) => {
+      gaps: loop.filter((l) => l.e.wall.gap).map((l) => l.e.wall),
+      edges: loop.filter((l) => !l.e.wall.gap).map((l) => {
         const a = nodes[l.from];
         const b = nodes[l.to];
         const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;

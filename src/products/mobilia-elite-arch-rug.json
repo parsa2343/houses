@@ -1,0 +1,29 @@
+{
+ "id": "mobilia-elite-arch-rug",
+ "name": "Elite indoor/outdoor rug, arch, 5' x 8'",
+ "brand": "Mobilia",
+ "price": "CA$127.00",
+ "checked": "2026-12-31",
+ "url": "https://mobilia.ca/en-ca/products/elite-246023857",
+ "description": "Fine natural and ivory lines that bend into a set of nested arches",
+ "group": "Rugs",
+ "style": "Bohemian",
+ "category": "rug",
+ "place": "centre",
+ "width": 150,
+ "depth": 240,
+ "height": 0.8,
+ "elevation": 0,
+ "listed": "5' x 8' (1.5 x 2.4 m). Sale price, regular CA$229.00. Thickness estimated",
+ "materials": {
+  "pile": {
+   "kind": "rug",
+   "color": "#cfae7c",
+   "label": "Pile",
+   "picture": true
+  }
+ },
+ "parts": [
+  {"s": "box", "m": "pile", "p": [0, 0.4, 0], "d": [150, 0.8, 240], "r": 0.3}
+ ]
+}

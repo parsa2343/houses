@@ -1,0 +1,65 @@
+{
+ "id": "homedepot-lnc-barn-pendant",
+ "name": "LNC barn shade pendant, rust black",
+ "brand": "Home Depot",
+ "price": "CA$77.61",
+ "checked": "2026-12-31",
+ "url": "https://www.homedepot.ca/product/lnc-farmhouse-1-light-rust-black-island-pendant-with-industrial-barn-shade/1001751619",
+ "description": "Factory-style flared shade with a stepped neck in rubbed black. Bulb not included.",
+ "group": "Lights and screens",
+ "style": "Industrial",
+ "category": "ceiling",
+ "place": "centre",
+ "width": 25.9,
+ "depth": 25.9,
+ "height": 90,
+ "elevation": 0,
+ "listed": "10.2\" W x 10.2\" D x 6.3\" H (shade). Overall height adds an estimated 69 cm cord and canopy and the bulb below the rim; the cord is adjustable",
+ "lamp": {
+  "at": [
+   0,
+   4.5,
+   0
+  ],
+  "power": 9
+ },
+ "materials": {
+  "k": {
+   "kind": "painted",
+   "color": "#2b2b2d",
+   "label": "Rubbed black shade"
+  },
+  "n": {
+   "kind": "painted",
+   "color": "#343436",
+   "label": "Neck"
+  },
+  "e": {
+   "kind": "painted",
+   "color": "#77767a",
+   "label": "Worn edges"
+  },
+  "c": {
+   "kind": "plastic",
+   "color": "#1f1f22",
+   "label": "Cord"
+  },
+  "bulb": {
+   "kind": "light",
+   "color": "#ffe2b0",
+   "label": "Filament bulb"
+  }
+ },
+ "parts": [
+  {"s": "lathe", "m": "k", "pts": [[12.7, 5], [12.95, 5.12], [12.9, 5.45], [12.3, 5.8], [9.4, 9.9], [8.9, 10.5], [8, 10.9], [5.4, 11.6], [4.5, 12.1], [3.2, 12.5], [2.6, 12.9]], "p": [0, 0, 0]},
+  {"s": "lathe", "m": "n", "pts": [[0, 12], [2.75, 12], [2.65, 12.8], [2.4, 15.5], [2.15, 15.8], [2.05, 15.9], [1.95, 17.5], [1.75, 17.75], [1.65, 17.85], [1.5, 19.9], [1.3, 20.2], [0.7, 20.3], [0.65, 21], [0, 21]], "p": [0, 0, 0]},
+  {"s": "tor", "m": "e", "p": [0, 5.25, 0], "d": [25.9, 0.4, 25.9]},
+  {"s": "tor", "m": "e", "p": [0, 15.55, 0], "d": [4.9, 0.18, 4.9]},
+  {"s": "tor", "m": "e", "p": [0, 17.55, 0], "d": [4.0, 0.18, 4.0]},
+  {"s": "tor", "m": "e", "p": [0, 19.85, 0], "d": [3.1, 0.18, 3.1]},
+  {"s": "cyl", "m": "n", "p": [0, 10.4, 0], "d": [4, 3.6, 4]},
+  {"s": "lathe", "m": "bulb", "pts": [[0, 0], [1.05, 0.35], [2.4, 1.08], [3.0, 2.7], [2.79, 4.5], [1.8, 7.02], [1.26, 8.55], [1.2, 9]], "p": [0, 0, 0]},
+  {"s": "cyl", "m": "c", "p": [0, 54.65, 0], "d": [0.7, 67.5, 0.7]},
+  {"s": "cyl", "m": "k", "p": [0, 88.9, 0], "d": [12, 2.2, 12], "r": 0.5}
+ ]
+}

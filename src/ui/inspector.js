@@ -238,7 +238,7 @@ export function initInspector(store, app) {
 
   function roomList(rooms, names) {
     if (!rooms.length) {
-      return [head(h('h2', {}, 'Rooms')), h('p', { class: 'note pad' }, 'No closed rooms yet. In Plan, draw walls until they meet, or upload a floor plan picture from the Plan tab.')];
+      return [head(h('h2', {}, 'Rooms')), h('p', { class: 'note pad' }, 'No rooms yet. Draw walls in the Floor plan view, or upload a floor plan picture under Home.')];
     }
     return [head(h('h2', {}, 'Rooms')), h('p', { class: 'note pad' }, 'Sizes are measured between wall faces.'),
       h('ul', { class: 'list pad' }, rooms.map((r) => h('li', {}, h('button', { type: 'button', onclick: () => app.focusRoom(r.id) }, h('span', {}, names.get(r.id)), h('span', { class: 'num' }, fmtDims([r.width, r.depth], units()))))))];

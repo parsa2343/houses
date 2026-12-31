@@ -29,7 +29,7 @@ const editor = new BlueprintEditor($('blueprint-canvas'), store, {
   onStatusChange: (m) => { $('editor-hint').textContent = m; },
   onCalibrateComplete: async (measured) => {
     const v = await askLength('Set the scale', `That line is ${fmt(measured, state.settings.units)} now. How long is it really?`, measured);
-    if (v) { store.rescaleAll(v / measured); editor.fitToContent(); toast(`Scale set. That line is ${fmt(v, state.settings.units)}.`); }
+    if (v) { state.blueprint.measured = true; store.rescaleAll(v / measured); editor.fitToContent(); toast(`Scale set. That line is ${fmt(v, state.settings.units)}.`); }
     setTool('select');
   },
 });
@@ -260,7 +260,7 @@ async function askLength(title, note, value) {
 const HINTS = {
   select: 'Drag furniture, doors and wall ends. Drag empty space to pan, scroll to zoom.',
   wall: 'Click to place wall corners. Shift locks to 45°. Esc or right-click stops.',
-  door: 'Click a wall to add a door.', window: 'Click a wall to add a window.',
+  door: 'Click a wall or a dashed opening to add a door.', window: 'Click a wall or a dashed opening to add a window.',
   calibrate: 'Click the two ends of a length you know.', spawn: 'Click where the walk starts and drag to look that way.',
 };
 function setTool(t) {
@@ -389,6 +389,7 @@ function refresh(reason) {
   inspector.render(reason);
   if (reason === 'move') return;
   renderSelBar();
+  if (state.mode === '2d') renderRoomPicker();
   $('btn-undo').disabled = !store.history.length;
   $('btn-redo').disabled = !store.future.length;
   $('btn-evening').setAttribute('aria-pressed', String(Boolean(state.settings.evening)));

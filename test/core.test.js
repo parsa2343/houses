@@ -4,12 +4,15 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { parseLength, fmt } from '../src/utils/units.js';
 import { parseDimensionsText } from '../src/utils/dimensionParser.js';
-import { detectRooms, keepIndoors, sidesOf } from '../src/geometry/rooms.js';
+import { closeGaps, detectRooms, keepIndoors, sidesOf } from '../src/geometry/rooms.js';
 import { findConflicts, placeInRoom, snapItem, clearances } from '../src/geometry/fit.js';
 import { CATALOG, MODELS, itemParts, newItem, sizeForOption } from '../src/furniture/catalog.js';
 import { normaliseSpec, footprint } from '../src/furniture/parts.js';
 import { buildPartGeometry } from '../src/scene/partMesh.js';
 import { SAMPLE_PLANS } from '../src/data/samplePlans.js';
+import { greyFrom } from '../src/cv/wallDetector.js';
+import { readPlanPixels } from '../src/cv/planReader.js';
+import { placeLabels } from '../src/cv/planLabels.js';
 import { productItem } from '../src/furniture/products.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 
@@ -203,4 +206,34 @@ test('every shop product has a price, a store link, a photo and a model at its l
     for (const c of correction) assert.ok(c > 0.85 && c < 1.18, `${id} is drawn off-size: ${correction.map((v) => v.toFixed(3))}`);
     for (const g of slots.values()) assert.ok(!g.attributes.position.array.some(Number.isNaN), `${id} NaN`);
   }
+});
+
+test('a plan with openings still has its rooms, and a picture gives doors and windows', () => {
+  // A 6 x 4 m home in two rooms, whose walls stop at a window, an entrance and an inner door
+  const seg = (id, x1, y1, x2, y2) => ({ id, x1, y1, x2, y2, thickness: 0.2 });
+  const walls = [seg('n1', 0, 0, 1, 0), seg('n2', 2.6, 0, 6, 0), seg('e', 6, 0, 6, 4), seg('s1', 6, 4, 1.8, 4), seg('s2', 1, 4, 0, 4), seg('w', 0, 4, 0, 0), seg('m', 3, 0, 3, 3)];
+  assert.equal(closeGaps(walls).length, 3);
+  assert.deepEqual(detectRooms(walls).map((r) => Math.round(r.area)).sort(), [11, 11]);
+  assert.equal(closeGaps(SAMPLE_PLANS.apartment.walls.map((w, i) => ({ id: `w${i}`, ...w }))).length, 0);
+
+  // The same home drawn at 100 px a metre, with grey glass and a dotted door swing
+  const [W, H] = [800, 600];
+  const px = new Uint8Array(W * H * 4).fill(255);
+  const box = (x0, y0, x1, y1, v) => { for (let y = Math.round(y0); y < y1; y++) for (let x = Math.round(x0); x < x1; x++) px.fill(v, (y * W + x) * 4, (y * W + x) * 4 + 3); };
+  for (const w of walls) box(100 + Math.min(w.x1, w.x2) * 100 - (w.y1 === w.y2 ? 0 : 10), 100 + Math.min(w.y1, w.y2) * 100 - (w.y1 === w.y2 ? 10 : 0), 100 + Math.max(w.x1, w.x2) * 100 + (w.y1 === w.y2 ? 0 : 10), 100 + Math.max(w.y1, w.y2) * 100 + (w.y1 === w.y2 ? 10 : 0), 20);
+  box(200, 98, 360, 101, 120);
+  for (let a = 0; a < 90; a += 1.5) { const q = (a * Math.PI) / 180; const x = 200 + Math.cos(q) * 78; const y = 500 - Math.sin(q) * 78; box(x - 1, y - 1, x + 1, y + 1, 120); }
+  const g = greyFrom(px, W, H);
+  const r = readPlanPixels(g, g, { pixelsPerMeter: 100 });
+  assert.equal(r.rooms.length, 2);
+  assert.equal(r.windows.length, 1);
+  assert.equal(r.doors.length, 1);
+  near(r.pixelsPerMeter, 100, 6);
+  near(r.windows[0].width, 1.6, 0.1);
+
+  // Labels name the rooms and correct the scale
+  const state = { walls: r.walls, settings: { pixelsPerMeter: r.pixelsPerMeter } };
+  const got = placeLabels({ labels: [{ name: 'Bedroom', x: 0.3, y: 0.5, a: 5.6, b: 7.6 }, { name: 'Kitchen', x: 0.7, y: 0.4 }, { name: 'Living room', x: 0.7, y: 0.6 }] }, state, W, H);
+  assert.deepEqual(got.names.map((n) => n.name).sort(), ['Bedroom', 'Kitchen and living room']);
+  near(got.factor, 2, 0.12);
 });

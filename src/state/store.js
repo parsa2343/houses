@@ -6,6 +6,7 @@
  *   3D Y -> elevation (up)
  */
 
+import { roomsOf } from '../geometry/rooms.js';
 import { LEGACY, MODELS } from '../furniture/catalog.js';
 import { assetsFor, loadAssets, putAsset } from './assets.js';
 
@@ -277,6 +278,27 @@ export class Store {
     });
   }
 
+  /** Puts a door or window into an open stretch of a room's outline, building the bit of wall it needs. */
+  fillGap(x, y, kind) {
+    let best = null;
+    for (const r of roomsOf(this.state)) for (const g of r.gaps) {
+      const l = Math.hypot(g.x2 - g.x1, g.y2 - g.y1);
+      const s = Math.max(0, Math.min(l, ((x - g.x1) * (g.x2 - g.x1) + (y - g.y1) * (g.y2 - g.y1)) / l));
+      const d = Math.hypot(g.x1 + ((g.x2 - g.x1) * s) / l - x, g.y1 + ((g.y2 - g.y1) * s) / l - y);
+      if (d < 0.35 && s > 0.08 && s < l - 0.08 && l > 0.5 && (!best || d < best.d)) best = { d, g, l };
+    }
+    if (!best) return null;
+    const { g, l } = best;
+    this.pushHistory();
+    const wall = { id: genId('w'), x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, thickness: g.thickness, height: this.state.settings.wallHeight, photoUrl: null, color: null };
+    this.state.walls.push(wall);
+    const steps = this.history.length;
+    const width = l - g.thickness / 2 - 0.06;
+    const made = kind === 'window' ? this.addWindow(wall.id, 0.5, { width }) : this.addDoor(wall.id, 0.5, { width: Math.min(width, this.state.doorStyle === 'single' ? 1.1 : 2.6) });
+    this.history.length = Math.min(this.history.length, steps); // one undo for both
+    return made;
+  }
+
   addWindow(wallId, t, opts = {}) {
     const wall = this.getWall(wallId);
     if (!wall) return null;
@@ -453,6 +475,7 @@ export class Store {
       f.x *= factor;
       f.y *= factor;
     }
+    for (const o of [...this.state.doors, ...this.state.windows]) o.width *= factor;
     this.state.spawn.x *= factor;
     this.state.spawn.y *= factor;
     this.state.settings.pixelsPerMeter = this.state.settings.pixelsPerMeter / factor;

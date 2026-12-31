@@ -430,7 +430,8 @@ export class BlueprintEditor {
         }
       }
 
-      let created = null;
+      let created = this.store.fillGap(wpt.x, wpt.y, 'door');
+      if (created) { this.render(); return; }
       const tightHit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.32, 18 / this.zoom));
       if (tightHit) {
         created = this.store.addDoor(tightHit.wall.id, tightHit.t);
@@ -455,6 +456,7 @@ export class BlueprintEditor {
     }
 
     if (tool === 'window') {
+      if (this.store.fillGap(wpt.x, wpt.y, 'window')) { this.render(); return; }
       const hit = this.findClosestWall(wpt.x, wpt.y, Math.max(0.75, 42 / this.zoom));
       if (hit) {
         const created = this.store.addWindow(hit.wall.id, hit.t);
@@ -1058,6 +1060,20 @@ export class BlueprintEditor {
       ctx.beginPath();
       r.poly.forEach((q, i) => { const p = this.worldToScreen(q.x, q.y); if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); });
       ctx.fill();
+      // Open stretches, where a door or window can go
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#14573F';
+      ctx.lineWidth = state.tool === 'door' || state.tool === 'window' ? 3 : 1.5;
+      ctx.setLineDash([5, 5]);
+      for (const g of r.gaps) {
+        const p = this.worldToScreen(g.x1, g.y1);
+        const q = this.worldToScreen(g.x2, g.y2);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(q.x, q.y);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
     }
     ctx.restore();
     this.roomLabels = () => {

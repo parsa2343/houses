@@ -1,0 +1,29 @@
+{
+ "id": "ikea-broenden-rug-red",
+ "name": "BRÖNDEN rug, handmade, multicolour red, 200 x 300 cm",
+ "brand": "IKEA",
+ "price": "CA$499.00",
+ "checked": "2026-12-31",
+ "url": "https://www.ikea.com/ca/en/p/broenden-rug-low-pile-handmade-multicolor-red-00532975/",
+ "description": "Handwoven kilim-style rug with broken bands of red, pink, gold, sage and black",
+ "group": "Rugs",
+ "style": "Bohemian",
+ "category": "rug",
+ "place": "centre",
+ "width": 200,
+ "depth": 300,
+ "height": 1.3,
+ "elevation": 0,
+ "listed": "200 x 300 cm. Thickness estimated",
+ "materials": {
+  "pile": {
+   "kind": "rug",
+   "color": "#c8a184",
+   "label": "Pile",
+   "picture": true
+  }
+ },
+ "parts": [
+  {"s": "box", "m": "pile", "p": [0, 0.65, 0], "d": [200, 1.3, 300], "r": 0.5}
+ ]
+}

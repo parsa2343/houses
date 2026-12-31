@@ -1,0 +1,44 @@
+{
+ "id": "bouclair-white-form-art",
+ "name": "White form on green, framed art",
+ "brand": "Bouclair",
+ "price": "CA$104.99",
+ "checked": "2026-12-31",
+ "url": "https://www.bouclair.com/products/white-form-on-green-framed-art-9407563m",
+ "description": "Large abstract with a sculptural white shape on sage green, in a slim wood-look frame",
+ "group": "Decor",
+ "style": "Modern",
+ "category": "wall",
+ "place": "wall",
+ "width": 51,
+ "depth": 4.3,
+ "height": 76,
+ "elevation": 105,
+ "listed": "30\" x 20\" x 1 11/16\" (76 x 51 x 4.32 cm), hung upright as in the photo. Sale price, regular CA$149.99",
+ "materials": {
+  "w": {
+   "kind": "wood",
+   "color": "#b99a78",
+   "label": "Frame"
+  },
+  "k": {
+   "kind": "painted",
+   "color": "#2f2c28",
+   "label": "Shadow gap"
+  },
+  "a": {
+   "kind": "art",
+   "color": "#cfd1c9",
+   "label": "Picture",
+   "picture": true
+  }
+ },
+ "parts": [
+  {"s": "box", "m": "w", "p": [-24.9, 38.0, 0], "d": [1.2, 76, 4.3], "r": 0.1},
+  {"s": "box", "m": "w", "p": [0, 0.6, 0], "d": [48.6, 1.2, 4.3], "r": 0.1},
+  {"s": "box", "m": "w", "p": [24.9, 38.0, 0], "d": [1.2, 76, 4.3], "r": 0.1},
+  {"s": "box", "m": "w", "p": [0, 75.4, 0], "d": [48.6, 1.2, 4.3], "r": 0.1},
+  {"s": "box", "m": "k", "p": [0, 38.0, -1], "d": [48.8, 73.8, 1.4], "r": 0},
+  {"s": "box", "m": "a", "p": [0, 38.0, 0.6], "d": [47.4, 72.4, 2], "r": 0.1}
+ ]
+}

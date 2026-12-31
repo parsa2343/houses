@@ -7,26 +7,13 @@
 
 import { genId } from '../state/store.js';
 
-export function detectWallsFromImage(img, options = {}) {
-  const {
-    threshold = 145,
-    pixelsPerMeter = 50,
-    minWallMeters = 0.6,
-    mergeGapMeters = 0.25,
-    defaultWallHeight = 2.8,
-    defaultWallThickness = 0.18,
-  } = options;
-
-  const origW = img.naturalWidth || img.width;
-  const origH = img.naturalHeight || img.height;
-  if (!origW || !origH) return { walls: [], stats: { rawBands: 0, finalWalls: 0 } };
-
-  // Work at a clean processing resolution (max 760px on longest side)
-  const maxDim = 760;
-  const scale = Math.min(1, maxDim / Math.max(origW, origH));
-  const w = Math.max(32, Math.round(origW * scale));
-  const h = Math.max(32, Math.round(origH * scale));
-
+/** The picture as grey levels, at most `max` pixels on its long side, on white where it is transparent. */
+export function greyOf(img, max) {
+  const W = img.naturalWidth || img.width;
+  const H = img.naturalHeight || img.height;
+  const scale = Math.min(1, max / Math.max(W, H));
+  const w = Math.max(32, Math.round(W * scale));
+  const h = Math.max(32, Math.round(H * scale));
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -34,26 +21,42 @@ export function detectWallsFromImage(img, options = {}) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(img, 0, 0, w, h);
+  return greyFrom(ctx.getImageData(0, 0, w, h).data, w, h, W, H);
+}
 
-  const imgData = ctx.getImageData(0, 0, w, h).data;
-  const binary = new Uint8Array(w * h);
+export function greyFrom(rgba, w, h, W = w, H = h) {
+  const lum = new Uint8Array(w * h);
+  for (let i = 0, p = 0; p < lum.length; i += 4, p++) lum[p] = 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2];
+  return { lum, w, h, scale: w / W, origW: W, origH: H };
+}
 
-  // 1. Grayscale & darkness threshold for structural walls
-  for (let i = 0, p = 0; i < imgData.length; i += 4, p++) {
-    const lum = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
-    binary[p] = lum < threshold ? 1 : 0;
-  }
+/** Walls of one picture at one darkness. `outline` reads walls drawn as two thin lines. */
+export function detectWalls({ lum, w, h, scale, origW, origH }, options = {}) {
+  const {
+    threshold = 145,
+    pixelsPerMeter = 50,
+    minWallMeters = 0.6,
+    mergeGapMeters = 0.25,
+    defaultWallHeight = 2.8,
+    defaultWallThickness = 0.18,
+    outline = false,
+  } = options;
+  let binary = new Uint8Array(w * h);
+  for (let p = 0; p < lum.length; p++) binary[p] = lum[p] < threshold ? 1 : 0;
+  if (outline) binary = closeLines(binary, w, h, Math.max(3, Math.round(0.36 * pixelsPerMeter * scale)));
 
   // 2. Light morphological cleanup: remove isolated 1px speckles while preserving 2px+ walls
-  const cleaned = removeSpeckles(binary, w, h);
+  const cleaned = outline ? binary : removeSpeckles(binary, w, h);
 
   const scaledPxPerMeter = pixelsPerMeter * scale;
   const minRunPx = Math.max(10, Math.round(minWallMeters * scaledPxPerMeter));
   const maxThicknessPx = Math.max(6, Math.round(0.55 * scaledPxPerMeter));
 
   // 3. Extract horizontal and vertical wall bands
-  const horizBands = extractHorizontalBands(cleaned, w, h, minRunPx, maxThicknessPx);
-  const vertBands = extractVerticalBands(cleaned, w, h, minRunPx, maxThicknessPx);
+  // A window's thin lines can bridge two walls; the wall itself is only where it is thick
+  const least = Math.max(6, Math.round(0.3 * scaledPxPerMeter));
+  const horizBands = extractHorizontalBands(cleaned, w, h, minRunPx, maxThicknessPx).flatMap((b) => thickRuns(b.x1, b.x2, b.yCenter, b.thickness, least, (u, v) => (v >= 0 && v < h ? cleaned[v * w + u] : 0)).map(([x1, x2]) => ({ ...b, x1, x2 })));
+  const vertBands = extractVerticalBands(cleaned, w, h, minRunPx, maxThicknessPx).flatMap((b) => thickRuns(b.y1, b.y2, b.xCenter, b.thickness, least, (u, v) => (v >= 0 && v < w ? cleaned[u * w + v] : 0)).map(([y1, y2]) => ({ ...b, y1, y2 })));
 
   // Convert bands to meter-space segments centered on the image center
   const halfOrigW = origW / 2;
@@ -67,8 +70,8 @@ export function detectWallsFromImage(img, options = {}) {
     const x2 = toMetersX(b.x2);
     const y = toMetersY(b.yCenter);
     const thick = clamp(b.thickness / scaledPxPerMeter, 0.1, 0.38);
-    if (Math.abs(x2 - x1) >= minWallMeters) {
-      segments.push({ x1, y1: y, x2, y2: y, dir: 'h', thickness: thick });
+    if (Math.abs(x2 - x1) >= minWallMeters * 0.5) {
+      segments.push({ x1, y1: y, x2, y2: y, dir: 'h', thickness: thick, px: b.thickness, dark: darkness(lum, w, h, b.x1, b.x2, b.yCenter, b.yCenter) });
     }
   }
   for (const b of vertBands) {
@@ -76,12 +79,21 @@ export function detectWallsFromImage(img, options = {}) {
     const y2 = toMetersY(b.y2);
     const x = toMetersX(b.xCenter);
     const thick = clamp(b.thickness / scaledPxPerMeter, 0.1, 0.38);
-    if (Math.abs(y2 - y1) >= minWallMeters) {
-      segments.push({ x1: x, y1, x2: x, y2, dir: 'v', thickness: thick });
+    if (Math.abs(y2 - y1) >= minWallMeters * 0.5) {
+      segments.push({ x1: x, y1, x2: x, y2, dir: 'v', thickness: thick, px: b.thickness, dark: darkness(lum, w, h, b.xCenter, b.xCenter, b.y1, b.y2) });
     }
   }
 
   const rawBands = segments.length;
+
+  let tracks = [];
+  // Door leaves, closet tracks and furniture are drawn lighter than the walls around them
+  if (!outline && segments.length > 3) {
+    const long = [...segments].sort((a, b) => length(b) * b.px - length(a) * a.px).slice(0, Math.ceil(segments.length / 3));
+    const wallDark = long.map((s) => s.dark).sort((a, b) => a - b)[Math.floor(long.length / 2)];
+    tracks = segments.filter((s) => s.dark >= wallDark + 50);
+    segments = segments.filter((s) => s.dark < wallDark + 50);
+  }
 
   // 4. Merge collinear overlapping / nearly-touching segments
   segments = mergeCollinear(segments, mergeGapMeters, 0.24);
@@ -89,267 +101,71 @@ export function detectWallsFromImage(img, options = {}) {
   // 5. Snap endpoints to nearby endpoints and perpendicular T-junctions
   snapEndpoints(segments, 0.28);
 
-  // 6. Final deduplication and cleanup (walls only — user places & drags doors cleanly)
+  // 6. Lines much thinner than the walls, that lead nowhere, are furniture and door leaves
+  const touches = (s, x, y) => segments.some((o) => o !== s && o.dir !== s.dir && (o.dir === 'h' ? Math.abs(o.y1 - y) < 0.12 && x > o.x1 - 0.12 && x < o.x2 + 0.12 : Math.abs(o.x1 - x) < 0.12 && y > o.y1 - 0.12 && y < o.y2 + 0.12));
+  const held = segments.map((s) => touches(s, s.x1, s.y1) + touches(s, s.x2, s.y2));
+  const firm = segments.filter((s, i) => held[i] === 2 && length(s) > 1).map((s) => s.px);
+  const usual = firm.length ? Math.min(...firm) : 0;
+  segments = segments.filter((s, i) => held[i] === 2 || s.px > usual * (held[i] ? 0.5 : 0.62));
+
+  const asWall = (s) => ({ id: genId('w'), x1: round3(s.x1), y1: round3(s.y1), x2: round3(s.x2), y2: round3(s.y2), thickness: round3(s.thickness || defaultWallThickness), height: defaultWallHeight });
   const walls = [];
   for (const s of segments) {
-    const len = Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
-    if (len < Math.max(0.35, minWallMeters * 0.7)) continue;
-    walls.push({
-      id: genId('w'),
-      x1: round3(s.x1),
-      y1: round3(s.y1),
-      x2: round3(s.x2),
-      y2: round3(s.y2),
-      thickness: round3(s.thickness || defaultWallThickness),
-      height: defaultWallHeight,
-    });
+    if (length(s) < Math.max(0.35, minWallMeters * 0.7)) continue;
+    walls.push(asWall(s));
   }
-
-  return {
-    walls,
-    doors: [],
-    stats: {
-      rawBands,
-      finalWalls: walls.length,
-      finalDoors: 0,
-    },
-  };
+  // A lighter line from wall to wall is a closet's sliding door
+  const closets = tracks.filter((s) => length(s) > 1 && [[s.x1, s.y1], [s.x2, s.y2]].every(([x, y]) => segments.some((o) => o.dir !== s.dir && (o.dir === 'h' ? Math.abs(o.y1 - y) < 0.3 && x > o.x1 && x < o.x2 : Math.abs(o.x1 - x) < 0.3 && y > o.y1 && y < o.y2))));
+  snapEndpoints([...segments, ...closets], 0.28);
+  return { walls, rawBands, closets: closets.map(asWall) };
 }
 
-function bridgeDoorwayGaps(segments, minDoorGap, maxDoorGap, perpTol) {
-  const horiz = segments
-    .filter((s) => s.dir === 'h')
-    .map((s) => ({ ...s, x1: Math.min(s.x1, s.x2), x2: Math.max(s.x1, s.x2) }));
-  const vert = segments
-    .filter((s) => s.dir === 'v')
-    .map((s) => ({ ...s, y1: Math.min(s.y1, s.y2), y2: Math.max(s.y1, s.y2) }));
+const length = (s) => Math.hypot(s.x2 - s.x1, s.y2 - s.y1);
 
-  const detectedOpenings = new Map();
-
-  // Cluster horizontal segments into Y-bands FIRST, then sort strictly by x1 ascending!
-  const yBands = [];
-  for (const s of horiz) {
-    let band = yBands.find((b) => Math.abs(b.y - s.y1) <= perpTol);
-    if (!band) {
-      band = { y: s.y1, items: [] };
-      yBands.push(band);
-    }
-    band.items.push(s);
+/** Stretches of a band that are at least half as thick as the band. Short thin spots do not break it. */
+function thickRuns(from, to, centre, thickness, least, at) {
+  if (thickness < 5) return [[from, to]];
+  const half = Math.floor(thickness / 2);
+  const runs = [];
+  let thin = 0;
+  for (let u = from; u <= to; u++) {
+    let n = 0;
+    for (let v = -half; v <= half; v++) n += at(u, Math.round(centre) + v);
+    if (n < thickness * 0.5) { thin++; continue; }
+    const last = runs[runs.length - 1];
+    if (last && thin < least) last[1] = u; else runs.push([u, u]);
+    thin = 0;
   }
-
-  const finalH = [];
-  for (const band of yBands) {
-    band.items.sort((a, b) => a.x1 - b.x1);
-    let current = band.items[0];
-    for (let i = 1; i < band.items.length; i++) {
-      const next = band.items[i];
-      const gap = next.x1 - current.x2;
-      if (gap >= minDoorGap && gap <= maxDoorGap) {
-        const cx = (current.x2 + next.x1) / 2;
-        const cy = (current.y1 + next.y1) / 2;
-        current.x2 = Math.max(current.x2, next.x2);
-        current.y1 = current.y2 = cy;
-        current.thickness = Math.max(current.thickness, next.thickness);
-        if (!detectedOpenings.has(current)) detectedOpenings.set(current, []);
-        detectedOpenings.get(current).push({ cx, cy, gapWidth: gap });
-      } else {
-        finalH.push(current);
-        current = next;
-      }
-    }
-    if (current) finalH.push(current);
-  }
-
-  // Cluster vertical segments into X-bands FIRST, then sort strictly by y1 ascending!
-  const xBands = [];
-  for (const s of vert) {
-    let band = xBands.find((b) => Math.abs(b.x - s.x1) <= perpTol);
-    if (!band) {
-      band = { x: s.x1, items: [] };
-      xBands.push(band);
-    }
-    band.items.push(s);
-  }
-
-  const finalV = [];
-  for (const band of xBands) {
-    band.items.sort((a, b) => a.y1 - b.y1);
-    let current = band.items[0];
-    for (let i = 1; i < band.items.length; i++) {
-      const next = band.items[i];
-      const gap = next.y1 - current.y2;
-      if (gap >= minDoorGap && gap <= maxDoorGap) {
-        const cx = (current.x1 + next.x1) / 2;
-        const cy = (current.y2 + next.y1) / 2;
-        current.y2 = Math.max(current.y2, next.y2);
-        current.x1 = current.x2 = cx;
-        current.thickness = Math.max(current.thickness, next.thickness);
-        if (!detectedOpenings.has(current)) detectedOpenings.set(current, []);
-        detectedOpenings.get(current).push({ cx, cy, gapWidth: gap });
-      } else {
-        finalV.push(current);
-        current = next;
-      }
-    }
-    if (current) finalV.push(current);
-  }
-
-  return {
-    bridgedSegments: [...finalH, ...finalV],
-    detectedOpenings,
-  };
+  return runs.filter(([a, b]) => b - a >= Math.min(least, (to - from) / 2));
 }
 
-/**
- * Finds straight neutral-gray sliding closet door tracks spanning between two perpendicular walls.
- */
-function detectGraySlidingDoors(grayMask, w, h, scaledPxPerMeter, toMetersX, toMetersY, walls) {
-  const minRunPx = Math.max(18, Math.round(0.95 * scaledPxPerMeter));
-  const maxThickPx = Math.max(8, Math.round(0.32 * scaledPxPerMeter));
-  const hBands = extractHorizontalBands(grayMask, w, h, minRunPx, maxThickPx);
-  const vBands = extractVerticalBands(grayMask, w, h, minRunPx, maxThickPx);
-
-  const results = [];
-  const nearExistingWall = (x1, y1, x2, y2) => {
-    const mx = (x1 + x2) / 2;
-    const my = (y1 + y2) / 2;
-    for (const wall of walls) {
-      const d = pointToSegDist(mx, my, wall.x1, wall.y1, wall.x2, wall.y2);
-      if (d < 0.32) return true;
-    }
-    return false;
-  };
-
-  const touchesPerpWall = (px, py, targetDir) => {
-    for (const wall of walls) {
-      const isH = Math.abs(wall.y2 - wall.y1) < 0.12;
-      const isV = Math.abs(wall.x2 - wall.x1) < 0.12;
-      if (targetDir === 'h' && !isH) continue;
-      if (targetDir === 'v' && !isV) continue;
-      const d = pointToSegDist(px, py, wall.x1, wall.y1, wall.x2, wall.y2);
-      if (d < 0.35) return wall;
-    }
-    return null;
-  };
-
-  for (const b of vBands) {
-    const x = toMetersX(b.xCenter);
-    const y1 = toMetersY(b.y1);
-    const y2 = toMetersY(b.y2);
-    if (Math.abs(y2 - y1) < 0.95) continue;
-    if (nearExistingWall(x, y1, x, y2)) continue;
-    const topW = touchesPerpWall(x, y1, 'h');
-    const botW = touchesPerpWall(x, y2, 'h');
-    if (topW && botW) {
-      results.push({ x1: x, y1: topW.y1, x2: x, y2: botW.y1 });
-    }
+/** Middle grey level along the centreline of a band. */
+function darkness(lum, w, h, x1, x2, y1, y2) {
+  const v = [];
+  const n = 40;
+  for (let i = 1; i < n; i++) {
+    const x = clamp(Math.round(x1 + ((x2 - x1) * i) / n), 0, w - 1);
+    const y = clamp(Math.round(y1 + ((y2 - y1) * i) / n), 0, h - 1);
+    v.push(lum[y * w + x]);
   }
-
-  for (const b of hBands) {
-    const y = toMetersY(b.yCenter);
-    const x1 = toMetersX(b.x1);
-    const x2 = toMetersX(b.x2);
-    if (Math.abs(x2 - x1) < 0.95) continue;
-    if (nearExistingWall(x1, y, x2, y)) continue;
-    const leftW = touchesPerpWall(x1, y, 'v');
-    const rightW = touchesPerpWall(x2, y, 'v');
-    if (leftW && rightW) {
-      results.push({ x1: leftW.x1, y1: y, x2: rightW.x1, y2: y });
-    }
-  }
-
-  return results;
+  return v.sort((a, b) => a - b)[n >> 1];
 }
 
-/**
- * Finds neutral-gray bifold/double doors spanning between aligned endpoints of two parallel walls
- * (e.g. Laundry room or hallway closet openings).
- */
-function detectGrayEndpointDoors(grayMask, w, h, toPxX, toPxY, walls) {
-  const results = [];
-  const sampleGrayDensity = (x1, y1, x2, y2) => {
-    const px1 = toPxX(x1);
-    const py1 = toPxY(y1);
-    const px2 = toPxX(x2);
-    const py2 = toPxY(y2);
-    const minX = clamp(Math.min(px1, px2) - 8, 0, w - 1);
-    const maxX = clamp(Math.max(px1, px2) + 8, 0, w - 1);
-    const minY = clamp(Math.min(py1, py2) - 8, 0, h - 1);
-    const maxY = clamp(Math.max(py1, py2) + 8, 0, h - 1);
-    let hits = 0;
-    let total = 0;
-    for (let y = minY; y <= maxY; y += 2) {
-      const row = y * w;
-      for (let x = minX; x <= maxX; x += 2) {
-        if (grayMask[row + x]) hits++;
-        total++;
-      }
-    }
-    return total > 0 ? hits / total : 0;
-  };
-
-  const hasWallBetween = (x1, y1, x2, y2) => {
-    const mx = (x1 + x2) / 2;
-    const my = (y1 + y2) / 2;
-    for (const wall of walls) {
-      if (pointToSegDist(mx, my, wall.x1, wall.y1, wall.x2, wall.y2) < 0.28) return true;
-    }
-    return false;
-  };
-
-  const vWalls = walls.filter((wl) => Math.abs(wl.x2 - wl.x1) < 0.12);
-  const hWalls = walls.filter((wl) => Math.abs(wl.y2 - wl.y1) < 0.12);
-
-  // Horizontal bifold/double doors between two vertical walls' aligned endpoints
-  for (let i = 0; i < vWalls.length; i++) {
-    for (let j = i + 1; j < vWalls.length; j++) {
-      const a = vWalls[i];
-      const b = vWalls[j];
-      const gap = Math.abs(a.x1 - b.x1);
-      if (gap < 0.55 || gap > 2.15) continue;
-      for (const ya of [a.y1, a.y2]) {
-        for (const yb of [b.y1, b.y2]) {
-          if (Math.abs(ya - yb) > 0.3) continue;
-          const y = (ya + yb) / 2;
-          if (hasWallBetween(a.x1, y, b.x1, y)) continue;
-          if (sampleGrayDensity(a.x1, y, b.x1, y) >= 0.06) {
-            results.push({ x1: a.x1, y1: y, x2: b.x1, y2: y, style: gap >= 1.15 ? 'double' : 'single' });
-          }
-        }
+/** Fills the space between two parallel lines up to `r` pixels apart, so a hollow wall reads as a solid one. */
+function closeLines(bin, w, h, r) {
+  const out = new Uint8Array(bin);
+  for (const [along, across, step, jump] of [[h, w, 1, w], [w, h, w, 1]]) {
+    for (let i = 0; i < along; i++) {
+      let last = -1e9;
+      for (let j = 0; j < across; j++) {
+        const p = i * jump + j * step;
+        if (!bin[p]) continue;
+        if (j - last > 1 && j - last <= r) for (let k = last + 1; k < j; k++) out[i * jump + k * step] = 1;
+        last = j;
       }
     }
   }
-
-  // Vertical bifold/double doors between two horizontal walls' aligned endpoints
-  for (let i = 0; i < hWalls.length; i++) {
-    for (let j = i + 1; j < hWalls.length; j++) {
-      const a = hWalls[i];
-      const b = hWalls[j];
-      const gap = Math.abs(a.y1 - b.y1);
-      if (gap < 0.55 || gap > 2.15) continue;
-      for (const xa of [a.x1, a.x2]) {
-        for (const xb of [b.x1, b.x2]) {
-          if (Math.abs(xa - xb) > 0.3) continue;
-          const x = (xa + xb) / 2;
-          if (hasWallBetween(x, a.y1, x, b.y1)) continue;
-          if (sampleGrayDensity(x, a.y1, x, b.y1) >= 0.06) {
-            results.push({ x1: x, y1: a.y1, x2: x, y2: b.y1, style: gap >= 1.15 ? 'double' : 'single' });
-          }
-        }
-      }
-    }
-  }
-
-  return results;
-}
-
-function pointToSegDist(px, py, x1, y1, x2, y2) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
-  const t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+  return out;
 }
 
 function removeSpeckles(bin, w, h) {
@@ -561,6 +377,22 @@ function extractVerticalBands(bin, w, h, minRunPx, maxThicknessPx) {
     }));
 }
 
+/** Two pieces of one wall: side by side they add up to its thickness, end to end the longer one sets its line. */
+function joinAcross(m, s, u, v) {
+  const both = Math.min(m[`${u}2`], s[`${u}2`]) - Math.max(m[`${u}1`], s[`${u}1`]);
+  if (both > 0.6 * Math.min(length(m), length(s))) {
+    const lo = Math.min(m[`${v}1`] - m.thickness / 2, s[`${v}1`] - s.thickness / 2);
+    const hi = Math.max(m[`${v}1`] + m.thickness / 2, s[`${v}1`] + s.thickness / 2);
+    m.px = Math.max(m.px, s.px, (m.px * (hi - lo)) / m.thickness);
+    m.thickness = Math.min(0.38, hi - lo);
+    m[`${v}1`] = m[`${v}2`] = (lo + hi) / 2;
+  } else {
+    if (length(s) > length(m)) m[`${v}1`] = m[`${v}2`] = s[`${v}1`];
+    m.px = Math.max(m.px, s.px);
+    m.thickness = Math.max(m.thickness, s.thickness);
+  }
+}
+
 function mergeCollinear(segments, gapTol, perpTol) {
   const horiz = segments.filter((s) => s.dir === 'h').sort((a, b) => a.y1 - b.y1 || a.x1 - b.x1);
   const vert = segments.filter((s) => s.dir === 'v').sort((a, b) => a.x1 - b.x1 || a.y1 - b.y1);
@@ -571,10 +403,9 @@ function mergeCollinear(segments, gapTol, perpTol) {
     for (const m of mergedH) {
       if (Math.abs(m.y1 - s.y1) <= perpTol) {
         if (s.x1 <= m.x2 + gapTol && s.x2 >= m.x1 - gapTol) {
+          joinAcross(m, s, 'x', 'y');
           m.x1 = Math.min(m.x1, s.x1);
           m.x2 = Math.max(m.x2, s.x2);
-          m.y1 = m.y2 = (m.y1 + s.y1) / 2;
-          m.thickness = Math.max(m.thickness, s.thickness);
           merged = true;
           break;
         }
@@ -589,10 +420,9 @@ function mergeCollinear(segments, gapTol, perpTol) {
     for (const m of mergedV) {
       if (Math.abs(m.x1 - s.x1) <= perpTol) {
         if (s.y1 <= m.y2 + gapTol && s.y2 >= m.y1 - gapTol) {
+          joinAcross(m, s, 'y', 'x');
           m.y1 = Math.min(m.y1, s.y1);
           m.y2 = Math.max(m.y2, s.y2);
-          m.x1 = m.x2 = (m.x1 + s.x1) / 2;
-          m.thickness = Math.max(m.thickness, s.thickness);
           merged = true;
           break;
         }

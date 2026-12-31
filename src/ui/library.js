@@ -20,20 +20,24 @@ let from = PRODUCTS.length ? 'shops' : 'basic';
 export function initLibrary(store, { add, openCustom, draggable = (el) => el }) {
   let group = 'All';
   let shop = '';
+  let style = '';
   const search = $('lib-search');
   const chips = $('lib-groups');
   const grid = $('lib-grid');
   const shops = [...new Set(PRODUCTS.map((p) => p.brand))].sort();
   const source = h('div', { class: 'seg', role: 'group', 'aria-label': 'Where from' }, [['shops', 'From stores'], ['basic', 'Basic pieces']].map(([k, v]) => h('button', { type: 'button', 'data-from': k, onclick: () => { from = k; group = 'All'; renderChips(); render(); } }, v)));
   const pick = h('select', { 'aria-label': 'Store', onchange: (e) => { shop = e.target.value; render(); } }, h('option', { value: '' }, 'All stores'), shops.map((s) => h('option', { value: s }, s)));
-  if (PRODUCTS.length) search.before(source);
-  if (PRODUCTS.length) source.after(pick); else chips.before(pick);
+  const styles = [...new Set(PRODUCTS.map((p) => p.style).filter(Boolean))].sort();
+  const look = h('select', { 'aria-label': 'Design style', onchange: (e) => { style = e.target.value; render(); } }, h('option', { value: '' }, 'All styles'), styles.map((s) => h('option', { value: s }, s)));
+  const filters = h('div', { class: 'lib-filters', id: 'lib-filters' }, source, look, pick);
+  const toggle = h('button', { type: 'button', class: 'btn only-narrow lib-toggle', 'aria-expanded': 'false', 'aria-controls': 'lib-filters', onclick: () => { toggle.setAttribute('aria-expanded', String(filters.classList.toggle('open'))); } }, 'Filters');
+  if (PRODUCTS.length) search.after(toggle, filters);
 
   function renderChips() {
     const list = from === 'shops' ? PRODUCTS : CATALOG;
     const groups = ['All', ...[...new Set(list.map((m) => m.group))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))];
     for (const b of source.children) b.setAttribute('aria-pressed', String(b.dataset.from === from));
-    pick.hidden = from !== 'shops';
+    pick.hidden = look.hidden = from !== 'shops';
     chips.replaceChildren(...groups.map((g) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(g === group), onclick: () => { group = g; renderChips(); render(); } }, label(g))));
   }
 
@@ -50,21 +54,25 @@ export function initLibrary(store, { add, openCustom, draggable = (el) => el }) 
         photo ? h('img', { src: photo, alt: '', loading: 'lazy', draggable: 'false' }) : thumb(p.ref, p.item(), ''),
         h('span', { class: 'card-name' }, p.name),
         h('span', { class: 'card-row' }, h('b', {}, p.price), h('span', { class: 'card-size' }, fmtDims(size, u)))), p.item, p.place, () => photo),
-      h('a', { class: 'btn small', href: p.url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `${p.name} at ${p.brand}` }, `View at ${p.brand}`));
+      h('a', { class: 'btn small', href: p.url, target: '_blank', rel: 'noopener noreferrer', 'aria-label': `View ${p.name} at ${p.brand}` }, h('span', { class: 'only-wide' }, 'View at '), p.brand, h('span', { class: 'only-narrow', 'aria-hidden': 'true' }, ' ↗')));
   };
 
   function render() {
     const q = search.value.trim().toLowerCase();
     const u = store.state.settings.units;
-    const real = PRODUCTS.filter((p) => (!shop || p.brand === shop) && (q ? has(`${p.name} ${p.brand} ${p.group} ${WORDS[p.group] || ''} ${p.description || ''}`, q) : group === 'All' || p.group === group))
+    const real = PRODUCTS.filter((p) => (!shop || p.brand === shop) && (!style || p.style === style) && (q ? has(`${p.name} ${p.brand} ${p.group} ${WORDS[p.group] || ''} ${p.style || ''} ${p.description || ''}`, q) : group === 'All' || p.group === group))
       .sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group));
     const basic = CATALOG.filter((m) => (q ? has(`${m.name} ${m.group} ${m.id} ${ALIASES[m.id] || ''}`, q) : group === 'All' || m.group === group));
     const cards = from === 'shops' ? real.map((p) => productCard(p, u)) : basic.map((m) => basicCard(m, u));
-    grid.replaceChildren(...cards);
+    const on = (from !== 'shops') + Boolean(shop) + Boolean(style);
+    toggle.textContent = on ? `Filters (${on})` : 'Filters';
+    // On a phone the offer sits among the cards, so the controls stay short
+    const offer = h('button', { type: 'button', class: 'card offer-card only-narrow', onclick: () => openCustom(search.value.trim()) }, h('b', {}, 'Add from any shop'), h('span', {}, "Paste a link, a photo or the maker's 3D file"));
+    grid.replaceChildren(offer, ...cards);
     if (!cards.length) {
       const other = from === 'shops' ? basic.length : real.length;
-      grid.append(h('div', { class: 'empty' }, h('p', {}, q ? `No "${search.value.trim()}" here.` : 'Nothing from this store in this group.'),
-        q && other ? h('button', { type: 'button', class: 'btn', onclick: () => { from = from === 'shops' ? 'basic' : 'shops'; shop = ''; pick.value = ''; renderChips(); render(); } }, `Show ${other} in ${from === 'shops' ? 'Basic pieces' : 'From stores'}`) : '',
+      grid.append(h('div', { class: 'empty' }, h('p', {}, q ? `No "${search.value.trim()}" here.` : 'Nothing matches these filters.'),
+        q && other ? h('button', { type: 'button', class: 'btn', onclick: () => { from = from === 'shops' ? 'basic' : 'shops'; shop = style = ''; pick.value = look.value = ''; renderChips(); render(); } }, `Show ${other} in ${from === 'shops' ? 'Basic pieces' : 'From stores'}`) : '',
         h('button', { type: 'button', class: 'btn', onclick: () => openCustom(search.value.trim()) }, 'Add it from a shop')));
     }
   }

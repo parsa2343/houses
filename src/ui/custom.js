@@ -119,7 +119,7 @@ export function initCustom(store, { add }) {
   let tab = 'claude';
 
   const text = h('textarea', { rows: 3, id: 'cp-text', placeholder: 'Paste the product link, and the name: Structube Jett coffee table, brown' });
-  const dims = h('input', { type: 'text', id: 'cp-dims', placeholder: '211 x 88 x 79 cm, or 83" W x 34 5/8" D x 31" H' });
+  const dims = h('input', { type: 'text', id: 'cp-dims', placeholder: '211 x 88 x 79 cm' });
   const strip = h('div', { class: 'photo-strip' });
   const photoIn = h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr', onchange: async (e) => {
     for (const f of [...e.target.files].slice(0, 4 - photos.length)) {

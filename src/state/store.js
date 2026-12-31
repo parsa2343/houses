@@ -137,12 +137,18 @@ export class Store {
     this.future = [];
   }
 
+  /** After undo or redo, the piece in hand stays in hand if it is still there. */
+  keepSelected() {
+    const s = this.state.selected;
+    if (!(s?.type === 'furniture' && this.getFurniture(s.id))) this.state.selected = null;
+  }
+
   undo() {
     if (this.history.length === 0) return false;
     this.future.push(this.snapshot());
     const prev = JSON.parse(this.history.pop());
     Object.assign(this.state, prev);
-    this.state.selected = null;
+    this.keepSelected();
     this.emit('geometry');
     return true;
   }
@@ -152,7 +158,7 @@ export class Store {
     this.history.push(this.snapshot());
     const next = JSON.parse(this.future.pop());
     Object.assign(this.state, next);
-    this.state.selected = null;
+    this.keepSelected();
     this.emit('geometry');
     return true;
   }

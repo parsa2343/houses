@@ -1,7 +1,19 @@
 <!doctype html><title>Model check</title><body style="margin:0;background:#fff">
 <script type="module">
-import { renderPiece } from '/src/ui/thumbs.js';
-import { normaliseSpec } from '/src/furniture/parts.js';
-window.draw = (raw, dir) => { const s = normaliseSpec(raw); return renderPiece({ ...s, spec: s, specId: String(Math.random()), x: 0, y: 0 }, { width: 900, height: 700, dir }); };
+import { renderPiece } from '../src/ui/thumbs.js';
+import { normaliseSpec } from '../src/furniture/parts.js';
+import { productItem, productRef } from '../src/furniture/products.js';
+import { addPicture } from '../src/furniture/pictures.js';
+window.draw = async (raw, dir, top) => {
+  let item;
+  if (raw.id) {
+    if (top) { addPicture(productRef(raw.id, true), top); }
+    item = { ...productItem(raw), specId: String(Math.random()), x: 0, y: 0 };
+  } else { const s = normaliseSpec(raw); item = { ...s, spec: s, specId: String(Math.random()), x: 0, y: 0 }; }
+  const o = { width: 900, height: 700, dir };
+  renderPiece(item, o);
+  if (top) await new Promise((r) => setTimeout(r, 250)); // the picture decodes after the first draw
+  return renderPiece(item, o);
+};
 window.ready = true;
 </script>

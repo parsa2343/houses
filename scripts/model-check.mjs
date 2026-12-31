@@ -15,8 +15,10 @@ for (const f of files) {
   const q = JSON.parse(readFileSync(f, 'utf8'));
   const photo = f.replace(/\.json$/, '.webp');
   const pic = existsSync(photo) ? `data:image/webp;base64,${readFileSync(photo).toString('base64')}` : '';
+  const flat = f.replace(/\.json$/, '-top.webp');
+  const top = existsSync(flat) ? `data:image/webp;base64,${readFileSync(flat).toString('base64')}` : null;
   let shots;
-  try { shots = [await p.evaluate(([s, d]) => window.draw(s, d), [q, [0.62, 0.5, 1]]), await p.evaluate(([s, d]) => window.draw(s, d), [q, q.elevation || q.height < 5 ? [0, 0.6, 1] : [1, 0.25, 0.25]])]; } catch (e) { console.log(f, 'FAILED', e.message.split('\n')[0]); shots = ['', '']; }
+  try { shots = [await p.evaluate(([s, d, t]) => window.draw(s, d, t), [q, [0.62, q.height < 5 ? 1.6 : 0.5, 1], top]), await p.evaluate(([s, d, t]) => window.draw(s, d, t), [q, q.elevation || q.height < 5 ? [0, 0.6, 1] : [1, 0.25, 0.25], top])]; } catch (e) { console.log(f, 'FAILED', e.message.split('\n')[0]); shots = ['', '']; }
   rows.push(`<div style="height:340px;display:flex;font:12px sans-serif">${[pic, ...shots].map((s) => `<img src="${s}" style="width:430px;height:335px;object-fit:contain">`).join('')}</div>`);
 }
 await p.evaluate((h) => { document.body.innerHTML = h; }, rows.join(''));

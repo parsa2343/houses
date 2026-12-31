@@ -795,7 +795,10 @@ export class BlueprintEditor {
     const sel = selected?.type === 'furniture' && this.store.getFurniture(selected.id);
     if (sel) {
       const pts = corners(sel).map((c) => this.worldToScreen(c.x, c.y));
-      this.onAnchor({ x: (Math.min(...pts.map((q) => q.x)) + Math.max(...pts.map((q) => q.x))) / 2, y: Math.min(...pts.map((q) => q.y)) });
+      const out = sel.depth / 2 + 26 / this.zoom;
+      const t = this.worldToScreen(sel.x - Math.sin(sel.rotation || 0) * out, sel.y + Math.cos(sel.rotation || 0) * out);
+      const mid = this.worldToScreen(sel.x, sel.y);
+      this.onAnchor({ centre: [mid.x, mid.y, (Math.max(sel.width, sel.depth) / 2) * this.zoom], x: (Math.min(...pts.map((q) => q.x)) + Math.max(...pts.map((q) => q.x))) / 2, y: Math.min(...pts.map((q) => q.y)), turn: sel.category === 'wall' ? null : [t.x, t.y] });
     }
     this.selectionLabels?.();
 

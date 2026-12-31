@@ -12,6 +12,8 @@ import { $, h, isNarrow, loadImage, readFile, toast } from './ui/dom.js';
 import { initLibrary } from './ui/library.js';
 import { initInspector } from './ui/inspector.js';
 import { initPlanPanel } from './ui/planPanel.js';
+import { degrees, initTurnHandle, turnControls } from './ui/rotate.js';
+import { initSheet } from './ui/sheet.js';
 import { initDragIn } from './ui/dragIn.js';
 import { initCustom } from './ui/custom.js';
 import { initWalkControls } from './ui/walkControls.js';
@@ -92,6 +94,19 @@ const app = {
   },
   remove() { if (store.deleteSelected()) toast('Removed. Undo brings it back.'); },
   duplicate() { store.duplicateSelected(); },
+  /** Used by every rotation control: one undo step, live while turning, settled at the end. */
+  turning: {
+    begin: () => store.pushHistory(),
+    turn(item, deg) {
+      item.rotation = ((((deg % 360) + 360) % 360) * Math.PI) / 180;
+      if (state.mode === '3d') viewer.showItem(item); else editor.render();
+      for (const el of document.querySelectorAll('.angle')) el.textContent = `${degrees(item)}°`;
+      for (const el of document.querySelectorAll('.turn-range')) el.value = degrees(item);
+      for (const el of document.querySelectorAll('.turn-exact')) el.value = `${degrees(item)}°`;
+      store.emit('move');
+    },
+    done: () => store.emit('geometry'),
+  },
   rotate(deg = 90) {
     const f = state.selected?.type === 'furniture' && store.getFurniture(state.selected.id);
     if (!f) return;
@@ -169,7 +184,7 @@ function add(item, how = 'wall') {
   if (mount === 'ceiling') item.elevation = Math.max(0, state.settings.wallHeight - item.height);
   store.addFurniture({ ...item, x: at.x, y: at.y, rotation: at.rotation });
   openPanel(isNarrow() ? null : 'objects');
-  toast(at.fits ? `${item.name} added. Drag it into place.` : `${item.name} does not fit in the free space here. Move or remove something first.`);
+  toast(at.fits ? isNarrow() ? 'Added. Drag it into place.' : `${item.name} added. Drag it into place.` : `${item.name} does not fit in the free space here. Move or remove something first.`);
 }
 
 /** Dragging out of the library: the piece joins the room as soon as it is over the view. */
@@ -192,6 +207,7 @@ const draggable = initDragIn({
     const r = $('stage').getBoundingClientRect();
     const p = editor.screenToWorld(e.clientX - r.left, e.clientY - r.top);
     Object.assign(item, isFlat(item) || e.altKey ? p : snapItem({ ...item, ...p }, state));
+    editor.render();
     store.emit('move');
   },
   leave(item) {
@@ -305,8 +321,10 @@ function setTab(t) {
   if (t === 'plan') plan.render();
 }
 /** Shows a tab; on phones the panel is a bottom sheet that null folds away. */
+const sheet = initSheet({ close: () => openPanel(null) });
 function openPanel(t) {
   $('panel').classList.toggle('open', Boolean(t));
+  if (!t) sheet.size(false);
   if (t) setTab(t);
 }
 for (const b of document.querySelectorAll('[data-tab]')) b.addEventListener('click', () => openPanel(b.dataset.tab === tab && isNarrow() && $('panel').classList.contains('open') ? null : b.dataset.tab));
@@ -315,25 +333,39 @@ $('btn-add').addEventListener('click', () => { openPanel('library'); if (!isNarr
 $('btn-out').addEventListener('click', () => (state.mode === '2d' ? editor : viewer).zoomBy(1 / 1.2));
 $('btn-in').addEventListener('click', () => (state.mode === '2d' ? editor : viewer).zoomBy(1.2));
 
+let fine = false; // whether the bar shows the rotation slider
 function renderSelBar() {
   const bar = $('sel-bar');
   const f = state.selected?.type === 'furniture' && store.getFurniture(state.selected.id);
   bar.hidden = !f || view() === 'walk';
-  if (bar.hidden) return;
+  if (bar.hidden) { $('turn-handle').hidden = true; return; }
   const icon = (d) => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`; return t.content; };
   const b = (t, d, fn, cls = '') => h('button', { type: 'button', class: `tool ${cls}`, title: t, 'aria-label': t, onclick: fn }, icon(d));
-  bar.replaceChildren(
-    b('Turn left (Shift+R)', '<path d="M4 10a8 8 0 1 1 1 6M4 4v6h6"/>', () => app.rotate(-90)),
-    h('span', { class: 'angle' }, `${Math.round(((((f.rotation || 0) * 180) / Math.PI) % 360 + 360) % 360)}°`),
-    b('Turn right (R)', '<path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/>', () => app.rotate(90)),
+  const row = h('div', { class: 'sel-row' },
+    b('Turn left 90° (Shift+R)', '<path d="M4 10a8 8 0 1 1 1 6M4 4v6h6"/>', () => app.rotate(-90)),
+    h('button', { type: 'button', class: 'angle', 'aria-expanded': String(fine), title: 'Turn by the degree', onclick: () => { fine = !fine; renderSelBar(); viewer.refreshOverlay(); if (state.mode === '2d') editor.render(); } }, `${degrees(f)}°`),
+    b('Turn right 90° (R)', '<path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6"/>', () => app.rotate(90)),
     b('Duplicate', '<path d="M9 9h11v11H9zM5 15H4V4h11v1"/>', () => app.duplicate()),
     b('Edit', '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>', () => openPanel('objects'), 'only-narrow'),
     b('Remove', '<path d="M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13"/>', () => app.remove()),
     b('Deselect', '<path d="M6 6l12 12M18 6L6 18"/>', () => { state.selected = null; store.emit('selection'); }));
+  bar.replaceChildren(row, fine ? turnControls(f, app.turning) : '');
 }
 /** Floats the turn bar just above the selected piece. */
-function placeSelBar({ x, y }) {
+function placeSelBar({ x, y, turn, centre }) {
   const bar = $('sel-bar');
+  const handle = $('turn-handle');
+  handle.hidden = bar.hidden || !turn;
+  if (turn && !bar.hidden) {
+    // Clear of the piece and its size labels, and always inside the view
+    const W = $('stage').clientWidth;
+    const H = $('stage').clientHeight;
+    const [cx, cy, reach] = centre;
+    const d = Math.hypot(turn[0] - cx, turn[1] - cy) || 1;
+    const k = Math.max(1, (reach + (isNarrow() ? 46 : 34)) / d);
+    turn = [Math.max(24, Math.min(W - 24, cx + (turn[0] - cx) * k)), Math.max(24, Math.min(H - 24, cy + (turn[1] - cy) * k))];
+  }
+  if (turn) { handle.style.left = `${turn[0]}px`; handle.style.top = `${turn[1]}px`; }
   if (bar.hidden) return;
   if (isNarrow()) { bar.style.left = bar.style.top = ''; return; }
   const W = $('stage').clientWidth;
@@ -341,6 +373,17 @@ function placeSelBar({ x, y }) {
   bar.style.left = `${Math.max(half + 8, Math.min(W - half - 8, x))}px`;
   bar.style.top = `${Math.max(66, y - bar.offsetHeight - 16)}px`;
 }
+
+initTurnHandle({
+  selected: () => (state.selected?.type === 'furniture' ? store.getFurniture(state.selected.id) : null),
+  angleAt(e, item) {
+    if (state.mode === '3d') return viewer.angleAt(e, item);
+    const r = $('stage').getBoundingClientRect();
+    const p = editor.screenToWorld(e.clientX - r.left, e.clientY - r.top);
+    return (Math.atan2(-(p.x - item.x), p.y - item.y) * 180) / Math.PI;
+  },
+  ...app.turning,
+});
 
 function refresh(reason) {
   inspector.render(reason);
@@ -385,6 +428,7 @@ window.addEventListener('keydown', (e) => {
   if (k === 'delete' || k === 'backspace') { app.remove(); return; }
   if (k === 'escape') { if (state.mode === '2d' && state.tool !== 'select') setTool('select'); else if (state.selected) { state.selected = null; store.emit('selection'); } return; }
   if (k === 'r' && f) { app.rotate(e.shiftKey ? -90 : 90); return; }
+  if ((k === '[' || k === ']') && f) { app.rotate(k === '[' ? -1 : 1); return; }
   if (f && k.startsWith('arrow')) {
     e.preventDefault();
     const step = e.shiftKey ? 0.1 : 0.01;

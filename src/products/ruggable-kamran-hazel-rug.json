@@ -1,3 +1,43 @@
-{"id":"ruggable-kamran-hazel-rug","name":"Kamran Hazel washable rug, 152x213 cm (5x7 ft)","brand":"Ruggable","price":"CA$277.50","checked":"2026-12-31","url":"https://ruggable.com/en-CA/products/kamran-hazel-rug","description":"Flatwoven machine-washable rug with a distressed medallion, sold with pad","group":"Rugs","category":"rug","place":"centre","width":152.4,"depth":213.4,"height":0.6,"elevation":0,"listed":"5' x 7' (152.4 x 213.4 cm), rug and pad system. Thickness estimated","materials":{"pile":{"kind":"rug","color":"#a39c90","label":"Pile","picture":true}},
-"parts":[
-{"s":"box","m":"pile","p":[0,0.3,0],"d":[152.4,0.6,213.4],"r":0.27}]}
+{
+ "id": "ruggable-kamran-hazel-rug",
+ "name": "Kamran Hazel washable rug, 152x213 cm (5x7 ft)",
+ "brand": "Ruggable",
+ "price": "CA$277.50",
+ "checked": "2026-12-31",
+ "url": "https://ruggable.com/en-CA/products/kamran-hazel-rug",
+ "description": "Flatwoven machine-washable rug with a distressed medallion, sold with pad",
+ "group": "Rugs",
+ "style": "Traditional",
+ "category": "rug",
+ "place": "centre",
+ "width": 152.4,
+ "depth": 213.4,
+ "height": 0.6,
+ "elevation": 0,
+ "listed": "5' x 7' (152.4 x 213.4 cm), rug and pad system. Thickness estimated",
+ "materials": {
+  "pile": {
+   "kind": "rug",
+   "color": "#a39c90",
+   "label": "Pile",
+   "picture": true
+  }
+ },
+ "parts": [
+  {
+   "s": "box",
+   "m": "pile",
+   "p": [
+    0,
+    0.3,
+    0
+   ],
+   "d": [
+    152.4,
+    0.6,
+    213.4
+   ],
+   "r": 0.27
+  }
+ ]
+}

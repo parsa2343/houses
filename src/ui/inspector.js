@@ -1,4 +1,5 @@
 /** Details panel: the selected piece, wall or opening; otherwise the room in view, or the list of rooms. */
+import { turnControls } from './rotate.js';
 import { resolvePicture } from '../furniture/pictures.js';
 import { WARMTH, isLamp, isLit, warmthOf } from '../furniture/warmth.js';
 import { MATERIALS } from '../furniture/parts.js';
@@ -51,7 +52,7 @@ export function initInspector(store, app) {
   const actions = (...b) => h('div', { class: 'actions' }, b);
   const btn = (text, onclick, cls = '') => h('button', { type: 'button', class: `btn ${cls}`, onclick }, text);
   const section = (title, ...kids) => h('section', { class: 'sec' }, title && (typeof title === 'string' ? h('h3', {}, title) : title), kids);
-  const back = () => btn('Close', () => { store.state.selected = null; store.emit('selection'); }, 'small quiet');
+  const back = () => btn('Close', () => { store.state.selected = null; store.emit('selection'); }, 'small quiet only-wide');
   const head = (title, extra) => h('div', { class: 'insp-head' }, title, extra);
 
   // ------------------------------------------------------------- furniture
@@ -61,6 +62,7 @@ export function initInspector(store, app) {
     const model = MODELS.get(item.model);
     const out = [];
     const name = h('input', { type: 'text', class: 'title-input', value: item.name, 'aria-label': 'Name', maxlength: 48, onchange: (e) => { store.pushHistory(); item.name = e.target.value.trim() || item.name; commit(); } });
+    name.title = item.name;
     out.push(head(name, [btn('Swap', () => app.startSwap(), 'small soft'), back()]));
 
     const report = h('div', { class: 'report', role: 'status' });
@@ -95,11 +97,12 @@ export function initInspector(store, app) {
       ratio && h('label', { class: 'check' }, lock, 'Keep proportions'),
       item.source?.text && h('p', { class: 'note' }, ...sourceNote(item.source))));
 
-    const deg = h('input', { type: 'text', inputmode: 'decimal', value: `${Math.round(((((item.rotation || 0) * 180) / Math.PI) % 360 + 360) % 360 * 10) / 10}°`, onfocus: (e) => e.target.select(), onchange: (e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { store.pushHistory(); item.rotation = (v * Math.PI) / 180; } commit(); } });
+    const deg = h('input', { type: 'text', class: 'turn-exact', inputmode: 'decimal', value: `${Math.round(((((item.rotation || 0) * 180) / Math.PI) % 360 + 360) % 360 * 10) / 10}°`, onfocus: (e) => e.target.select(), onchange: (e) => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { store.pushHistory(); item.rotation = (v * Math.PI) / 180; } commit(); } });
     const room = roomsOf(store.state).find((r) => pointInPolygon(item.x, item.y, r.outer));
     out.push(section('Position',
       room && h('div', { class: 'duo' }, length('Centre from left', () => item.x - room.bounds.minX, (v) => { item.x = room.bounds.minX + v; }, 0, 60), length('Centre from top', () => item.y - room.bounds.minY, (v) => { item.y = room.bounds.minY + v; }, 0, 60)),
       h('div', { class: 'duo' }, field('Rotation', deg), item.category === 'ceiling' ? null : length('Above floor', () => item.elevation || 0, (v) => { item.elevation = v; }, 0, 4)),
+      turnControls(item, app.turning),
       actions(btn('Turn 90°', () => app.rotate()), btn('Duplicate', () => app.duplicate()), btn('Remove', () => app.remove(), 'danger'))));
 
     if (model && Object.keys(model.options || {}).length) {

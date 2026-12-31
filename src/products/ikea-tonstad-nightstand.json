@@ -1,57 +1,303 @@
 {
-  "id": "ikea-tonstad-nightstand",
-  "name": "TONSTAD nightstand, oak veneer",
-  "brand": "IKEA",
-  "price": "CA$159.00",
-  "checked": "2026-12-31",
-  "url": "https://www.ikea.com/ca/en/p/tonstad-nightstand-oak-veneer-80489322/",
-  "description": "Oak veneer nightstand with round solid wood legs, one soft-closing drawer and an open shelf.",
-  "group": "Storage",
-  "category": "solid",
-  "place": "wall",
-  "width": 40,
-  "depth": 40,
-  "height": 59,
-  "elevation": 0,
-  "listed": "Width 40 cm, depth 40 cm, height 59 cm",
-  "materials": {
-    "oak": {
-      "kind": "wood",
-      "color": "#c3a487",
-      "label": "Oak top and case"
-    },
-    "front": {
-      "kind": "wood",
-      "color": "#bb9b7e",
-      "label": "Drawer front"
-    },
-    "leg": {
-      "kind": "wood",
-      "color": "#b69475",
-      "label": "Legs"
-    },
-    "shelf": {
-      "kind": "wood",
-      "color": "#b9997c",
-      "label": "Shelf"
-    },
-    "gap": {
-      "kind": "wood",
-      "color": "#715844",
-      "label": "Drawer gap"
-    }
+ "id": "ikea-tonstad-nightstand",
+ "name": "TONSTAD nightstand, oak veneer",
+ "brand": "IKEA",
+ "price": "CA$159.00",
+ "checked": "2026-12-31",
+ "url": "https://www.ikea.com/ca/en/p/tonstad-nightstand-oak-veneer-80489322/",
+ "description": "Oak veneer nightstand with round solid wood legs, one soft-closing drawer and an open shelf.",
+ "group": "Storage",
+ "style": "Scandinavian",
+ "category": "solid",
+ "place": "wall",
+ "width": 40,
+ "depth": 40,
+ "height": 59,
+ "elevation": 0,
+ "listed": "Width 40 cm, depth 40 cm, height 59 cm",
+ "materials": {
+  "oak": {
+   "kind": "wood",
+   "color": "#c3a487",
+   "label": "Oak top and case"
   },
-  "parts": [
-    {"s": "ext", "m": "oak", "plane": "xz", "pts": [[20, 16.8], [19.84, 17.79], [19.39, 18.68], [18.68, 19.39], [17.79, 19.84], [16.8, 20], [-16.8, 20], [-17.79, 19.84], [-18.68, 19.39], [-19.39, 18.68], [-19.84, 17.79], [-20, 16.8], [-20, -16.8], [-19.84, -17.79], [-19.39, -18.68], [-18.68, -19.39], [-17.79, -19.84], [-16.8, -20], [16.8, -20], [17.79, -19.84], [18.68, -19.39], [19.39, -18.68], [19.84, -17.79], [20, -16.8]], "t": 2.6, "p": [0, 57.7, 0], "r": 0.35},
-    {"s": "cyl", "m": "leg", "p": [-17.2, 28.3, -17.2], "d": [4.9, 56.6, 4.9]},
-    {"s": "cyl", "m": "leg", "p": [-17.2, 28.3, 17.2], "d": [4.9, 56.6, 4.9]},
-    {"s": "cyl", "m": "leg", "p": [17.2, 28.3, -17.2], "d": [4.9, 56.6, 4.9]},
-    {"s": "cyl", "m": "leg", "p": [17.2, 28.3, 17.2], "d": [4.9, 56.6, 4.9]},
-    {"s": "box", "m": "oak", "p": [-16.8, 50.05, 0], "d": [1.6, 12.9, 31], "r": 0.3},
-    {"s": "box", "m": "oak", "p": [16.8, 50.05, 0], "d": [1.6, 12.9, 31], "r": 0.3},
-    {"s": "box", "m": "oak", "p": [0, 50.05, -17.3], "d": [30.4, 12.9, 1.4], "r": 0.3},
-    {"s": "box", "m": "gap", "p": [0, 50.33, 0.3], "d": [32, 12.25, 33.8], "r": 0.1},
-    {"s": "box", "m": "front", "p": [-0.3, 49.65, 18], "d": [28.8, 12.7, 1.8], "r": 0.25},
-    {"s": "box", "m": "shelf", "p": [0, 11.95, 0], "d": [34.4, 1.9, 34.4], "r": 0.25}
-  ]
+  "front": {
+   "kind": "wood",
+   "color": "#bb9b7e",
+   "label": "Drawer front"
+  },
+  "leg": {
+   "kind": "wood",
+   "color": "#b69475",
+   "label": "Legs"
+  },
+  "shelf": {
+   "kind": "wood",
+   "color": "#b9997c",
+   "label": "Shelf"
+  },
+  "gap": {
+   "kind": "wood",
+   "color": "#715844",
+   "label": "Drawer gap"
+  }
+ },
+ "parts": [
+  {
+   "s": "ext",
+   "m": "oak",
+   "plane": "xz",
+   "pts": [
+    [
+     20,
+     16.8
+    ],
+    [
+     19.84,
+     17.79
+    ],
+    [
+     19.39,
+     18.68
+    ],
+    [
+     18.68,
+     19.39
+    ],
+    [
+     17.79,
+     19.84
+    ],
+    [
+     16.8,
+     20
+    ],
+    [
+     -16.8,
+     20
+    ],
+    [
+     -17.79,
+     19.84
+    ],
+    [
+     -18.68,
+     19.39
+    ],
+    [
+     -19.39,
+     18.68
+    ],
+    [
+     -19.84,
+     17.79
+    ],
+    [
+     -20,
+     16.8
+    ],
+    [
+     -20,
+     -16.8
+    ],
+    [
+     -19.84,
+     -17.79
+    ],
+    [
+     -19.39,
+     -18.68
+    ],
+    [
+     -18.68,
+     -19.39
+    ],
+    [
+     -17.79,
+     -19.84
+    ],
+    [
+     -16.8,
+     -20
+    ],
+    [
+     16.8,
+     -20
+    ],
+    [
+     17.79,
+     -19.84
+    ],
+    [
+     18.68,
+     -19.39
+    ],
+    [
+     19.39,
+     -18.68
+    ],
+    [
+     19.84,
+     -17.79
+    ],
+    [
+     20,
+     -16.8
+    ]
+   ],
+   "t": 2.6,
+   "p": [
+    0,
+    57.7,
+    0
+   ],
+   "r": 0.35
+  },
+  {
+   "s": "cyl",
+   "m": "leg",
+   "p": [
+    -17.2,
+    28.3,
+    -17.2
+   ],
+   "d": [
+    4.9,
+    56.6,
+    4.9
+   ]
+  },
+  {
+   "s": "cyl",
+   "m": "leg",
+   "p": [
+    -17.2,
+    28.3,
+    17.2
+   ],
+   "d": [
+    4.9,
+    56.6,
+    4.9
+   ]
+  },
+  {
+   "s": "cyl",
+   "m": "leg",
+   "p": [
+    17.2,
+    28.3,
+    -17.2
+   ],
+   "d": [
+    4.9,
+    56.6,
+    4.9
+   ]
+  },
+  {
+   "s": "cyl",
+   "m": "leg",
+   "p": [
+    17.2,
+    28.3,
+    17.2
+   ],
+   "d": [
+    4.9,
+    56.6,
+    4.9
+   ]
+  },
+  {
+   "s": "box",
+   "m": "oak",
+   "p": [
+    -16.8,
+    50.05,
+    0
+   ],
+   "d": [
+    1.6,
+    12.9,
+    31
+   ],
+   "r": 0.3
+  },
+  {
+   "s": "box",
+   "m": "oak",
+   "p": [
+    16.8,
+    50.05,
+    0
+   ],
+   "d": [
+    1.6,
+    12.9,
+    31
+   ],
+   "r": 0.3
+  },
+  {
+   "s": "box",
+   "m": "oak",
+   "p": [
+    0,
+    50.05,
+    -17.3
+   ],
+   "d": [
+    30.4,
+    12.9,
+    1.4
+   ],
+   "r": 0.3
+  },
+  {
+   "s": "box",
+   "m": "gap",
+   "p": [
+    0,
+    50.33,
+    0.3
+   ],
+   "d": [
+    32,
+    12.25,
+    33.8
+   ],
+   "r": 0.1
+  },
+  {
+   "s": "box",
+   "m": "front",
+   "p": [
+    -0.3,
+    49.65,
+    18
+   ],
+   "d": [
+    28.8,
+    12.7,
+    1.8
+   ],
+   "r": 0.25
+  },
+  {
+   "s": "box",
+   "m": "shelf",
+   "p": [
+    0,
+    11.95,
+    0
+   ],
+   "d": [
+    34.4,
+    1.9,
+    34.4
+   ],
+   "r": 0.25
+  }
+ ]
 }

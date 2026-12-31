@@ -21,9 +21,10 @@ export const select = (values, value, onchange, props = {}) =>
 export const field = (label, control) => h('label', { class: 'field' }, h('span', {}, label), control);
 
 let timer = 0;
-export function toast(msg, ms = 3600) {
+export function toast(msg, ms = isNarrow() && msg.length < 70 ? 2200 : 3600) {
   const t = $('toast');
   t.textContent = msg;
+  t.classList.toggle('long', msg.length > 70);
   t.hidden = false;
   clearTimeout(timer);
   timer = setTimeout(() => { t.hidden = true; }, ms);

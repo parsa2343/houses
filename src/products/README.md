@@ -15,6 +15,7 @@ Rugs and wall art also have `<id>-top.webp`: the pattern or picture itself, seen
   "url": "https://www.ikea.com/ca/en/p/...",
   "description": "one short factual line",
   "group": "Lights and screens",
+  "style": "Scandinavian",
   "category": "solid",
   "place": "wall",
   "width": 62, "depth": 58, "height": 151, "elevation": 0,
@@ -26,10 +27,15 @@ Rugs and wall art also have `<id>-top.webp`: the pattern or picture itself, seen
 ```
 
 - `group`: one of Sofas, Chairs, Tables, Storage, Beds, Lights and screens, Decor, Rugs, Kitchen, Bath.
+- `style`: one of Mid-century, Scandinavian, Japandi, Modern, Art deco, Industrial, Bohemian, Coastal, Farmhouse, Traditional, Retro.
 - `category` and `place`: `solid` stands on the floor (`place` `wall` = against a wall, `centre` = in the room); `seat` is a dining or desk chair; `rug` lies flat; `small` stands on another piece; `wall` hangs on a wall (`elevation` = its usual height above the floor, in cm); `ceiling` hangs from the ceiling.
 - `width`, `depth`, `height` are the overall size in cm from the store's page. If one is not published, estimate it from the photo and say which in `listed`, for example "Depth estimated".
 - `lamp` only for lamps: where the bulb is, in cm (same axes as the parts), and how strong: 5 for a table lamp, 9 for a floor lamp or pendant.
 - For rugs, `{"kind":"rug","color":"#..","label":"Pile","picture":true}` puts `<id>-top.webp` on that material; for wall art `{"kind":"art",...,"picture":true}`.
+
+## Checking
+
+`NODE_PATH=$(npm root -g) node scripts/model-check.mjs out.png src/products/a.json ...` draws each model beside its photo (front three-quarter, then side). It needs `scripts/preview.html` served at `--url` (default http://localhost:4320).
 
 ## Parts
 

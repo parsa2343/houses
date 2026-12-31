@@ -1,3 +1,43 @@
-{"id":"ikea-busenkel-rug","name":"BUSENKEL harlequin rug, 130x160 cm","brand":"IKEA","price":"CA$79.99","checked":"2026-12-31","url":"https://www.ikea.com/ca/en/p/busenkel-rug-harlequin-pattern-multicolor-60520427/","description":"Multicolour rug with a raised harlequin pattern","group":"Rugs","category":"rug","place":"centre","width":130,"depth":160,"height":1,"elevation":0,"listed":"Width 130 cm, length 160 cm. Thickness estimated","materials":{"pile":{"kind":"rug","color":"#d8c2a6","label":"Pile","picture":true}},
-"parts":[
-{"s":"box","m":"pile","p":[0,0.5,0],"d":[130,1,160],"r":0.4}]}
+{
+ "id": "ikea-busenkel-rug",
+ "name": "BUSENKEL harlequin rug, 130x160 cm",
+ "brand": "IKEA",
+ "price": "CA$79.99",
+ "checked": "2026-12-31",
+ "url": "https://www.ikea.com/ca/en/p/busenkel-rug-harlequin-pattern-multicolor-60520427/",
+ "description": "Multicolour rug with a raised harlequin pattern",
+ "group": "Rugs",
+ "style": "Scandinavian",
+ "category": "rug",
+ "place": "centre",
+ "width": 130,
+ "depth": 160,
+ "height": 1,
+ "elevation": 0,
+ "listed": "Width 130 cm, length 160 cm. Thickness estimated",
+ "materials": {
+  "pile": {
+   "kind": "rug",
+   "color": "#d8c2a6",
+   "label": "Pile",
+   "picture": true
+  }
+ },
+ "parts": [
+  {
+   "s": "box",
+   "m": "pile",
+   "p": [
+    0,
+    0.5,
+    0
+   ],
+   "d": [
+    130,
+    1,
+    160
+   ],
+   "r": 0.4
+  }
+ ]
+}

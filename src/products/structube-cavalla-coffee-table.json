@@ -1,35 +1,156 @@
 {
-  "id": "structube-cavalla-coffee-table",
-  "name": "Cavalla asymmetrical coffee table, taupe",
-  "brand": "Structube",
-  "price": "CA$399.00",
-  "checked": "2026-12-31",
-  "url": "https://www.structube.com/en_ca/cavalla-minimalistic-contemporary-asymmetrical-coffee-table-39-49-09?pid=77551",
-  "description": "Organic-shaped coffee table with a soft-edged top on three thick round legs, matte finish.",
-  "group": "Tables",
-  "category": "solid",
-  "place": "centre",
-  "width": 130,
-  "depth": 79.5,
-  "height": 35,
-  "elevation": 0,
-  "listed": "Width 130 cm, depth 79.5 cm, height 35 cm",
-  "materials": {
-    "top": {
-      "kind": "painted",
-      "color": "#d9ccba",
-      "label": "Table top"
-    },
-    "leg": {
-      "kind": "painted",
-      "color": "#cfc0aa",
-      "label": "Legs"
-    }
+ "id": "structube-cavalla-coffee-table",
+ "name": "Cavalla asymmetrical coffee table, taupe",
+ "brand": "Structube",
+ "price": "CA$399.00",
+ "checked": "2026-12-31",
+ "url": "https://www.structube.com/en_ca/cavalla-minimalistic-contemporary-asymmetrical-coffee-table-39-49-09?pid=77551",
+ "description": "Organic-shaped coffee table with a soft-edged top on three thick round legs, matte finish.",
+ "group": "Tables",
+ "style": "Modern",
+ "category": "solid",
+ "place": "centre",
+ "width": 130,
+ "depth": 79.5,
+ "height": 35,
+ "elevation": 0,
+ "listed": "Width 130 cm, depth 79.5 cm, height 35 cm",
+ "materials": {
+  "top": {
+   "kind": "painted",
+   "color": "#d9ccba",
+   "label": "Table top"
   },
-  "parts": [
-    {"s": "ext", "m": "top", "plane": "xz", "pts": [[-65, 13], [-60, 30], [-43, 39], [-22, 36], [0, 31], [22, 32], [45, 29], [60, 16], [65, -4], [58, -25], [40, -38], [17, -39.5], [-4, -31], [-22, -19], [-42, -14], [-58, -6]], "t": 4.6, "p": [0, 32.7, 0], "r": 2.1, "smooth": true},
-    {"s": "cyl", "m": "leg", "p": [-37, 15.3, 13], "d": [24, 30.6, 24], "r": 0.4},
-    {"s": "cyl", "m": "leg", "p": [40, 15.3, 6], "d": [24, 30.6, 24], "r": 0.4},
-    {"s": "cyl", "m": "leg", "p": [16, 15.3, -21], "d": [24, 30.6, 24], "r": 0.4}
-  ]
+  "leg": {
+   "kind": "painted",
+   "color": "#cfc0aa",
+   "label": "Legs"
+  }
+ },
+ "parts": [
+  {
+   "s": "ext",
+   "m": "top",
+   "plane": "xz",
+   "pts": [
+    [
+     -65,
+     13
+    ],
+    [
+     -60,
+     30
+    ],
+    [
+     -43,
+     39
+    ],
+    [
+     -22,
+     36
+    ],
+    [
+     0,
+     31
+    ],
+    [
+     22,
+     32
+    ],
+    [
+     45,
+     29
+    ],
+    [
+     60,
+     16
+    ],
+    [
+     65,
+     -4
+    ],
+    [
+     58,
+     -25
+    ],
+    [
+     40,
+     -38
+    ],
+    [
+     17,
+     -39.5
+    ],
+    [
+     -4,
+     -31
+    ],
+    [
+     -22,
+     -19
+    ],
+    [
+     -42,
+     -14
+    ],
+    [
+     -58,
+     -6
+    ]
+   ],
+   "t": 4.6,
+   "p": [
+    0,
+    32.7,
+    0
+   ],
+   "r": 2.1,
+   "smooth": true
+  },
+  {
+   "s": "cyl",
+   "m": "leg",
+   "p": [
+    -37,
+    15.3,
+    13
+   ],
+   "d": [
+    24,
+    30.6,
+    24
+   ],
+   "r": 0.4
+  },
+  {
+   "s": "cyl",
+   "m": "leg",
+   "p": [
+    40,
+    15.3,
+    6
+   ],
+   "d": [
+    24,
+    30.6,
+    24
+   ],
+   "r": 0.4
+  },
+  {
+   "s": "cyl",
+   "m": "leg",
+   "p": [
+    16,
+    15.3,
+    -21
+   ],
+   "d": [
+    24,
+    30.6,
+    24
+   ],
+   "r": 0.4
+  }
+ ]
 }

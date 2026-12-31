@@ -753,6 +753,19 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.store.emit('move');
   }
 
+  /** Direction from a piece to the pointer, as the rotation in degrees that would face it there. */
+  angleAt(e, item) {
+    const p = this.ray(e).ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -(item.elevation || 0)), new THREE.Vector3());
+    return p ? THREE.MathUtils.radToDeg(Math.atan2(-(p.x - item.x), p.z - item.y)) : null;
+  }
+
+  /** Shows a piece where the store now has it, without the rebuild that follows when the change is done. */
+  showItem(item) {
+    const f = this.furnitureObjects.get(item.id);
+    if (f) placeFurniture(f.obj, item);
+    this.changed();
+  }
+
   /** Top of whatever stands under a point (0 for the floor). */
   surfaceBelow(item, x, z) {
     let top = 0;
@@ -789,6 +802,17 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   resize() {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
+    // On a phone, a panel opening shortens the view: keep the room the size it was instead of shrinking it with the view
+    const was = this.viewH;
+    this.viewH = h;
+    if (was && was !== h && w < 900 && this.store.state.mode === '3d' && this.store.state.cameraMode3D === 'orbit' && w === this.viewW) {
+      const k = Math.max(0.5, Math.min(2, h / was));
+      const { orbit } = this;
+      const scale = (pos, target) => { const v = pos.clone().sub(target); v.setLength(Math.max(orbit.minDistance, Math.min(orbit.maxDistance, v.length() * k))); return target.clone().add(v); };
+      this.camera.position.copy(scale(this.camera.position, orbit.target));
+      if (this.fly) { this.fly.p1 = scale(this.fly.p1, this.fly.t1); this.fly.p0 = this.camera.position.clone(); this.fly.t0 = orbit.target.clone(); }
+    }
+    this.viewW = w;
     this.camera.aspect = w / h;
     this.setFov();
     this.renderer.setPixelRatio(this.ratio(this.settled));
@@ -1297,7 +1321,12 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
         el('path', { d: loop(low), class: bad ? 'ring bad' : 'ring' });
         el('path', { d: loop(high) + low.map((p, i) => `M${p}L${high[i]}`).join(''), class: bad ? 'cage bad' : 'cage' });
         const all = [...low, ...high];
-        this.onAnchor({ x: (Math.min(...all.map((p) => p[0])) + Math.max(...all.map((p) => p[0]))) / 2, y: Math.min(...all.map((p) => p[1])) });
+        const out = sel.depth / 2 + 0.32;
+        const r = sel.rotation || 0;
+        const turn = px(sel.x - Math.sin(r) * out, e + 0.01, sel.y + Math.cos(r) * out);
+        const centre = px(sel.x, e + 0.01, sel.y) || [0, 0];
+        centre.push(Math.max(...low.map((p) => Math.hypot(p[0] - centre[0], p[1] - centre[1]))));
+        this.onAnchor({ centre, x: (Math.min(...all.map((p) => p[0])) + Math.max(...all.map((p) => p[0]))) / 2, y: Math.min(...all.map((p) => p[1])), turn: mountOf(sel) === 'wall' ? null : turn });
       }
       if (this.showDims) {
         const cam = this.camera.position;

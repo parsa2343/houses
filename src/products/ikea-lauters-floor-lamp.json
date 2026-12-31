@@ -1,0 +1,215 @@
+{
+ "id": "ikea-lauters-floor-lamp",
+ "name": "LAUTERS floor lamp, ash and white",
+ "brand": "IKEA",
+ "price": "CA$99.00",
+ "checked": "2026-12-31",
+ "url": "https://www.ikea.com/ca/en/p/lauters-floor-lamp-ash-white-00405048/",
+ "description": "Tripod floor lamp in ash with a white drum shade and an adjustable pole.",
+ "group": "Lights and screens",
+ "category": "solid",
+ "place": "wall",
+ "width": 54,
+ "depth": 49,
+ "height": 151,
+ "elevation": 0,
+ "listed": "Max. height 151 cm, base diameter 62 cm, shade width 37 cm. Width and depth across the three feet worked out from the base diameter",
+ "lamp": {
+  "at": [0, 138, 5.9],
+  "power": 9
+ },
+ "materials": {
+  "shade": {
+   "kind": "light",
+   "color": "#dad7cd",
+   "label": "Shade"
+  },
+  "wood": {
+   "kind": "wood",
+   "color": "#cfa680",
+   "label": "Ash"
+  },
+  "bulb": {
+   "kind": "light",
+   "color": "#fff3dc",
+   "label": "Bulb"
+  },
+  "trim": {
+   "kind": "plastic",
+   "color": "#ecebe7",
+   "label": "Fittings"
+  },
+  "cord": {
+   "kind": "plastic",
+   "color": "#dcdcda",
+   "label": "Cord"
+  }
+ },
+ "parts": [
+  {
+   "s": "lathe",
+   "m": "shade",
+   "p": [0, 0, 5.9],
+   "pts": [
+    [18.5, 123.6],
+    [18.5, 151]
+   ],
+   "smooth": false
+  },
+  {
+   "s": "lathe",
+   "m": "shade",
+   "p": [0, 0, 5.9],
+   "pts": [
+    [18.15, 150.95],
+    [18.15, 123.65]
+   ],
+   "smooth": false
+  },
+  {
+   "s": "tor",
+   "m": "trim",
+   "p": [0, 123.8, 5.9],
+   "d": [37, 0.5, 37]
+  },
+  {
+   "s": "tor",
+   "m": "trim",
+   "p": [0, 150.75, 5.9],
+   "d": [37, 0.5, 37]
+  },
+  {
+   "s": "tube",
+   "m": "trim",
+   "p": [0, 0, -1.7],
+   "pts": [
+    [0, 148.5, 7.6],
+    [0, 150.4, 25.8]
+   ],
+   "rad": 0.18
+  },
+  {
+   "s": "tube",
+   "m": "trim",
+   "p": [0, 0, -1.7],
+   "pts": [
+    [0, 148.5, 7.6],
+    [-15.76, 150.4, -1.5]
+   ],
+   "rad": 0.18
+  },
+  {
+   "s": "tube",
+   "m": "trim",
+   "p": [0, 0, -1.7],
+   "pts": [
+    [0, 148.5, 7.6],
+    [15.76, 150.4, -1.5]
+   ],
+   "rad": 0.18
+  },
+  {
+   "s": "cyl",
+   "m": "wood",
+   "p": [0, 90.25, 5.9],
+   "d": [2.6, 91.5, 2.6]
+  },
+  {
+   "s": "cyl",
+   "m": "trim",
+   "p": [0, 142.5, 5.9],
+   "d": [3.2, 13, 3.2]
+  },
+  {
+   "s": "sph",
+   "m": "bulb",
+   "p": [0, 140.5, 5.9],
+   "d": [8.5, 8.5, 8.5]
+  },
+  {
+   "s": "cyl",
+   "m": "wood",
+   "p": [0, 78.5, 5.9],
+   "d": [14.4, 3.4, 14.4],
+   "r": 0.5
+  },
+  {
+   "s": "cyl",
+   "m": "wood",
+   "p": [0, 75.4, 5.9],
+   "d": [6, 2.8, 6]
+  },
+  {
+   "s": "cyl",
+   "m": "wood",
+   "p": [0, 48.4, 5.9],
+   "d": [6.4, 1.6, 6.4],
+   "r": 0.4
+  },
+  {
+   "s": "cyl",
+   "m": "wood",
+   "p": [0, 44.4, 5.9],
+   "d": [6.4, 1.6, 6.4],
+   "r": 0.4
+  },
+  {
+   "s": "cyl",
+   "m": "trim",
+   "p": [0, 46.4, 5.9],
+   "d": [4.4, 2.4, 4.4]
+  },
+  {
+   "s": "loft",
+   "m": "wood",
+   "p": [0, 0, 5.9],
+   "axis": "y",
+   "secs": [
+    [0, 0, 29.2, 3.4, 2.2, 0.4],
+    [40, 0, 17.6, 4, 2.5, 0.4],
+    [78, 0, 6, 4.4, 2.8, 0.4]
+   ],
+   "smooth": false,
+   "rot": [0, 180, 0]
+  },
+  {
+   "s": "loft",
+   "m": "wood",
+   "p": [0, 0, 5.9],
+   "axis": "y",
+   "secs": [
+    [0, 0, 29.2, 3.4, 2.2, 0.4],
+    [40, 0, 17.6, 4, 2.5, 0.4],
+    [78, 0, 6, 4.4, 2.8, 0.4]
+   ],
+   "smooth": false,
+   "rot": [0, 300, 0]
+  },
+  {
+   "s": "loft",
+   "m": "wood",
+   "p": [0, 0, 5.9],
+   "axis": "y",
+   "secs": [
+    [0, 0, 29.2, 3.4, 2.2, 0.4],
+    [40, 0, 17.6, 4, 2.5, 0.4],
+    [78, 0, 6, 4.4, 2.8, 0.4]
+   ],
+   "smooth": false,
+   "rot": [0, 60, 0]
+  },
+  {
+   "s": "tube",
+   "m": "cord",
+   "p": [0, 0, -1.7],
+   "pts": [
+    [1.4, 121, 7.6],
+    [2.6, 105, 6.6],
+    [3.4, 92, 6.1],
+    [1.8, 82, 6.6],
+    [4.6, 79.8, 1.6]
+   ],
+   "rad": 0.22
+  }
+ ]
+}

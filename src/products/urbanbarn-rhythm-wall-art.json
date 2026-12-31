@@ -1,0 +1,4 @@
+{"id":"urbanbarn-rhythm-wall-art","name":"Rhythm I Wall Art, framed print, 56x56 cm","brand":"Urban Barn","price":"CA$99.00","checked":"2026-12-31","url":"https://www.urbanbarn.com/en/product/rhythm-i-wall-art-227000.html","description":"Small abstract print in a wide white mat and wood-tone frame","group":"Decor","category":"wall","place":"wall","width":55.9,"depth":3.2,"height":55.9,"elevation":130,"listed":"22\"W x 1.25\"D x 22\"H","materials":{"frame":{"kind":"wood","color":"#bf9c7c","label":"Frame"},"art":{"kind":"art","color":"#eeece8","label":"Picture","picture":true}},
+"parts":[
+{"s":"ext","m":"frame","plane":"xy","p":[0,0,0],"t":3.2,"r":0.1,"pts":[[-27.95,0],[27.95,0],[27.95,55.9],[-27.95,55.9]],"hole":[[-25.92,2.03],[25.92,2.03],[25.92,53.87],[-25.92,53.87]]},
+{"s":"box","m":"art","p":[0,27.95,0.12],"d":[51.83,51.83,2.05],"r":0.05}]}

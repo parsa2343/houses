@@ -27,7 +27,7 @@ export function initLibrary(store, { add, openCustom, draggable = (el) => el }) 
   const source = h('div', { class: 'seg', role: 'group', 'aria-label': 'Where from' }, [['shops', 'From stores'], ['basic', 'Basic pieces']].map(([k, v]) => h('button', { type: 'button', 'data-from': k, onclick: () => { from = k; group = 'All'; renderChips(); render(); } }, v)));
   const pick = h('select', { 'aria-label': 'Store', onchange: (e) => { shop = e.target.value; render(); } }, h('option', { value: '' }, 'All stores'), shops.map((s) => h('option', { value: s }, s)));
   if (PRODUCTS.length) search.before(source);
-  chips.before(pick);
+  if (PRODUCTS.length) source.after(pick); else chips.before(pick);
 
   function renderChips() {
     const list = from === 'shops' ? PRODUCTS : CATALOG;

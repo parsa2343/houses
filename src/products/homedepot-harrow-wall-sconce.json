@@ -1,0 +1,195 @@
+{
+ "id": "homedepot-harrow-wall-sconce",
+ "name": "Globe Electric Harrow wall sconce, matte black",
+ "brand": "Home Depot",
+ "price": "CA$52.98",
+ "checked": "2026-12-31",
+ "url": "https://www.homedepot.ca/product/globe-electric-harrow-1-light-matte-black-wall-sconce-with-clear-glass-shade/1001390921",
+ "description": "Matte black wall sconce with a gold socket and a curved clear glass shade.",
+ "group": "Lights and screens",
+ "category": "wall",
+ "place": "wall",
+ "width": 20.3,
+ "depth": 23.6,
+ "height": 26.9,
+ "elevation": 150,
+ "listed": "Assembled 8.0 in wide, 9.28 in deep, 10.6 in high",
+ "lamp": {
+  "at": [0, 6, 1.65],
+  "power": 5
+ },
+ "materials": {
+  "glass": {
+   "kind": "glass",
+   "color": "#eef0f0",
+   "label": "Clear glass"
+  },
+  "rim": {
+   "kind": "glass",
+   "color": "#dfe3e3",
+   "label": "Glass rim"
+  },
+  "black": {
+   "kind": "painted",
+   "color": "#303132",
+   "label": "Matte black"
+  },
+  "gold": {
+   "kind": "metal",
+   "color": "#c9a987",
+   "label": "Gold socket"
+  },
+  "bulb": {
+   "kind": "light",
+   "color": "#ffe6b4",
+   "label": "Bulb"
+  }
+ },
+ "parts": [
+  {
+   "s": "lathe",
+   "m": "glass",
+   "p": [0, 0, 1.65],
+   "pts": [
+    [6.9, 0],
+    [7, 0.4],
+    [8.2, 3.4],
+    [9.6, 6.8],
+    [10.1, 8.2],
+    [10.15, 8.9],
+    [9.8, 10],
+    [8.4, 12.2],
+    [6.2, 14.8],
+    [4.6, 16.6],
+    [3.9, 17.3]
+   ],
+   "smooth": false
+  },
+  {
+   "s": "tor",
+   "m": "rim",
+   "p": [0, 0.12, 1.65],
+   "d": [13.9, 0.24, 13.9]
+  },
+  {
+   "s": "lathe",
+   "m": "black",
+   "p": [0, 0, 1.65],
+   "pts": [
+    [0, 16.8],
+    [4.2, 16.8],
+    [4.3, 17.1],
+    [4.1, 17.6],
+    [2.7, 18.9],
+    [1.5, 20.1],
+    [1.3, 20.5],
+    [0, 20.55]
+   ],
+   "smooth": false
+  },
+  {
+   "s": "lathe",
+   "m": "gold",
+   "p": [0, 0, 1.65],
+   "pts": [
+    [0, 12],
+    [2.7, 12],
+    [2.9, 12.2],
+    [3.1, 14],
+    [3.7, 17],
+    [0, 17]
+   ],
+   "smooth": false
+  },
+  {
+   "s": "cyl",
+   "m": "black",
+   "p": [0, 20.9, 1.65],
+   "d": [1.5, 1, 1.5]
+  },
+  {
+   "s": "sph",
+   "m": "black",
+   "p": [0, 22.3, 1.65],
+   "d": [2.5, 2.5, 2.5]
+  },
+  {
+   "s": "cyl",
+   "m": "black",
+   "p": [0, 22.3, 1.65],
+   "d": [1.5, 3.4, 1.5],
+   "rot": [0, 0, 90]
+  },
+  {
+   "s": "box",
+   "m": "black",
+   "p": [2, 22.7, 1.65],
+   "d": [0.5, 2.4, 1.1],
+   "r": 0.2,
+   "rot": [20, 0, 0]
+  },
+  {
+   "s": "tube",
+   "m": "black",
+   "p": [0, 0, 0],
+   "pts": [
+    [0, 22.2, 0.85],
+    [0, 20.8, -9.8]
+   ],
+   "rad": 0.6
+  },
+  {
+   "s": "tube",
+   "m": "black",
+   "p": [0, 0, 0],
+   "pts": [
+    [0, 22, -0.35],
+    [0, 21.85, -1.15]
+   ],
+   "rad": 0.95
+  },
+  {
+   "s": "cyl",
+   "m": "black",
+   "p": [0, 20.7, -10.55],
+   "d": [12.4, 2.5, 12.4],
+   "r": 0.35,
+   "rot": [90, 0, 0]
+  },
+  {
+   "s": "cyl",
+   "m": "black",
+   "p": [0, 20.7, -9],
+   "d": [1.9, 1.2, 1.9],
+   "rot": [90, 0, 0]
+  },
+  {
+   "s": "sph",
+   "m": "black",
+   "p": [-3.6, 20.7, -9.1],
+   "d": [1, 1, 1.1]
+  },
+  {
+   "s": "sph",
+   "m": "black",
+   "p": [3.6, 20.7, -9.1],
+   "d": [1, 1, 1.1]
+  },
+  {
+   "s": "lathe",
+   "m": "bulb",
+   "p": [0, 0, 1.65],
+   "pts": [
+    [0, 2.4],
+    [1.2, 2.6],
+    [2.2, 3.5],
+    [2.75, 5],
+    [2.75, 6.4],
+    [2.3, 8.2],
+    [1.6, 10.2],
+    [1.35, 11.4],
+    [1.3, 12.1]
+   ]
+  }
+ ]
+}

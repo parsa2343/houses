@@ -1,0 +1,72 @@
+{
+ "id": "mobilia-ettan-ottoman",
+ "name": "Ettan Swivel Ottoman, salt and pepper",
+ "brand": "Mobilia",
+ "price": "CA$249.00",
+ "checked": "2026-12-31",
+ "url": "https://mobilia.ca/products/ettan-042548225",
+ "description": "Soft cube ottoman on a round light wood swivel base",
+ "group": "Chairs",
+ "category": "solid",
+ "place": "centre",
+ "width": 46,
+ "depth": 46,
+ "height": 46,
+ "elevation": 0,
+ "listed": "18\" x 18\" x 18\", 46 x 46 x 46 cm (width x depth x height)",
+ "materials": {
+  "f": {
+   "kind": "boucle",
+   "color": "#9a9691",
+   "label": "Fabric"
+  },
+  "w": {
+   "kind": "wood",
+   "color": "#c9a680",
+   "label": "Base"
+  },
+  "k": {
+   "kind": "plastic",
+   "color": "#1e1d1d",
+   "label": "Swivel"
+  }
+ },
+ "parts": [
+  {
+   "s": "cyl",
+   "m": "w",
+   "p": [0, 3.8, 0],
+   "d": [35, 6.4, 35],
+   "taper": 1,
+   "r": 0.5
+  },
+  {
+   "s": "cyl",
+   "m": "k",
+   "p": [0, 0.4, 0],
+   "d": [33, 0.8, 33],
+   "taper": 1
+  },
+  {
+   "s": "cyl",
+   "m": "k",
+   "p": [0, 8.1, 0],
+   "d": [30, 2.6, 30],
+   "taper": 1
+  },
+  {
+   "s": "loft",
+   "m": "f",
+   "axis": "y",
+   "p": [0, 0, 0],
+   "end": 3.4,
+   "secs": [
+    [8.6, 0, 0, 43, 43, 7],
+    [14, 0, 0, 45.2, 45.2, 7.5],
+    [28, 0, 0, 46, 46, 7.5],
+    [40, 0, 0, 45.2, 45.2, 7.5],
+    [46, 0, 0, 43.4, 43.4, 7.5]
+   ]
+  }
+ ]
+}

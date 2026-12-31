@@ -37,3 +37,7 @@ All photographs are public domain (CC0 1.0).
 - Wood: Wood027 by [ambientCG](https://ambientcg.com)
 - Brick (large_red_bricks) and leather (brown_leather): Rob Tuytel, [Poly Haven](https://polyhaven.com)
 - Velvet (velour_velvet) and wool (poly_wool_herringbone): colormass and Rico Cilliers, Poly Haven
+
+## Shop products
+
+`src/products` holds real products from IKEA, Structube, Castlery, Article, Mobilia, Urban Barn, Bouclair, JYSK, Ruggable and Home Depot Canada. Sizes and prices were read from each store's page on the date in the file and do not update. Listing photos belong to the stores and are not covered by this project's licence. The 3D models were made for this project from the photos and the listed sizes. The file format is in `src/products/README.md`; `scripts/model-check.mjs` draws models beside their photos.

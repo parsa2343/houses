@@ -1,0 +1,47 @@
+{
+  "id": "ikea-billy-bookcase",
+  "name": "BILLY bookcase, oak effect",
+  "brand": "IKEA",
+  "price": "CA$100.00",
+  "checked": "2026-12-31",
+  "url": "https://www.ikea.com/ca/en/p/billy-bookcase-oak-effect-10508932/",
+  "description": "Tall open bookcase with six compartments and a plinth base.",
+  "group": "Storage",
+  "category": "solid",
+  "place": "wall",
+  "width": 80,
+  "depth": 28,
+  "height": 202,
+  "elevation": 0,
+  "listed": "Width 80 cm, depth 28 cm, height 202 cm",
+  "materials": {
+    "oak": {
+      "kind": "wood",
+      "color": "#9e8977",
+      "label": "Sides"
+    },
+    "shelf": {
+      "kind": "wood",
+      "color": "#a89381",
+      "label": "Shelves"
+    },
+    "back": {
+      "kind": "wood",
+      "color": "#a5907e",
+      "label": "Back"
+    }
+  },
+  "parts": [
+    {"s": "box", "m": "oak", "p": [-39.1, 101, 0], "d": [1.8, 202, 28], "r": 0.15},
+    {"s": "box", "m": "oak", "p": [39.1, 101, 0], "d": [1.8, 202, 28], "r": 0.15},
+    {"s": "box", "m": "back", "p": [0, 104, -13.55], "d": [76.6, 194, 0.7], "r": 0},
+    {"s": "box", "m": "shelf", "p": [0, 200.7, 0.05], "d": [76.5, 2.2, 26.7], "r": 0.15},
+    {"s": "box", "m": "oak", "p": [0, 3.6, 11.6], "d": [76.5, 6.8, 1.6], "r": 0.1},
+    {"s": "box", "m": "shelf", "p": [0, 8, 0.05], "d": [76.5, 2, 26.7], "r": 0.15},
+    {"s": "box", "m": "shelf", "p": [0, 43, -0.2], "d": [76.5, 2, 26.2], "r": 0.15},
+    {"s": "box", "m": "shelf", "p": [0, 75.5, -0.2], "d": [76.5, 2, 26.2], "r": 0.15},
+    {"s": "box", "m": "shelf", "p": [0, 106.5, -0.2], "d": [76.5, 2, 26.2], "r": 0.15},
+    {"s": "box", "m": "shelf", "p": [0, 139.5, -0.2], "d": [76.5, 2, 26.2], "r": 0.15},
+    {"s": "box", "m": "shelf", "p": [0, 171, -0.2], "d": [76.5, 2, 26.2], "r": 0.15}
+  ]
+}

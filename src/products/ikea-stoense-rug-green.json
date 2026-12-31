@@ -1,0 +1,3 @@
+{"id":"ikea-stoense-rug-green","name":"STOENSE low-pile rug, green, 200x300 cm","brand":"IKEA","price":"CA$199.00","checked":"2026-12-31","url":"https://www.ikea.com/ca/en/p/stoense-rug-low-pile-green-10628859/","description":"Plain dark green low-pile rug with a light sheen","group":"Rugs","category":"rug","place":"centre","width":200,"depth":300,"height":1.8,"elevation":0,"listed":"Width 200 cm, length 300 cm, thickness 18 mm","materials":{"pile":{"kind":"rug","color":"#34523a","label":"Pile","picture":true}},
+"parts":[
+{"s":"box","m":"pile","p":[0,0.9,0],"d":[200,1.8,300],"r":0.7}]}

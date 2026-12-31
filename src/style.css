@@ -171,7 +171,7 @@ body[data-view='plan'] #stage:has(#sel-bar:not([hidden])) .hint { display: none;
 .objects strong { display: block; font-weight: 600; }
 .warn { color: var(--bad); font-size: 13px; text-align: right; }
 .product { border: 1px solid var(--line); border-radius: var(--r); padding: 12px; display: grid; grid-template-columns: 72px 1fr; gap: 8px 12px; align-items: center; }
-.product img { width: 72px; height: 56px; object-fit: cover; border-radius: 6px; background: var(--sunk); }
+.product img { width: 72px; height: 72px; object-fit: contain; border-radius: 6px; background: #fff; }
 .product > div > * { display: block; }
 .product-row, .wide { grid-column: 1/-1; }
 .product-row { display: flex; justify-content: space-between; }
@@ -333,4 +333,17 @@ dialog h2 { font-size: 18px; }
   body[data-view='walk'] .job { grid-template-columns: minmax(0, 1fr) auto; padding: 10px; }
   body[data-view='walk'] .job-pic { display: none; }
   body[data-view='walk'] .job:is([data-state='ready'], [data-state='failed']) .actions { grid-column: 1/-1; }
+}
+
+/* The library on a phone: controls in two short rows, so the furniture itself is in sight */
+@media (max-width: 899px) {
+  #panel.open .sheet-bar { padding: 0 8px; margin-bottom: -6px; }
+  .lib-top { grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 4px; }
+  .lib-top .offer { min-height: 44px; padding: 0 10px; align-content: center; }
+  .lib-top .offer span { display: none; }
+  .lib-top .seg { order: 1; }
+  .lib-top .seg button { flex: 1; padding: 0 4px; font-size: 14px; min-height: 40px; }
+  .lib-top .chips { order: 3; grid-column: 1/-1; }
+  .lib-top select { order: 2; }
+  .lib-top select[hidden] { display: none; }
 }

@@ -75,6 +75,7 @@ export function initInspector(store, app) {
     };
     live();
     out.push(report);
+    if (item.source?.url) out.push(product(item)); // what it costs and where to buy it, first
 
     const ratio = item.glb || item.spec;
     const lock = h('input', { type: 'checkbox', checked: Boolean(item.lock ?? item.glb), onchange: (e) => { item.lock = e.target.checked; } });
@@ -145,7 +146,7 @@ export function initInspector(store, app) {
         } catch (err) { toast(err.message); }
       } })), item.textureUrl && btn('Remove photo fabric', () => { store.pushHistory(); item.textureUrl = null; commit(); }))));
     }
-    out.push(product(item));
+    if (!item.source?.url) out.push(product(item));
     if (item.spec) out.push(section(null, actions(btn('Copy model data', async () => {
       try { await navigator.clipboard.writeText(JSON.stringify(specToJson(item))); toast('Copied. You can paste it into another project.'); } catch { toast('Copying is blocked here.'); }
     }))));

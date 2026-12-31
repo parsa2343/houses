@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { parseLength, fmt } from '../src/utils/units.js';
@@ -9,6 +10,7 @@ import { CATALOG, MODELS, itemParts, newItem, sizeForOption } from '../src/furni
 import { normaliseSpec, footprint } from '../src/furniture/parts.js';
 import { buildPartGeometry } from '../src/scene/partMesh.js';
 import { SAMPLE_PLANS } from '../src/data/samplePlans.js';
+import { productItem } from '../src/furniture/products.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 
 const near = (a, b, tol = 1e-4, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} expected ${b}, got ${a}`);
@@ -179,4 +181,25 @@ test('lamps follow the evening until switched, and warm light is redder than coo
   assert.equal(warmthOf({}), 2700);
   const blue = [1000, 2000, 2700, 4000, 5000].map((k) => { const [r, , b] = lampColor(k); return b / r; });
   for (let i = 1; i < blue.length; i++) assert.ok(blue[i] > blue[i - 1]);
+});
+
+test('every shop product has a price, a store link, a photo and a model at its listed size', () => {
+  const dir = new URL('../src/products/', import.meta.url);
+  const ids = readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5));
+  assert.ok(ids.length > 0);
+  for (const id of ids) {
+    const raw = JSON.parse(readFileSync(new URL(`${id}.json`, dir), 'utf8'));
+    assert.equal(raw.id, id);
+    for (const k of ['name', 'brand', 'price', 'url', 'group', 'checked']) assert.ok(raw[k], `${id} ${k}`);
+    assert.match(raw.url, /^https:\/\//, id);
+    assert.match(raw.price, /^(CA|US)\$[\d,]+(\.\d\d)?$/, `${id} ${raw.price}`);
+    assert.ok(existsSync(new URL(`${id}.webp`, dir)), `${id} photo`);
+    if (Object.values(raw.materials).some((m) => m.picture)) assert.ok(existsSync(new URL(`${id}-top.webp`, dir)), `${id} picture`);
+    const item = productItem(raw);
+    near(item.width, raw.width / 100, 1e-6, id); near(item.depth, raw.depth / 100, 1e-6, id); near(item.height, raw.height / 100, 1e-6, id);
+    assert.equal(item.spec.parts.length, raw.parts.length, `${id} has parts that cannot be read`);
+    const { slots, correction } = buildPartGeometry(item.spec.parts, item);
+    for (const c of correction) assert.ok(c > 0.85 && c < 1.18, `${id} is drawn off-size: ${correction.map((v) => v.toFixed(3))}`);
+    for (const g of slots.values()) assert.ok(!g.attributes.position.array.some(Number.isNaN), `${id} NaN`);
+  }
 });

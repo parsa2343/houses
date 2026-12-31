@@ -1,0 +1,58 @@
+{
+  "id": "ikea-kleppstad-wardrobe",
+  "name": "KLEPPSTAD wardrobe with 2 doors, white",
+  "brand": "IKEA",
+  "price": "CA$199.00",
+  "checked": "2026-12-31",
+  "url": "https://www.ikea.com/ca/en/p/kleppstad-wardrobe-with-2-doors-white-90586803/",
+  "description": "Plain white wardrobe with two inset doors, small round knobs and a plinth.",
+  "group": "Storage",
+  "category": "solid",
+  "place": "wall",
+  "width": 79,
+  "depth": 55,
+  "height": 176,
+  "elevation": 0,
+  "listed": "Width 79 cm, depth 55 cm, height 176 cm",
+  "materials": {
+    "white": {
+      "kind": "painted",
+      "color": "#efece6",
+      "label": "Frame"
+    },
+    "door": {
+      "kind": "painted",
+      "color": "#f4f3ef",
+      "label": "Doors"
+    },
+    "knob": {
+      "kind": "plastic",
+      "color": "#dcdad4",
+      "label": "Knobs"
+    },
+    "gap": {
+      "kind": "painted",
+      "color": "#66635e",
+      "label": "Door gap"
+    }
+  },
+  "parts": [
+    {"s": "box", "m": "white", "p": [-38.6, 88, 0], "d": [1.8, 176, 55], "r": 0.15},
+    {"s": "box", "m": "white", "p": [38.6, 88, 0], "d": [1.8, 176, 55], "r": 0.15},
+    {"s": "box", "m": "white", "p": [0, 175.05, -0.05], "d": [75.6, 1.7, 54.5], "r": 0.15},
+    {"s": "box", "m": "white", "p": [0, 3.95, 25.3], "d": [75.6, 7.3, 1.8], "r": 0.15},
+    {"s": "box", "m": "white", "p": [0, 8.2, -1.2], "d": [75.6, 1.6, 51.6], "r": 0.1},
+    {"s": "box", "m": "white", "p": [0, 87.75, -26.85], "d": [75.6, 174.5, 0.9], "r": 0.1},
+    {"s": "box", "m": "gap", "p": [0, 91.6, 23.55], "d": [75.6, 165.4, 1.9], "r": 0},
+    {"s": "box", "m": "door", "p": [-18.76, 91.08, 25.6], "d": [37.08, 164.85, 2], "r": 0.2},
+    {"s": "box", "m": "door", "p": [18.76, 91.08, 25.6], "d": [37.08, 164.85, 2], "r": 0.2},
+    {"s": "cyl", "m": "knob", "p": [-3.6, 91, 27.1], "d": [1, 1.2, 1], "rot": [90, 0, 0]},
+    {"s": "cyl", "m": "knob", "p": [-3.6, 91, 28], "d": [2.2, 1.1, 2.2], "rot": [90, 0, 0]},
+    {"s": "cyl", "m": "knob", "p": [3.6, 91, 27.1], "d": [1, 1.2, 1], "rot": [90, 0, 0]},
+    {"s": "cyl", "m": "knob", "p": [3.6, 91, 28], "d": [2.2, 1.1, 2.2], "rot": [90, 0, 0]},
+    {"s": "cyl", "m": "gap", "p": [39.5, 40, 22], "d": [0.7, 0.12, 0.7], "rot": [0, 0, 90]},
+    {"s": "cyl", "m": "gap", "p": [39.5, 40, -22], "d": [0.7, 0.12, 0.7], "rot": [0, 0, 90]},
+    {"s": "cyl", "m": "gap", "p": [39.5, 140, 22], "d": [0.7, 0.12, 0.7], "rot": [0, 0, 90]},
+    {"s": "cyl", "m": "gap", "p": [39.5, 140, -22], "d": [0.7, 0.12, 0.7], "rot": [0, 0, 90]}
+  ]
+}

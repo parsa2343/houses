@@ -1,0 +1,5 @@
+{"id":"bouclair-close-up-leaves-art","name":"Gel-Embellished Close-Up Leaves, 75x100 cm","brand":"Bouclair","price":"CA$149.98","checked":"2026-12-31","url":"https://www.bouclair.com/products/gel-embellished-close-up-leaves-9409527m","description":"Canvas of layered green leaves in a brown floating frame","group":"Decor","category":"wall","place":"wall","width":74.9,"depth":3.56,"height":100.1,"elevation":130,"listed":"Width 74.93 cm, depth 3.56 cm, height 100.08 cm","materials":{"frame":{"kind":"wood","color":"#4b3027","label":"Frame"},"art":{"kind":"art","color":"#9a9a86","label":"Picture","picture":true},"back":{"kind":"painted","color":"#0c0908","label":"Shadow gap"}},
+"parts":[
+{"s":"ext","m":"frame","plane":"xy","p":[0,0,0],"t":3.56,"r":0.1,"pts":[[-37.45,0],[37.45,0],[37.45,100.1],[-37.45,100.1]],"hole":[[-36.7,0.75],[36.7,0.75],[36.7,99.35],[-36.7,99.35]]},
+{"s":"box","m":"back","p":[0,50.05,-1.28],"d":[73.8,99,0.6],"r":0.05},
+{"s":"box","m":"art","p":[0,50.05,0.12],"d":[72.3,97.5,2.41],"r":0.05}]}

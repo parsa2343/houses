@@ -5,6 +5,8 @@ export const productRef = (id, top = false) => `product:${id}${top ? '-top' : ''
 
 export function productItem(raw) {
   const s = normaliseSpec(raw);
+  // Published sizes as they are: a flatwoven rug is thinner than the smallest size a typed model may have
+  for (const k of ['width', 'depth', 'height']) if (raw[k] > 0) s[k] = raw[k] / 100;
   for (const [k, m] of Object.entries(raw.materials || {})) if (m.picture && s.slots[k]) s.slots[k].picture = productRef(raw.id, true);
   const table = raw.group === 'Tables' && s.height > 0.6 && raw.category === 'solid';
   const item = {

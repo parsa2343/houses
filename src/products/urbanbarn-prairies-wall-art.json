@@ -1,0 +1,5 @@
+{"id":"urbanbarn-prairies-wall-art","name":"Prairies Wall Art, green hills, 120x80 cm","brand":"Urban Barn","price":"CA$149.99","checked":"2026-12-31","url":"https://www.urbanbarn.com/en/product/prairies-wall-art-225194.html","description":"Abstract landscape painting in a slim wood-look floating frame","group":"Decor","category":"wall","place":"wall","width":120,"depth":3.8,"height":80,"elevation":130,"listed":"47.25\"W x 1.5\"D x 31.5\"H","materials":{"frame":{"kind":"wood","color":"#9c724e","label":"Frame"},"art":{"kind":"art","color":"#5b6350","label":"Picture","picture":true},"back":{"kind":"painted","color":"#221c17","label":"Shadow gap"}},
+"parts":[
+{"s":"ext","m":"frame","plane":"xy","p":[0,0,0],"t":3.8,"r":0.1,"pts":[[-60,0],[60,0],[60,80],[-60,80]],"hole":[[-59.1,0.9],[59.1,0.9],[59.1,79.1],[-59.1,79.1]]},
+{"s":"box","m":"back","p":[0,40,-1.4],"d":[118.6,78.6,0.6],"r":0.05},
+{"s":"box","m":"art","p":[0,40,0.12],"d":[117.28,77.28,2.65],"r":0.05}]}

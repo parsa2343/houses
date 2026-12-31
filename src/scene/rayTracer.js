@@ -16,11 +16,11 @@ import { quality } from '../utils/quality.js';
 import { isIndoors, pointInPolygon } from '../geometry/rooms.js';
 
 // Quick, then clean, then finest (Best quality only); a single lamp needs fewer rays than a sky seen through windows
-const SAMPLES = { base: { map: [28, 192, 640], probes: [40, 192, 384] }, lamp: { map: [10, 72, 256], probes: [20, 96, 192] } };
+const SAMPLES = { base: { map: [28, 256, 1024], probes: [40, 256, 640] }, lamp: { map: [10, 96, 384], probes: [20, 128, 320] } };
 const level = () => (quality.best ? 2 : 1);
-const SECONDS = { base: 8, lamp: 2.5 }; // most time the clean version of a layer may take
+const SECONDS = { base: 10, lamp: 3 }; // most time the clean version of a layer may take
 const MAX_LIGHTS = 16;
-const VERSION = 3; // raise when the tracing changes, so light stored by an older version is not used
+const VERSION = 4; // raise when the tracing changes, so light stored by an older version is not used
 /** What belongs to one storey: each keeps its own shapes, grids and light, and they take turns in the tracer. */
 const OWN = ['shape', 'charts', 'places', 'probes', 'map', 'job', 'shell', 'volume', 'sum', 'stale', 'bvh', 'paint'];
 export const tracerSet = () => ({ ...Object.fromEntries(OWN.map((k) => [k, null])), stale: true });
@@ -74,7 +74,7 @@ ${BVHShaderGLSL.bvh_ray_functions}
 uniform BVH bvh;
 uniform sampler2D paint, place, facing, before;
 uniform float n;
-uniform int windowCount, lampCount;
+uniform int windowCount, lampCount, follow;
 uniform vec4 winAt[${MAX_LIGHTS}]; // centre, half width
 uniform vec4 winDir[${MAX_LIGHTS}]; // inward normal (x, z), half height
 uniform vec4 lampAt[${MAX_LIGHTS}]; // place, power
@@ -132,19 +132,25 @@ void main() {
   seed = uint(px.x) * 1973u + uint(px.y) * 9277u + 26699u;
   vec3 nn = normalize(texelFetch(facing, px, 0).xyz), p = at.xyz + nn * 0.004;
   vec3 e = direct(p, nn, spread(vec2(0.7548777, 0.5698403)), fract(rnd() + n * 0.6180340));
-  // One bounce, followed; the later ones, estimated
-  vec2 u = spread(vec2(0.8191725, 0.6710436));
-  float r = sqrt(u.x), a = 6.2831853 * u.y;
-  vec3 t = normalize(abs(nn.y) < 0.9 ? cross(nn, vec3(0, 1, 0)) : cross(nn, vec3(1, 0, 0))), b = cross(nn, t);
-  vec3 dir = normalize(t * r * cos(a) + b * r * sin(a) + nn * sqrt(max(0.0, 1.0 - u.x)));
-  uvec4 f; vec3 fn, bc; float side, d = 0.0, inside = 1.0;
-  if (bvhIntersectFirstHit(bvh, p, dir, f, fn, bc, side, d)) {
-    if (side < 0.0) inside = 0.0;
-    vec3 q = p + dir * d + fn * 0.004;
-    vec3 got = direct(q, fn, spread(vec2(0.8566749, 0.7338919)), fract(rnd() + n * 0.4142136)) + bounce;
-    float s = dot(fn, sunDir);
-    if (s > 0.0 && dot(sunTint, vec3(1.0)) > 0.01 && clear(q, sunDir, 60.0)) got += sunTint * s;
-    e += min(got, vec3(9.0)) * texelFetch1D(paint, f.x).rgb;
+  // Bounces that are followed from surface to surface, each taking on its colour; the later ones, estimated
+  float inside = 1.0;
+  vec3 way = vec3(1.0);
+  for (int k = 0; k < follow; k++) {
+    vec2 u = spread(k == 0 ? vec2(0.8191725, 0.6710436) : vec2(0.8812714, 0.6177848));
+    float r = sqrt(u.x), a = 6.2831853 * u.y;
+    vec3 t = normalize(abs(nn.y) < 0.9 ? cross(nn, vec3(0, 1, 0)) : cross(nn, vec3(1, 0, 0))), b = cross(nn, t);
+    vec3 dir = normalize(t * r * cos(a) + b * r * sin(a) + nn * sqrt(max(0.0, 1.0 - u.x)));
+    uvec4 f; vec3 fn, bc; float side, d = 0.0;
+    if (!bvhIntersectFirstHit(bvh, p, dir, f, fn, bc, side, d)) break;
+    if (k == 0 && side < 0.0) inside = 0.0;
+    p += dir * d + fn * 0.004;
+    nn = fn;
+    way *= texelFetch1D(paint, f.x).rgb;
+    vec3 got = direct(p, nn, spread(k == 0 ? vec2(0.8566749, 0.7338919) : vec2(0.7244920, 0.5248886)), fract(rnd() + n * (k == 0 ? 0.4142136 : 0.7320508)));
+    float s = dot(nn, sunDir);
+    if (s > 0.0 && dot(sunTint, vec3(1.0)) > 0.01 && clear(p, sunDir, 60.0)) got += sunTint * s;
+    if (k == follow - 1) got += bounce;
+    e += min(got, vec3(9.0)) * way;
   }
   // The share of rays that met a front face; a probe stuck inside furniture sees mostly backs
   vec4 old = texelFetch(before, px, 0);
@@ -239,7 +245,7 @@ export class RayTracer {
       vertexShader: VERT, fragmentShader: TRACE, depthTest: false, depthWrite: false,
       uniforms: {
         bvh: u(new MeshBVHUniformStruct()), paint: u(new FloatVertexAttributeTexture()), place: u(null), facing: u(null), before: u(null), n: u(0),
-        windowCount: u(0), winAt: u(vec4s()), winDir: u(vec4s()), lampCount: u(0), lampAt: u(vec4s()),
+        windowCount: u(0), follow: u(1), winAt: u(vec4s()), winDir: u(vec4s()), lampCount: u(0), lampAt: u(vec4s()),
         skyLight: u(new THREE.Color()), lampHue: u(Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector3(1, 1, 1))), sunTint: u(new THREE.Color()), sunDir: u(new THREE.Vector3(0, 1, 0)), bounce: u(new THREE.Color()),
       },
     });
@@ -445,6 +451,7 @@ export class RayTracer {
     u.sunTint.value.copy(sun);
     u.sunDir.value.copy(sunDir);
     u.bounce.value.copy(bounce);
+    u.follow.value = this.fine ? 2 : 1;
   }
 
   /** Readies a grid of points to trace: where each is, and which way it faces. */

@@ -288,8 +288,7 @@ export class Walkthrough3D {
     windowGlass.opacity = walk ? 0.05 : evening ? 0.12 : 0.35;
     this.ground.material.color.set(bg);
     this.ground.visible = !(open && this.skyTex);
-    this.scene.environment = (baked && this.shotOf(this.S, this.here)) || this.studio;
-    this.scene.environmentIntensity = baked ? (this.scene.environment === this.studio ? 0.3 : 1) : evening ? 0.12 : walk ? 0.36 : 0.42;
+    this.reflectRoom(baked && this.shotOf(this.S, this.here), baked ? 0.3 : evening ? 0.12 : walk ? 0.36 : 0.42);
     // Indoors the light comes off the floor as much as from above, which keeps the ceiling bright
     this.hemi.color.set(walk && !evening ? 0xf1f5fb : 0xffffff);
     this.hemi.groundColor.set(walk && !evening ? 0xe9dccb : 0xcfc4b4);
@@ -597,7 +596,15 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     return out.slice(0, 24);
   }
 
-  shotOf(s, room) { return s.shots.get(room)?.shot.texture || null; }
+  shotOf(s, room) { return s.shots.get(room) || null; }
+
+  /** Puts a room's photograph in the reflections, or a plain studio where there is none yet. */
+  reflectRoom(q, plain) {
+    this.scene.environment = q ? q.shot.texture : this.studio;
+    this.scene.environmentIntensity = q ? 1 : plain;
+    light.shotAt.value.set(...(q ? q.at : [0, 0, 0]), q ? 1 : 0);
+    if (q) { light.shotLow.value.set(...q.low); light.shotHigh.value.set(...q.high); }
+  }
 
   /** Photographs rooms one at a time, so that mirrors and glossy surfaces reflect them. False when none is left to do. */
   reflect() {
@@ -615,7 +622,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   photograph(room) {
     const { S: s, scene } = this;
-    const size = this.fine && this.storeys.reduce((n, q) => n + q.rooms.length, 0) <= 14 ? 256 : 128;
+    const rooms = this.storeys.reduce((n, q) => n + q.rooms.length, 0);
+    const size = !this.fine ? 128 : rooms <= (quality.best ? 8 : 4) ? 512 : rooms <= 20 ? 256 : 128;
     if (this.around.renderTarget.width !== size) { this.around.renderTarget.dispose(); this.around = new THREE.CubeCamera(0.05, 60, new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType })); }
     const [mix, beams, env, power] = [light.roomMix.value, light.beamOn.value, scene.environment, scene.environmentIntensity];
     const hid = [...this.furnitureObjects.values()].filter(({ obj }) => !obj.visible);
@@ -623,6 +631,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.stage(s);
     for (const g of [s.wells.above, s.wells.below]) { g.visible = true; for (const c of g.children) c.visible = true; }
     if (this.outside) this.outside.group.visible = s.index >= this.outside.ground;
+    const lined = light.shotAt.value.w;
+    light.shotAt.value.w = 0;
     scene.environment = this.studio;
     scene.environmentIntensity = 0.3;
     light.beamOn.value = 0;
@@ -632,7 +642,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.pmrem ??= new THREE.PMREMGenerator(this.renderer); // kept, as making one builds its shaders anew
     const shot = this.pmrem.fromCubemap(this.around.renderTarget.texture);
     s.shots.get(room.id)?.shot.dispose();
-    s.shots.set(room.id, { shot, lit: s.lit });
+    const { minX, maxX, minY, maxY } = room.bounds;
+    s.shots.set(room.id, { shot, lit: s.lit, at: [room.center.x, 1.5, room.center.y], low: [minX, 0, minY], high: [maxX, this.bounds.maxWallH, maxY] });
+    light.shotAt.value.w = lined;
     for (const { obj } of hid) obj.visible = false;
     [light.roomMix.value, light.beamOn.value, scene.environment, scene.environmentIntensity] = [mix, beams, env, power];
     this.stage(this.active);
@@ -641,9 +653,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** The painted sky, made once per sun direction and time of day. */
   sky(evening) {
-    const key = `${this.fine}|${evening}|${this.sunDir.toArray().map((v) => v.toFixed(2))}`;
+    const key = `${this.fine}|${quality.best}|${evening}|${this.sunDir.toArray().map((v) => v.toFixed(2))}`;
     if (this.skyKey !== key) {
-      const canvas = paintSky(evening ? this.sunDir.clone().setY(0.03) : this.sunDir, evening, Math.min(this.fine ? 4096 : 2048, this.renderer.capabilities.maxTextureSize));
+      const canvas = paintSky(evening ? this.sunDir.clone().setY(0.03) : this.sunDir, evening, Math.min(quality.best && this.fine ? 6144 : this.fine ? 4096 : 2048, this.renderer.capabilities.maxTextureSize));
       this.skyTex?.dispose();
       this.skyTex = canvas && new THREE.CanvasTexture(canvas);
       if (this.skyTex) { this.skyTex.mapping = THREE.EquirectangularReflectionMapping; this.skyTex.colorSpace = THREE.SRGBColorSpace; }
@@ -1064,6 +1076,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   /** What a storey is built from: when this is the same, it stands as it is. */
   keysOf(floors) {
     const { units, evening, pixelsPerMeter, outside, look, saved, ...set } = this.real.state.settings;
+    if (hasOutside(this.real.state)) set.front = look?.doorColor || 'plain'; // the front door is part of the storey
     const { thumbs, ...photos } = this.real.state.roomPhotos;
     const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);
     return floors.map((l, i) => JSON.stringify([steps(floors[i - 1]), floors[i + 1] ? steps(l) : 0, l.walls, l.doors, l.windows, l.roomMeta.map(({ name, light: on, ...m }) => m), set, photos]));
@@ -1301,11 +1314,14 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     if (this.exterior) { this.scene.remove(this.exterior); this.exterior.geometry.dispose(); this.exterior.material.dispose(); this.exterior = null; }
     const url = this.store.state.roomPhotos?.exteriorViewUrl;
     if (!url) return;
-    const tex = new THREE.TextureLoader().load(url, () => this.invalidate());
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.repeat.set(3, 1);
     const R = Math.max(26, r * 4);
+    const tex = new THREE.TextureLoader().load(url, ({ image }) => {
+      // As often around as its own shape asks for, every other one turned, so no edge shows
+      const n = Math.max(1, Math.round((2 * Math.PI * R) / (26 * (image.width / image.height)) / 2) * 2);
+      tex.repeat.set(-n, 1);
+      this.invalidate();
+    });
+    Object.assign(tex, { colorSpace: THREE.SRGBColorSpace, wrapS: THREE.MirroredRepeatWrapping, anisotropy: this.renderer.capabilities.getMaxAnisotropy() });
     this.exterior = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 26, 48, 1, true), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide }));
     this.exterior.position.set(cx, 7.5, cz);
     this.exterior.visible = this.store.state.cameraMode3D === 'walk';
@@ -1593,7 +1609,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
         this.cullRooms();
         this.stage(this.active);
         const shot = this.lightsReady && this.shotOf(this.active, here);
-        if (shot) { this.scene.environment = shot; this.scene.environmentIntensity = 1; } else if (!this.lightsReady) this.applyDaylight(false);
+        if (shot) this.reflectRoom(shot, 1); else if (!this.lightsReady) this.applyDaylight(false);
       }
       this.updateAim();
       this.camera.updateMatrix();
@@ -1656,12 +1672,13 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   drawWalk() {
     const { renderer, scene, camera, sun } = this;
     if (renderer.shadowMap.needsUpdate) this.castShadows();
-    const pass = (s, shell) => {
+    const pass = (s, shell, eye = camera) => {
       this.hider.visible = this.fine && !s.hiderOff && !this.visit && Boolean(shell);
       if (this.hider.visible) this.hider.geometry = shell;
-      renderer.render(scene, camera);
+      renderer.render(scene, eye);
       this.hider.visible = false;
     };
+    this.drawMirror(pass);
     pass(this.active, this.tracer.shell);
     if (!this.sight.length) return;
     const { background, environment, environmentIntensity } = scene;
@@ -1673,8 +1690,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const dy = s.y - this.active.y;
       wearLight(s.light);
       this.stage(s);
-      scene.environment = (s.lightsReady && this.shotOf(s, room)) || this.studio;
-      scene.environmentIntensity = !s.lightsReady ? environmentIntensity : scene.environment === this.studio ? 0.3 : 1;
+      this.reflectRoom(s.lightsReady && this.shotOf(s, room), s.lightsReady ? 0.3 : environmentIntensity);
       camera.position.y -= dy;
       sun.shadow.matrix.copy(matrix).multiply(new THREE.Matrix4().makeTranslation(0, dy, 0));
       pass(s, s.tracer.shell);
@@ -1683,9 +1699,77 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     camera.updateMatrixWorld();
     renderer.autoClear = true;
     sun.shadow.matrix.copy(matrix);
+    this.reflectRoom(this.lightsReady && this.shotOf(this.active, this.here), environmentIntensity);
     Object.assign(scene, { background, environment, environmentIntensity });
     wearLight(this.active.light);
     this.stage(this.active);
+  }
+
+  /**
+   * The mirror nearest to you shows the room as it is: drawn again from behind the glass, at full sharpness.
+   * The others, and phones, use the photograph of the room.
+   */
+  drawMirror(pass) {
+    if (this.glass) { this.glass.mesh.material = this.glass.own; this.glass = null; }
+    if (!this.fine || !this.lightsReady) return;
+    const { camera, renderer } = this;
+    camera.updateMatrixWorld();
+    const cone = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const eye = camera.getWorldPosition(new THREE.Vector3());
+    let best = null;
+    for (const { obj } of this.furnitureObjects.values()) if (obj.visible) for (const mesh of obj.children) {
+      if (!mesh.isMesh || !mesh.material.userData.mirror || !cone.intersectsObject(mesh)) continue;
+      const g = mesh.geometry;
+      if (!g.boundingBox) g.computeBoundingBox();
+      const { min, max } = g.boundingBox;
+      if (max.z - min.z > 0.03) continue; // doors at different depths have no one plane
+      const at = new THREE.Vector3((min.x + max.x) / 2, (min.y + max.y) / 2, max.z).applyMatrix4(mesh.matrixWorld);
+      const out = new THREE.Vector3(0, 0, 1).transformDirection(mesh.matrixWorld);
+      const far = eye.clone().sub(at);
+      if (far.dot(out) < 0.02) continue;
+      const score = far.length() - Math.min(1, max.x - min.x);
+      if (!best || score < best.score) best = { mesh, at, out, score };
+    }
+    if (!best) return;
+    const { mesh, at, out } = best;
+    const size = renderer.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(quality.best ? 1 : 0.75).floor();
+    this.behind ??= new THREE.PerspectiveCamera();
+    this.pane ??= new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: 4 });
+    if (this.pane.width !== size.x || this.pane.height !== size.y) this.pane.setSize(size.x, size.y);
+    this.silver ??= new THREE.ShaderMaterial({
+      uniforms: { seen: { value: null }, turn: { value: new THREE.Matrix4() }, tint: { value: new THREE.Color() } },
+      vertexShader: 'uniform mat4 turn; varying vec4 vAt; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vAt = turn * w; gl_Position = projectionMatrix * viewMatrix * w; }',
+      fragmentShader: 'uniform sampler2D seen; uniform vec3 tint; varying vec4 vAt; void main() { gl_FragColor = vec4(texture2DProj(seen, vAt).rgb * tint, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
+    });
+    const v = this.behind;
+    const flip = (p) => p.addScaledVector(out, -2 * p.clone().sub(at).dot(out));
+    const turnRound = (d) => d.addScaledVector(out, -2 * d.dot(out));
+    v.position.copy(flip(eye.clone()));
+    v.up.copy(turnRound(new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)));
+    v.lookAt(v.position.clone().add(turnRound(camera.getWorldDirection(new THREE.Vector3()))));
+    v.near = camera.near; v.far = camera.far;
+    v.projectionMatrix.copy(camera.projectionMatrix);
+    v.updateMatrixWorld();
+    const u = this.silver.uniforms;
+    u.turn.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(v.projectionMatrix).multiply(v.matrixWorldInverse);
+    // Nothing between the glass and the eye behind it is drawn
+    const cut = new THREE.Plane().setFromNormalAndCoplanarPoint(out, at).applyMatrix4(v.matrixWorldInverse);
+    const e = v.projectionMatrix.elements;
+    const c = new THREE.Vector4(cut.normal.x, cut.normal.y, cut.normal.z, cut.constant);
+    const q = new THREE.Vector4((Math.sign(c.x) + e[8]) / e[0], (Math.sign(c.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
+    c.multiplyScalar(2 / c.dot(q));
+    e[2] = c.x; e[6] = c.y; e[10] = c.z + 1 - 0.002; e[14] = c.w;
+    v.projectionMatrixInverse.copy(v.projectionMatrix).invert();
+    const own = mesh.material;
+    mesh.visible = false;
+    renderer.setRenderTarget(this.pane);
+    pass(this.active, this.tracer.shell, v);
+    renderer.setRenderTarget(null);
+    mesh.visible = true;
+    u.seen.value = this.pane.texture;
+    u.tint.value.copy(own.color);
+    mesh.material = this.silver;
+    this.glass = { mesh, own };
   }
 
   /** Draws the shadows of the whole house, in view or not, so they are right whichever room or storey you turn to. */

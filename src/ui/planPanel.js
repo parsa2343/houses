@@ -125,7 +125,7 @@ export function initPlanPanel(store, app) {
           Object.assign(rp, { enabled: true, wallColor, floorColor, ceilingColor, wallTextureUrl, floorTextureUrl, floorRoughness, lightWarmth, lightBrightness, thumbs: imgs.slice(0, 5).map((i) => resizeImageToDataUrl(i, 120, 0.72)) });
           store.emit('geometry');
           toast('Matched walls, floor and light to your photos');
-        }, true), pick('Window view', async (f) => { rp.exteriorViewUrl = resizeImageToDataUrl(await loadImage(await readFile(f[0])), 1280, 0.84); store.emit('geometry'); toast('Your view shows through the windows when you walk'); }),
+        }, true), pick('Window view', async (f) => { rp.exteriorViewUrl = resizeImageToDataUrl(await loadImage(await readFile(f[0])), 2560, 0.88); store.emit('geometry'); toast('Your view shows through the windows when you walk'); }),
         (rp.enabled || rp.exteriorViewUrl) && btn('Remove photos', () => { Object.assign(rp, { enabled: false, wallColor: null, floorColor: null, ceilingColor: null, wallTextureUrl: null, floorTextureUrl: null, exteriorViewUrl: null, thumbs: [] }); store.emit('geometry'); })),
         rp.enabled && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: rp.useTextures, onchange: (e) => { rp.useTextures = e.target.checked; store.emit('geometry'); } }), 'Use surfaces from the photos')),
       h('section', { class: 'sec' }, h('div', { class: 'actions' }, btn('Clear everything', () => { store.clearWalls(); toast('Cleared. Undo brings it back.'); }, 'danger'))),

@@ -11,6 +11,7 @@ import { SLAB, endsOf, openingOf } from '../furniture/stairs.js';
 import { itemSlots } from '../furniture/catalog.js';
 import { buildFurniture, buildFurnitureGroup, placeFurniture } from './furnitureBuilder.js';
 import { floorMaterial, wallMaterial, slotMaterial, imageTexture } from './materials.js';
+import { hasOutside } from './outside.js';
 import { shaftsOnGlass } from './lightShader.js';
 import { metricUV } from './partMesh.js';
 import { buildWallGraph, detectRooms, pointInPolygon, sidesOf } from '../geometry/rooms.js';
@@ -199,11 +200,13 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
         const g = buildWindowAssembly(windowsGroup, wall, ux, uz, angleY, start, end, op.bottom, op.top, thick, mats, op.data.id);
         if (g) g.userData.cut = cut;
       } else {
-        const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, op.data, mats);
+        const mid = (start + end) / 2;
+        const sides = sidesOf(rooms, wall.x1 + ux * mid, wall.y1 + uz * mid, -uz, ux, thick / 2 + 0.2).map((r) => r?.id ?? null);
+        const front = sides.filter(Boolean).length === 1 && hasOutside(state);
+        const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, op.data, front ? { ...mats, doorLeafMat: slotMaterial({ kind: 'painted', color: settings.look?.doorColor || '#2f3d38' }) } : mats);
         ctrl.root.userData.cut = cut;
         // A door with the outdoors on one side is an entrance: it opens only where there is an outside
-        const mid = (start + end) / 2;
-        ctrl.sides = sidesOf(rooms, wall.x1 + ux * mid, wall.y1 + uz * mid, -uz, ux, thick / 2 + 0.2).map((r) => r?.id ?? null);
+        ctrl.sides = sides;
         ctrl.entrance = ctrl.sides.filter(Boolean).length === 1;
         doorControllers.push(ctrl);
       }

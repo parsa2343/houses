@@ -271,7 +271,7 @@ void main() {
   outColor = vec4(n * 0.5 + 0.5, 1.0);
 }`;
 
-/** Nothing but sky: sun, high wisps and lit cumulus above, a sea of cloud below the horizon. */
+/** The view: sun, high wisps and lit cumulus above; below, a valley with fields, woods, villages and a lake, and mountains round it. */
 const SKY = NOISE + `
 uniform vec3 sun;
 uniform float dusk;
@@ -281,6 +281,74 @@ float billow(vec2 p) {
   float s = 0.0, a = 0.5, k = 0.0;
   for (int i = 0; i < 7; i++) { float v = vn(p, FREE); s += a * (i < 2 ? v : 1.0 - abs(v * 2.0 - 1.0)); k += a; p = p * 2.07 + 11.3; a *= 0.5; }
   return s / k;
+}
+// The land, in units of 100 m, seen from about 75 m up
+const float EYE = 0.75;
+const mat2 ROT = mat2(0.8, 0.6, -0.6, 0.8);
+float land(vec2 p, int oct) {
+  float r = length(p), s = 0.0, a = 0.5, k = 0.0; vec2 q = p * 0.030 + 61.0;
+  for (int i = 0; i < oct; i++) { float v = vn(q, FREE) * 2.0 - 1.0; v = 1.0 - sqrt(v * v + 0.012); s += a * v * v; k += a; q = ROT * q * 2.03 + 17.7; a *= 0.40; }
+  float far = smoothstep(9.0, 62.0, r), roll = vn(p * 0.21 + 33.0, FREE) - 0.42;
+  return far * (s / k) * (s / k) * 15.0 + roll * 0.9 * smoothstep(1.0, 9.0, r) - 0.02;
+}
+float woods(vec2 p) { return smoothstep(0.50, 0.56, fbm(p * 0.33 + 7.0, FREE, 5) + 0.09 * smoothstep(8.0, 34.0, length(p)) + 0.12 * (1.0 - smoothstep(2.0, 7.0, length(p)))); }
+const float LAKE = -0.10;
+float relief(vec2 p, float wood) {
+  // Crowns of many sizes with ragged edges, each a heap of smaller clumps
+  float clump = wood > 0.02 ? fbm(p * 62.0, FREE, 4) - 0.5 : 0.0;
+  vec2 g = p * 17.0 + vec2(clump, fbm(p * 41.0 + 5.0, FREE, 3) - 0.5) * 1.5, c = floor(g); float top = 0.0;
+  if (wood > 0.02) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 o = c + vec2(i, j); vec2 e = g - o - vec2(h1(o), h1(o + 91.0)); top = max(top, (0.35 + 0.65 * h1(o + 37.0)) * sqrt(max(0.0, 1.0 - dot(e, e) * (1.2 + h1(o + 53.0))))); }
+  return land(p, 9) + wood * (0.05 + 0.08 * top + 0.05 * clump);
+}
+vec4 view(vec3 d, vec3 S, vec3 air, vec3 haze, vec3 lightC, vec3 shade) {
+  vec3 o = vec3(0.0, EYE, 0.0);
+  float t = 0.25, was = t; bool hit = false;
+  for (int i = 0; i < 150 && t < 150.0; i++) {
+    float gap = EYE + d.y * t - max(land(d.xz * t, 4), LAKE);
+    if (gap < 0.0) { hit = true; break; }
+    was = t; t += max(gap * 0.4, t * 0.022);
+  }
+  if (!hit) return vec4(0.0);
+  for (int i = 0; i < 6; i++) { float m = (was + t) * 0.5; if (EYE + d.y * m < max(land(d.xz * m, 4), LAKE)) t = m; else was = m; }
+  vec3 p = o + d * t;
+  float base = land(p.xz, 4), e = max(0.012, t * 0.0016), far = 1.0 - exp(-t * 0.0135);
+  vec3 c; float glow = 0.0;
+  float dark = 1.0;
+  for (int i = 1; i <= 14; i++) { float s = 0.3 * float(i) * (1.0 + float(i) * 0.25); vec3 q = p + S * s; dark = min(dark, 0.5 + 6.0 * (q.y + 0.05 - land(q.xz, 3)) / s); }
+  dark = clamp(dark, 0.0, 1.0);
+  vec3 sunC = lightC * mix(1.45, 0.55, dusk), amb = mix(vec3(0.20, 0.25, 0.33), vec3(0.09, 0.10, 0.17), dusk);
+  if (base < LAKE + 0.004) {
+    // Water: the sky and the far shore, broken by ripples
+    float rip = fbm(p.xz * vec2(9.0, 26.0), FREE, 4) - 0.5;
+    float fres = 0.10 + 0.90 * pow(1.0 - clamp(-d.y, 0.0, 1.0), 5.0);
+    c = mix(vec3(0.05, 0.13, 0.16) * (0.4 + dot(amb, vec3(0.7))), mix(air, haze, 0.5), clamp(fres + rip * 0.12, 0.0, 1.0));
+    vec3 R = reflect(d, normalize(vec3(rip * 0.10, 1.0, rip * 0.16)));
+    c += lightC * pow(max(dot(R, S), 0.0), 240.0) * 1.5;
+  } else {
+    float wood = woods(p.xz) * smoothstep(LAKE + 0.01, LAKE + 0.05, base) * (1.0 - smoothstep(4.2, 6.0, p.y));
+    float h = relief(p.xz, wood);
+    vec3 n = normalize(vec3(h - relief(p.xz + vec2(e, 0.0), wood), e, h - relief(p.xz + vec2(0.0, e), wood)));
+    // Fields in strips, each with its crop, hedges between them
+    vec2 f = ROT * p.xz * vec2(0.62, 0.95); f += 0.25 * (vec2(vn(p.xz * 0.5, FREE), vn(p.xz * 0.5 + 9.0, FREE)) - 0.5);
+    vec2 fc = floor(f), fe = abs(fract(f) - 0.5); float kind_ = h1(fc + 500.0), tone = h1(fc + 811.0);
+    vec3 crop = kind_ < 0.42 ? vec3(0.135, 0.185, 0.070) : kind_ < 0.72 ? vec3(0.185, 0.225, 0.090) : kind_ < 0.88 ? vec3(0.36, 0.31, 0.16) : vec3(0.215, 0.165, 0.11);
+    crop *= 0.85 + 0.3 * tone + 0.05 * sin(f.y * 330.0) * exp(-t * 0.35) + 0.25 * (vn(p.xz * vec2(60.0, 60.0), FREE) - 0.5) + 0.5 * (fbm(p.xz * 6.0, FREE, 4) - 0.5);
+    float hedge = smoothstep(0.455, 0.475, max(fe.x, fe.y) + 0.03 * (vn(p.xz * 13.0, FREE) - 0.5)) * smoothstep(0.36, 0.50, vn(p.xz * 6.0, FREE));
+    vec3 tree = mix(vec3(0.045, 0.080, 0.032), vec3(0.125, 0.150, 0.050), clamp(0.45 * vn(p.xz * 17.0 + 3.0, FREE) + 1.1 * fbm(p.xz * 75.0, FREE, 4) - 0.28, 0.0, 1.0)) * (0.65 + 0.7 * vn(p.xz * 0.8 + 4.0, FREE));
+    vec3 high = mix(vec3(0.22, 0.27, 0.13), vec3(0.42, 0.40, 0.37), smoothstep(0.86, 0.66, n.y) + smoothstep(4.5, 7.5, p.y + 2.0 * (vn(p.xz * 0.7, FREE) - 0.5)));
+    c = mix(crop, high, smoothstep(0.9, 2.4, p.y));
+    c = mix(c, tree, max(wood, hedge * (1.0 - smoothstep(0.9, 2.0, p.y))));
+    c = mix(c, vec3(0.86, 0.89, 0.93), smoothstep(7.4, 8.6, p.y + 1.6 * (vn(p.xz * 1.1, FREE) - 0.5)) * smoothstep(0.45, 0.75, n.y));
+    // Villages: roofs and pale walls, lit windows after dark
+    float town = smoothstep(0.60, 0.68, vn(p.xz * 0.17 + 80.0, FREE)) * (1.0 - wood) * (1.0 - smoothstep(0.6, 1.2, p.y)) * smoothstep(3.0, 6.0, t);
+    vec2 hg = ROT * p.xz * 4.2, hc = floor(hg), hf = abs(fract(hg) - 0.5);
+    if (town > 0.3 && h1(hc + 71.0) < 0.55 && max(hf.x, hf.y * 1.4) < 0.25) { c = mix(h1(hc) < 0.5 ? vec3(0.46, 0.22, 0.15) : vec3(0.33, 0.31, 0.31), vec3(0.80, 0.77, 0.70), step(hf.x, 0.04)); n = normalize(vec3(sign(fract(hg.x) - 0.5) * 0.5, 1.0, 0.1)); glow = step(0.45, h1(hc + 5.0)); }
+    c *= sunC * max(dot(n, S), 0.0) * dark + amb * (0.55 + 0.45 * n.y);
+    c = pow(max(c, 0.0), vec3(1.0 / 2.2));
+    c += dusk * glow * vec3(1.0, 0.70, 0.34) * 0.8;
+  }
+  float warm = pow(max(dot(d, S), 0.0), 6.0);
+  return vec4(mix(c, mix(haze, lightC, warm * 0.25), far), 1.0);
 }
 void main() {
   vec2 uv = gl_FragCoord.xy / res;
@@ -318,6 +386,19 @@ void main() {
   // Haze where the two layers meet
   vec3 haze = mix(mix(vec3(0.84, 0.90, 0.95), vec3(1.0, 0.94, 0.83), toSun * toSun * 0.8), low, dusk);
   col = mix(col, haze, exp(-y * 22.0) * 0.8);
+  if (d.y < 0.21) {
+    vec3 A = normalize(vec3(S.x, max(S.y, 0.12), S.z));
+    // Far hills hold more than one dot can show: several looks are averaged there
+    int looks = d.y > -0.14 ? 3 : 1;
+    vec4 v = vec4(0.0);
+    vec3 far_ = mix(mix(vec3(0.70, 0.80, 0.90), low * 0.62, dusk), vec3(1.0, 0.94, 0.83), toSun * toSun * 0.35 * (1.0 - dusk));
+    for (int i = 0; i < looks; i++) {
+      vec2 j = (fract(vec2(0.7548777, 0.5698403) * float(i) + 0.3) - 0.5) / res;
+      float a = th + j.x * 6.2831853, b = el + j.y * 3.14159265;
+      v += view(vec3(cos(b) * cos(a), sin(b), cos(b) * sin(a)), A, air, far_, lightC, shade);
+    }
+    if (v.a > 0.5) { col = mix(col, v.rgb / v.a, v.a / float(looks)); if (v.a > float(looks) - 0.5) { outColor = vec4(clamp(col + (h1(gl_FragCoord.xy) - 0.5) / 180.0, 0.0, 1.0), 1.0); return; } }
+  }
   // Sun disc and glow
   vec3 glow = mix(vec3(1.0, 0.96, 0.86), vec3(1.0, 0.66, 0.36), dusk);
   float hid = under ? 0.0 : 1.0 - dens * 0.75;
@@ -353,7 +434,7 @@ function program(source) {
   return programs.get(source);
 }
 
-function draw(source, w, h, set) {
+function draw(source, w, h, set, bands = 1) {
   if (kit === undefined || kit?.gl.isContextLost()) kit = start();
   const p = kit && program(source);
   if (!p) return null;
@@ -366,7 +447,14 @@ function draw(source, w, h, set) {
   const at = (n) => gl.getUniformLocation(p, n);
   gl.uniform2f(at('res'), w, h);
   set(gl, at);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // Long work goes out in bands, so no single one holds the graphics card for long
+  if (bands > 1) gl.enable(gl.SCISSOR_TEST);
+  for (let i = 0; i < bands; i++) {
+    if (bands > 1) gl.scissor(0, Math.floor((i * h) / bands), w, Math.ceil(h / bands) + 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (bands > 1) gl.flush();
+  }
+  gl.disable(gl.SCISSOR_TEST);
   const out = document.createElement('canvas');
   out.width = w;
   out.height = h;
@@ -414,4 +502,4 @@ function bindPhoto(unit, name) {
 export const paintSky = (sun, dusk, width) => draw(SKY, width, width / 2, (gl, at) => {
   gl.uniform3f(at('sun'), sun.x, sun.y, sun.z);
   gl.uniform1f(at('dusk'), dusk ? 1 : 0);
-});
+}, 32);

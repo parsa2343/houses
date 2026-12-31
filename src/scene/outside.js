@@ -9,6 +9,7 @@ import { SLAB } from '../furniture/stairs.js';
 import { facing } from '../geometry/faces.js';
 import { detectRooms, pointInPolygon } from '../geometry/rooms.js';
 import { wallMaterial } from './materials.js';
+import { quality } from '../utils/quality.js';
 
 const PITCH = 0.55; // rise of the roof for each metre inwards
 const EAVE = 0.4;
@@ -46,11 +47,11 @@ function materials() {
   const brick = wallMaterial('brick').clone();
   brick.defines = { ...wallMaterial('brick').defines };
   outdoors(brick);
-  const grass = painted(1024, 2.4, (c, n, r) => {
+  const grass = painted(quality.fine ? 2048 : 1024, quality.fine ? 4.8 : 2.4, (c, n, r) => {
     c.fillStyle = '#5d7440';
     c.fillRect(0, 0, n, n);
     c.lineCap = 'round';
-    for (let i = 0; i < 26000; i++) {
+    for (let i = 0; i < (quality.fine ? 90000 : 26000); i++) {
       const [x, y, a, l] = [r() * n, r() * n, r() * 6.28, 7 + r() * 15];
       c.strokeStyle = `hsl(${74 + r() * 26} ${28 + r() * 24}% ${20 + r() * 27}%)`;
       c.lineWidth = 1 + r() * 1.5;
@@ -81,8 +82,9 @@ function materials() {
   mats = {
     brick, siding: std({ color: '#d9d4c8', map: painted(512, 1.2, (c, n, r) => { for (let j = 0; j < 8; j++) { const h = n / 8; const g = c.createLinearGradient(0, j * h, 0, (j + 1) * h); g.addColorStop(0, '#8d8d8d'); g.addColorStop(0.09, '#d8d8d8'); g.addColorStop(1, '#fff'); c.fillStyle = g; c.fillRect(0, j * h, n, h); } }), roughness: 0.75 }),
     stucco: std({ color: '#e4ddd0' }), blocks: std({ map: painted(1024, 2.4, (c, n, r) => { c.fillStyle = '#a79f92'; c.fillRect(0, 0, n, n); for (let j = 0; j < 12; j++) { let x = 0; const h = n / 12; while (x < n - 4) { const w = Math.min(n - x, 70 + r() * 130); c.fillStyle = `hsl(${28 + r() * 16} ${6 + r() * 10}% ${48 + r() * 24}%)`; c.fillRect(x + 3, j * h + 3, w - 6, h - 6); x += w; } } for (let i = 0; i < 20000; i++) { c.fillStyle = r() > 0.5 ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.08)'; c.fillRect(r() * n, r() * n, 2, 2); } }) }),
-    grass: std({ map: grass }, { TILE_FREE: 1 }), roof: std({ map: shingle }), stone: std({ map: gravel(58, 76), roughness: 0.9 }), road: std({ map: gravel(20, 34) }, { TILE_FREE: 1 }),
+    grass: std({ map: grass, color: '#c8c6b4' }, { TILE_FREE: 1 }), roof: std({ map: shingle }), stone: std({ map: gravel(58, 76), roughness: 0.9 }), road: std({ map: gravel(20, 34) }, { TILE_FREE: 1 }),
     trim: std({ color: '#f1efe9', roughness: 0.6 }), fence: std({ color: '#9a7a5a', roughness: 0.85 }), door: std({ color: '#2f3d38', roughness: 0.45 }), bark: std({ color: '#5b4a3a' }),
+    blades: std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.75 }),
     leaves: std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }),
     glass: std({ color: '#1f2a30', roughness: 0.06, metalness: 0.1, emissive: new THREE.Color('#ffc27a'), emissiveIntensity: 0 }),
   };
@@ -241,6 +243,7 @@ function roof(lot, b, y, kind, finish) {
 
 /** A tree or a bush: many small leaves over a few rounded masses, darker underneath. */
 function leafy(lot, r, x, y, z, height, spread, leaves, trunk = true) {
+  if (quality.fine) leaves *= 2.5;
   const crown = trunk ? height * 0.62 : height / 2;
   const middle = y + height - crown;
   if (trunk) {
@@ -277,6 +280,34 @@ function leafy(lot, r, x, y, z, height, spread, leaves, trunk = true) {
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   lot.add('leaves', g);
+}
+
+/** Tufts of real grass on the lawn around the house, where you walk close by. */
+function turf(lot, r, [x0, x1, z0, z1], y, bare) {
+  const n = quality.fine ? 34000 : 7000;
+  const [pos, nor, uvs, col] = [[], [], [], []];
+  const c = new THREE.Color();
+  for (let i = 0; i < n; i++) {
+    const [x, z] = [x0 + r() * (x1 - x0), z0 + r() * (z1 - z0)];
+    if (bare(x, z)) continue;
+    const dry = r();
+    for (let k = 0; k < 3; k++) {
+      const [a, h, w] = [r() * 6.283, 0.035 + r() * 0.05, 0.004 + r() * 0.004];
+      const [px, pz, lx, lz] = [x + (r() - 0.5) * 0.06, z + (r() - 0.5) * 0.06, Math.cos(a), Math.sin(a)];
+      const lean = h * (0.2 + r() * 0.7);
+      pos.push(px - lz * w, y, pz + lx * w, px + lz * w, y, pz - lx * w, px + lx * lean, y + h, pz + lz * lean);
+      for (let j = 0; j < 3; j++) {
+        nor.push(lx * 0.25, 1, lz * 0.25);
+        uvs.push(0, 0);
+        c.setHSL(0.21 + dry * 0.06, 0.34 + r() * 0.1, j < 2 ? 0.13 : 0.27 + dry * 0.07);
+        col.push(c.r, c.g, c.b);
+      }
+    }
+  }
+  if (!pos.length) return;
+  const g = new THREE.BufferGeometry();
+  for (const [name, list, size] of [['position', pos, 3], ['normal', nor, 3], ['uv', uvs, 2], ['color', col, 3]]) g.setAttribute(name, new THREE.Float32BufferAttribute(list, size));
+  lot.add('blades', g);
 }
 
 // ---------------------------------------------------------------- the whole
@@ -393,10 +424,12 @@ export function buildOutside({ levels, settings }, sun, floor) {
   for (const [x, z, h, s] of [[-side + 1.6, back + 1.8, 6.5, 2.1], [side - 1.8, back + 2.2, 5.4, 1.8], [hw * 0.2, back + 1.5, 4.2, 1.5], [-drive * (hw + 2.6), front - 2.2, 6, 2], [-side - 5, hd * 0.4, 7.5, 2.6], [side + 5, -hd * 0.5, 8, 2.7], [-side - 4, front - 1.5, 6.4, 2.2], [side + 7, front - 2, 7, 2.3]]) if (clear(x, z, h) && Math.abs(x - dx) > s * 0.6 && !joined.some((k) => x * k > hw - s && x * k < hw * 3 + 1 && Math.abs(z) < hd + s)) leafy(lot, r, x, y, z, h * (0.9 + r() * 0.2), s, 1500);
   for (let x = -hw + 0.5; x < hw - 0.3; x += 0.95) if (Math.abs(x - dx) > 1.6) leafy(lot, r, x, y, hd + 0.75, 0.62 + r() * 0.25, 0.55, 260, false);
   for (let i = 0; i < 64; i++) { const t = (i / 64) * 6.283 + r() * 0.06; const d = 44 + r() * 26; const [x, z] = [Math.cos(t) * d, Math.sin(t) * d]; if (z > front - 1 && z < front + 11) continue; leafy(lot, r, x, y - 0.3, z, 8 + r() * 5, 4 + r() * 2, 420); }
+  const [dr0, dr1] = [Math.min(drive * (hw + 0.6), drive * (hw + 3.6)), Math.max(drive * (hw + 0.6), drive * (hw + 3.6))];
+  turf(lot, r, [-side, side, back, front - 0.03], y - 0.01, (px, pz) => (Math.abs(px) < hw + 0.15 && Math.abs(pz) < hd + 0.15) || (Math.abs(px - dx) < 1 && pz > doorZ && pz < doorZ + 1.65) || (Math.abs(px - dx) < 0.63 && pz > doorZ) || (joined.length < 2 && px > dr0 - 0.03 && px < dr1 + 0.03 && pz > -hd * 0.2 - 0.03) || joined.some((k) => px * k > hw && Math.abs(pz) < hd + 0.15));
   const garden = new THREE.Group();
   garden.position.set(cx, 0, cz);
   garden.rotation.y = a;
-  lot.into(garden, (k) => !['grass', 'road', 'stone'].includes(k));
+  lot.into(garden, (k) => !['grass', 'road', 'stone', 'blades'].includes(k));
   group.add(garden);
   group.traverse((o) => { o.updateMatrix(); });
 

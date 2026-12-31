@@ -32,10 +32,14 @@ export const light = {
   paneRoom: { value: zeros() }, // room bounds: min x, min z, max x, max z
   beamDir: { value: new THREE.Vector3(0, -1, 0) },
   beamTint: { value: new THREE.Color(1, 0.86, 0.66) },
+  // The room in the reflections: where its photograph was taken (w: 1 when there is one), and its walls
+  shotAt: { value: new THREE.Vector4() },
+  shotLow: { value: new THREE.Vector3() },
+  shotHigh: { value: new THREE.Vector3() },
 };
 
 /** The light of one storey, put in place of another's just before that storey is drawn. */
-const SHARED = new Set(['beamDir', 'beamTint']);
+const SHARED = new Set(['beamDir', 'beamTint', 'shotAt', 'shotLow', 'shotHigh']);
 const KEYS = Object.keys(light).filter((k) => !SHARED.has(k));
 export const lightSet = () => Object.fromEntries(KEYS.map((k) => { const { value: v } = light[k]; return [k, Array.isArray(v) ? v.map(() => new THREE.Vector4()) : v?.isVector3 ? new THREE.Vector3(1, 1, 1) : typeof v === 'number' ? 0 : null]; }));
 export const stashLight = (set) => { for (const k of KEYS) set[k] = light[k].value; };
@@ -101,6 +105,19 @@ uniform sampler2D flatLight;
 uniform highp sampler3D solid;
 uniform vec3 solidLow, solidSpan;
 centroid varying vec3 vLm;
+uniform vec4 shotAt;
+uniform vec3 shotLow, shotHigh;
+// Turns a reflected direction to the place on the walls it really meets, so reflections stand where they should
+vec3 lineUp(vec3 at, vec3 d) {
+  if (shotAt.w < 0.5) return d;
+  vec3 off = max(shotLow - at, at - shotHigh);
+  float out_ = max(off.x, max(off.y, off.z));
+  if (out_ > 0.3) return d;
+  vec3 q = clamp(at, shotLow + 0.01, shotHigh - 0.01), s = sign(d) * max(abs(d), vec3(1e-4));
+  vec3 far = (mix(shotLow, shotHigh, step(0.0, s)) - q) / s;
+  vec3 hit = q + d * min(far.x, min(far.y, far.z)) - shotAt.xyz;
+  return normalize(mix(normalize(hit), d, clamp(out_ / 0.3, 0.0, 1.0)));
+}
 uniform vec4 roomLow[${MAX_ROOMS}];
 uniform vec4 roomSpan[${MAX_ROOMS}];
 uniform vec4 roomCells[${MAX_ROOMS}];
@@ -209,12 +226,18 @@ ${read('map_fragment', 'map', 'vMapUv')}
   diffuseColor.rgb *= 0.93 + 0.14 * broad; // no large surface is one even tone
 #endif`;
 
+const ENV = THREE.ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = inverseTransformDirection( reflectVec, viewMatrix );', `reflectVec = inverseTransformDirection( reflectVec, viewMatrix );
+#ifndef OUTDOORS
+ reflectVec = lineUp(cameraPosition - transpose(mat3(viewMatrix)) * vViewPosition, reflectVec);
+#endif`);
+
 function patch(shader) {
   if (!shader.fragmentShader.includes('#include <lights_fragment_end>')) return;
   Object.assign(shader.uniforms, light);
   shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 lm;\ncentroid varying vec3 vLm;').replace('#include <project_vertex>', '#include <project_vertex>\nvLm = lm;');
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', `#include <common>\n${BEAMS}\n${ROOMS}\n${TILES}`)
+    .replace('#include <envmap_physical_pars_fragment>', ENV)
     .replace('#include <map_fragment>', MAP)
     .replace('#include <roughnessmap_fragment>', read('roughnessmap_fragment', 'roughnessMap', 'vRoughnessMapUv'))
     .replace('#include <normal_fragment_maps>', read('normal_fragment_maps', 'normalMap', 'vNormalMapUv'))

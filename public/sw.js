@@ -4,7 +4,7 @@
  * - Cache-first (with runtime caching) for immutable Vite-hashed JS/CSS/icons so the app works offline.
  */
 
-const CACHE_NAME = 'planwalk-3d-v15';
+const CACHE_NAME = 'planwalk-3d-v16';
 const APP_SHELL = [
   './',
   './index.html',

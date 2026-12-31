@@ -60,7 +60,7 @@ const geoCache = new Map();
 function geometryFor(item) {
   const key = item.spec
     ? `spec|${item.specId || item.id}|${item.width}|${item.depth}|${item.height}`
-    : `${item.model}|${item.width}|${item.depth}|${item.height}|${JSON.stringify(item.options || {})}`;
+    : `${item.model}|${item.width}|${item.depth}|${item.height}|${JSON.stringify({ ...item.options, on: undefined, warmth: undefined })}`;
   if (!geoCache.has(key)) {
     if (geoCache.size > 160) geoCache.delete(geoCache.keys().next().value);
     geoCache.set(key, buildPartGeometry(itemParts(item), item).slots);
@@ -104,7 +104,7 @@ export function buildFurniture(item, onReady) {
   const slots = itemSlots(item);
   for (const [slot, geo] of geometryFor(item)) {
     const s = { ...(slots[slot] || { kind: 'painted', color: '#b8b0a4' }) };
-    if (s.kind === 'light' && LAMPS.has(item.model)) s.warmth = warmthOf(item);
+    if (s.kind === 'light' && LAMPS.has(item.model)) { s.warmth = warmthOf(item); s.on = item.options?.on; }
     const mat = slotMaterial(item.textureUrl && slot === Object.keys(slots)[0] ? { ...s, image: item.textureUrl } : s);
     const mesh = new THREE.Mesh(mat.userData.fitUV ? fitUV(geo) : geo, mat);
     mesh.name = slot;

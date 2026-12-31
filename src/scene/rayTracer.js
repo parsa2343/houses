@@ -16,8 +16,18 @@ import { isIndoors, pointInPolygon } from '../geometry/rooms.js';
 const PROBE_SAMPLES = [40, 192];
 const MAP_SAMPLES = [32, 192];
 const MAX_LIGHTS = 16;
+const VERSION = 1; // raise when the tracing changes, so light stored by an older version is not used
+const KEPT = 6;
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const vec4s = () => Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4());
+
+/** A short name for the contents of some float arrays. */
+function digest(...arrays) {
+  let a = 2166136261;
+  let b = 5381;
+  for (const f of arrays) for (const x of new Uint32Array(f.buffer)) { a = Math.imul(a ^ x, 16777619); b = (Math.imul(b, 33) + x) | 0; }
+  return `${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
+}
 
 const tints = new WeakMap();
 /** Average colour of a material as light sees it, its texture included. */
@@ -175,6 +185,8 @@ export class RayTracer {
     this.stale = true;
     this.ready = false;
     this.bake = this.map = null;
+    this.kept = new Map(); // finished light by layout, lamps and time of day, most recently used last
+    this.shown = null;
     this.fine = window.matchMedia('(pointer: fine)').matches;
     this.points = this.fine ? 1.1e6 : 2.6e5; // most points in the light map
   }
@@ -239,6 +251,7 @@ export class RayTracer {
       for (let i = 0; i < count; i++) idx[k++] = v + (ix ? ix.getX(i) : i);
       v += p.count;
     }
+    this.shape = digest(pos, col, new Float32Array(rooms.flatMap((r) => [r.bounds.minX, r.bounds.minY, r.bounds.maxX, r.bounds.maxY])));
     this.layCharts(meshes, rooms);
     this.fillSolid(pos, idx);
     const g = new THREE.BufferGeometry();
@@ -265,7 +278,8 @@ export class RayTracer {
     const turn = new THREE.Matrix3();
     const uses = [];
     for (const [o] of meshes) {
-      const group = /^(DoorLeaf|ClosetPanel)/.test(o.name || o.parent.name) ? 'Walls' : o.parent?.name;
+      const leaf = /^(DoorLeaf|ClosetPanel)/.test(o.name || o.parent.name);
+      const group = leaf ? 'Walls' : o.parent?.name;
       if (!['Walls', 'Floor', 'Ceiling'].includes(group) || o.name === 'Baseboard') continue;
       const { position, normal } = o.geometry.attributes;
       turn.getNormalMatrix(o.matrixWorld);
@@ -276,11 +290,11 @@ export class RayTracer {
         const pts = [];
         const mid = new THREE.Vector3();
         for (let i = f; i < f + size; i++) { v.fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld); pts.push(v.clone()); mid.addScaledVector(v, 1 / size); }
-        if (group === 'Walls' && !isIndoors(rooms, mid.x + n.x * 0.12, mid.z + n.z * 0.12)) continue;
-        const key = [...n.toArray().map((q) => Math.round(q * 200)), Math.round(mid.dot(n) * 200)].join();
+        if (group === 'Walls' && !leaf && !isIndoors(rooms, mid.x + n.x * 0.12, mid.z + n.z * 0.12)) continue;
+        const key = [leaf, ...n.toArray().map((q) => Math.round(q * 200)), Math.round(mid.dot(n) * 200)].join();
         const right = Math.abs(n.y) > 0.5 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0).cross(n).normalize();
         const up = Math.abs(n.y) > 0.5 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
-        if (!charts.has(key)) charts.set(key, { n: n.clone(), right, up, at: mid.dot(n), u0: 1e9, u1: -1e9, v0: 1e9, v1: -1e9 });
+        if (!charts.has(key)) charts.set(key, { leaf, n: n.clone(), right, up, at: mid.dot(n), u0: 1e9, u1: -1e9, v0: 1e9, v1: -1e9 });
         const c = charts.get(key);
         const spots = pts.map((q) => [q.dot(c.right), q.dot(c.up)]);
         for (const [a, b] of spots) { c.u0 = Math.min(c.u0, a); c.u1 = Math.max(c.u1, a); c.v0 = Math.min(c.v0, b); c.v1 = Math.max(c.v1, b); }
@@ -293,13 +307,14 @@ export class RayTracer {
     const W = this.fine ? 2048 : 1024;
     const area = list.reduce((a, c) => a + (c.u1 - c.u0) * (c.v1 - c.v0), 0);
     let gap = Math.max(this.fine ? 0.02 : 0.04, Math.sqrt(area / this.points), ...list.map((c) => (c.u1 - c.u0) / (W - 2)));
-    list.sort((a, b) => (b.v1 - b.v0) - (a.v1 - a.v0));
+    // Doors go last, so that opening one leaves the places of the walls as they were
+    list.sort((a, b) => a.leaf - b.leaf || Math.round(((b.v1 - b.v0) - (a.v1 - a.v0)) * 1e3));
     let H;
     for (;;) {
       let x = 0, y = 0, row = 0;
       for (const c of list) {
-        c.w = Math.min(W, Math.max(2, Math.ceil((c.u1 - c.u0) / gap) + 1));
-        c.h = Math.max(2, Math.ceil((c.v1 - c.v0) / gap) + 1);
+        c.w = Math.min(W, Math.max(2, Math.ceil((c.u1 - c.u0) / gap - 1e-3) + 1));
+        c.h = Math.max(2, Math.ceil((c.v1 - c.v0) / gap - 1e-3) + 1);
         if (x + c.w > W) { x = 0; y += row; row = 0; }
         c.x = x; c.y = y; x += c.w; row = Math.max(row, c.h);
       }
@@ -314,7 +329,9 @@ export class RayTracer {
       spots.forEach(([a, b], i) => g.attributes.lm.setXYZ(f + i, (c.x + 0.5 + ((a - c.u0) / (c.u1 - c.u0)) * (c.w - 1)) / W, (c.y + 0.5 + ((b - c.v0) / (c.v1 - c.v0)) * (c.h - 1)) / H, 1));
     }
     this.charts = { list, W, H };
-    light.flatOn.value = 0; // the old map no longer fits these places
+    const places = JSON.stringify([W, H, list.map((c) => [c.x, c.y, c.w, c.h, ...(c.leaf ? [] : [...c.n.toArray(), c.at, c.u0, c.v0].map((q) => Math.round(q * 100)))])]);
+    if (places !== this.places) light.flatOn.value = 0; // the old map does not fit these places
+    this.places = places;
   }
 
   /** Marks which small cells of space hold something, for contact shadows on furniture. */
@@ -383,11 +400,31 @@ export class RayTracer {
     return { W, H, place: data(place), facing: data(facing), sums: [0, 1].map(() => target(THREE.FloatType, THREE.NearestFilter)), target, n: 0, row: 0, samples: 0 };
   }
 
-  /** Starts over: a quick version of all the light first, then the clean one. */
-  start(rooms, height) {
+  keyFor(lights) {
+    return `${VERSION} ${this.fine ? 'f' : 'c'} ${this.shape} ${JSON.stringify(lights, (k, v) => (typeof v === 'number' ? Math.round(v * 1e3) / 1e3 : v))}`;
+  }
+
+  /** Keeps finished light at hand; the least recently used goes first. */
+  keep(key, entry) {
+    entry.kept = true;
+    this.kept.delete(key);
+    this.kept.set(key, entry);
+    for (const [k, old] of this.kept) {
+      if (this.kept.size <= KEPT) break;
+      if (old === this.shown || old === entry) continue;
+      this.kept.delete(k);
+      this.drop(old);
+    }
+  }
+
+  drop(entry) { entry.probes.dispose(); entry.flat?.dispose(); }
+
+  /** Starts over: a quick version of all the light first, then the clean one. `ahead` skips the quick one. */
+  start(rooms, height, ahead = false) {
     this.startBake(rooms, height);
     if (this.charts) this.startMap();
-    this.stages = [0, 1].flatMap((k) => [...(this.map ? [[this.map, MAP_SAMPLES[k]]] : []), [this.bake, PROBE_SAMPLES[k]], ['show', k === 1]]);
+    this.stages = (ahead ? [1] : [0, 1]).flatMap((k) => [...(this.map ? [[this.map, MAP_SAMPLES[k]]] : []), [this.bake, PROBE_SAMPLES[k]], ['show', k === 1]]);
+    if (ahead) this.fitTime();
   }
 
   /** Traces a slice. Returns null while busy, or {last} when there is new light to show. */
@@ -400,12 +437,15 @@ export class RayTracer {
     if (this.traceSome(job, pixels)) this.stages.shift();
     if (this.stages[0][0] !== 'show') return null;
     const last = this.stages.shift()[1];
-    // The clean pass gets about 15 seconds, whatever the graphics chip manages in that time
-    if (!last && this.map && this.spent) {
-      const reach = Math.round((this.traced / this.spent) * 15000 / (this.map.W * this.map.H));
-      for (const s of this.stages) if (s[0] === this.map) s[1] = Math.min(s[1], Math.max(MAP_SAMPLES[0] + 16, reach));
-    }
+    if (!last) this.fitTime();
     return { last };
+  }
+
+  /** The clean pass gets about 15 seconds, whatever the graphics chip manages in that time. */
+  fitTime() {
+    if (!this.map || !this.spent) return;
+    const reach = Math.round((this.traced / this.spent) * 15000 / (this.map.W * this.map.H));
+    for (const s of this.stages) if (s[0] === this.map) s[1] = Math.min(s[1], Math.max(MAP_SAMPLES[0] + 16, reach));
   }
 
   startMap() {
@@ -425,10 +465,10 @@ export class RayTracer {
     this.map = this.job(W, H, place, facing);
   }
 
-  /** Smooths the map so far and hands it to the materials. */
-  showMap() {
+  /** The map so far, smoothed. */
+  smoothMap() {
     const m = this.map;
-    if (!m) return;
+    if (!m) return null;
     const soft = [0, 1].map(() => m.target(THREE.HalfFloatType, THREE.LinearFilter));
     const u = this.smooth.uniforms;
     u.place.value = m.place;
@@ -443,10 +483,7 @@ export class RayTracer {
       from = to;
     }
     soft.find((t) => t !== from).dispose();
-    this.shown?.dispose();
-    this.shown = from;
-    light.flatLight.value = from.texture;
-    light.flatOn.value = 1;
+    return from;
   }
 
   /** Lays probes through the rooms, about 35 cm apart, each looking in six directions. */
@@ -535,12 +572,12 @@ export class RayTracer {
     return job.n >= job.samples;
   }
 
-  /** Puts the light traced so far in place. */
-  async show() {
+  /** Turns the light traced so far into what the materials read, or null if the layout changed meanwhile. */
+  async develop() {
     const b = this.bake;
     const raw = new Float32Array(b.W * b.H * 4);
     await this.renderer.readRenderTargetPixelsAsync(b.sums[0], 0, 0, b.W, b.H, raw);
-    if (this.bake !== b) return false; // something changed meanwhile
+    if (this.bake !== b) return null;
     const { nx, ny, nz } = b;
     const out = new Uint16Array(nx * ny * 6 * nz * 4);
     const half = THREE.DataUtils.toHalfFloat;
@@ -577,22 +614,57 @@ export class RayTracer {
         out[o + 3] = half(1);
       }
     }
-    const t = new THREE.Data3DTexture(out, nx, ny * 6, nz);
+    const rooms = b.list.map((q) => ({ low: [...q.low, q.x0], span: [...q.span], cells: [...q.cells] }));
+    return { probes: this.volume(out, nx, ny * 6, nz), rooms, flat: this.smoothMap(), places: this.places };
+  }
+
+  volume(data, x, y, z) {
+    const t = new THREE.Data3DTexture(data, x, y, z);
     t.format = THREE.RGBAFormat;
     t.type = THREE.HalfFloatType;
     t.minFilter = t.magFilter = THREE.LinearFilter;
     t.unpackAlignment = 1;
     t.needsUpdate = true;
-    light.roomLight.value?.dispose();
-    light.roomLight.value = t;
-    light.roomCount.value = b.list.length;
-    b.list.forEach((q, i) => {
-      light.roomLow.value[i].set(...q.low, q.x0);
+    return t;
+  }
+
+  /** Hands light to the materials. */
+  apply(entry) {
+    if (this.shown && this.shown !== entry && !this.shown.kept) this.drop(this.shown);
+    this.shown = entry;
+    light.roomLight.value = entry.probes;
+    light.roomCount.value = entry.rooms.length;
+    entry.rooms.forEach((q, i) => {
+      light.roomLow.value[i].set(...q.low);
       light.roomSpan.value[i].set(...q.span, 0);
       light.roomCells.value[i].set(...q.cells, 0);
     });
-    this.showMap();
-    return true;
+    const fits = entry.flat && entry.places === this.places;
+    if (fits) light.flatLight.value = entry.flat.texture || entry.flat;
+    light.flatOn.value = fits ? 1 : 0;
+  }
+
+  /** Finished light as plain data, to store on the device. */
+  async freeze({ probes, rooms, flat, places }) {
+    const { data, width, height, depth } = probes.image;
+    let map = null;
+    if (flat) {
+      const raw = new Uint16Array(flat.width * flat.height * 4);
+      await this.renderer.readRenderTargetPixelsAsync(flat, 0, 0, flat.width, flat.height, raw);
+      if (!raw.some((v) => v)) return null; // this browser cannot read it back
+      map = { data: raw, width: flat.width, height: flat.height };
+    }
+    return { probes: { data, width, height, depth }, rooms, map, places };
+  }
+
+  thaw({ probes: p, rooms, map, places }) {
+    let flat = null;
+    if (map) {
+      flat = new THREE.DataTexture(map.data, map.width, map.height, THREE.RGBAFormat, THREE.HalfFloatType);
+      flat.minFilter = flat.magFilter = THREE.LinearFilter;
+      flat.needsUpdate = true;
+    }
+    return { probes: this.volume(p.data, p.width, p.height, p.depth), rooms, flat, places };
   }
 
   pass(material, target, y = 0, h = target.height) {

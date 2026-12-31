@@ -236,7 +236,7 @@ const cache = new Map();
 /** A shared material for a slot. Colours are used as given, with no hidden tint. */
 export function slotMaterial(slot) {
   const { kind, color, image } = slot;
-  const key = `${kind}|${color}|${slot.warmth || ''}|${image ? image.length + image.slice(-40) : ''}`;
+  const key = `${kind}|${color}|${slot.warmth || ''}|${slot.on ?? ''}|${image ? image.length + image.slice(-40) : ''}`;
   if (cache.has(key)) return cache.get(key);
   const col = new THREE.Color(color || '#bbbbbb');
   const std = (p) => new THREE.MeshStandardMaterial({ color: col, ...p });
@@ -261,7 +261,7 @@ export function slotMaterial(slot) {
     case 'mirror': m = std({ roughness: 0.02, metalness: 1 }); break;
     case 'rattan': m = std(surface(kind, { roughness: 0.75 })); break;
     case 'foliage': m = std(surface(kind, { roughness: 0.6, side: THREE.DoubleSide })); break;
-    case 'light': m = std({ roughness: 0.8, emissive: col, emissiveIntensity: 0.35, side: THREE.DoubleSide }); m.userData.lamp = true; if (slot.warmth) m.emissive.setRGB(...lampColor(slot.warmth)); break;
+    case 'light': m = std({ roughness: 0.8, emissive: col, emissiveIntensity: 0.35, side: THREE.DoubleSide }); m.userData.lamp = true; m.userData.on = slot.on; if (slot.warmth) m.emissive.setRGB(...lampColor(slot.warmth)); break;
     case 'screen': m = phys({ roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04 }); break;
     case 'art': m = std({ color: 0xffffff, roughness: 0.9 }); if (typeof document !== 'undefined') m.map = image ? imageTexture(image) : abstractArt(color); m.userData.fitUV = true; break;
     default: m = std({ roughness: 0.7 });
@@ -273,8 +273,9 @@ export function slotMaterial(slot) {
   return m;
 }
 
-export function setLampLevel(on) {
-  for (const m of cache.values()) if (m.userData.lamp) m.emissiveIntensity = on ? 1.5 : 0.35;
+/** Shades glow when lit; by day an unlit one still lets some daylight through. */
+export function setLampLevel(evening) {
+  for (const m of cache.values()) if (m.userData.lamp) m.emissiveIntensity = m.userData.on ?? evening ? 1.5 : evening ? 0.02 : 0.35;
 }
 
 export const FLOORS = {

@@ -168,6 +168,7 @@ function extGeometry(p) {
   const v = p.pts.map(([x, y]) => new THREE.Vector2(x, y));
   const shape = new THREE.Shape();
   if (p.smooth) { shape.moveTo(v[0].x, v[0].y); shape.splineThru([...v.slice(1), v[0]]); } else shape.setFromPoints(v);
+  if (p.hole) shape.holes.push(new THREE.Path().setFromPoints(p.hole.map(([x, y]) => new THREE.Vector2(x, y))));
   const r = Math.min(p.r ?? 0.002, p.t * 0.49);
   const g = new THREE.ExtrudeGeometry(shape, {
     depth: Math.max(1e-4, p.t - r * 2), bevelEnabled: r > 0.0004, bevelSize: r, bevelOffset: -r, bevelThickness: r, bevelSegments: r > 0.01 ? 4 : 1, curveSegments: 10,

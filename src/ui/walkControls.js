@@ -33,14 +33,14 @@ export function initWalkControls(store, viewer) {
   };
   window.addEventListener('touchstart', () => { if (!touch) { touch = true; update(); } }, { passive: true });
   $('btn-enter-walk').addEventListener('click', () => viewer.requestPointerLock());
-  $('door-prompt').addEventListener('click', () => viewer.interactFocusedDoor());
+  $('door-prompt').addEventListener('click', () => viewer.interact());
   return {
     update, reset,
     door(info) {
       const on = info && store.state.cameraMode3D === 'walk' && (touch || viewer.isLocked);
       $('door-prompt').hidden = !on;
-      $('door-prompt').disabled = Boolean(info?.entrance);
-      if (on) $('door-prompt').textContent = info.entrance ? 'Main entrance, stays closed' : `${info.isOpen ? 'Close' : 'Open'} door${touch ? '' : ' (E)'}`;
+      $('door-prompt').disabled = Boolean(info?.fixed);
+      if (on) $('door-prompt').textContent = `${info.text}${touch || info.fixed ? '' : ' (E)'}`;
     },
   };
 }

@@ -45,7 +45,7 @@ let shell = '';
 const shellKey = () => {
   const { units, evening, pixelsPerMeter, ...s } = state.settings;
   const { thumbs, ...rp } = state.roomPhotos;
-  return JSON.stringify([state.walls, state.doors, state.windows, state.roomMeta.map(({ name, ...m }) => m), s, rp]);
+  return JSON.stringify([state.walls, state.doors, state.windows, state.roomMeta.map(({ name, light, ...m }) => m), s, rp]);
 };
 function sync() {
   if (state.mode === '2d') { editor.render(); return; }

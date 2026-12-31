@@ -9,6 +9,7 @@ import { CATALOG, MODELS, itemParts, newItem, sizeForOption } from '../src/furni
 import { normaliseSpec, footprint } from '../src/furniture/parts.js';
 import { buildPartGeometry } from '../src/scene/partMesh.js';
 import { SAMPLE_PLANS } from '../src/data/samplePlans.js';
+import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 
 const near = (a, b, tol = 1e-4, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} expected ${b}, got ${a}`);
 
@@ -166,4 +167,16 @@ test('walking stays inside the home and the entrance is told apart from inner do
   assert.deepEqual(keepIndoors(rooms, from, { x: -1.7, z: 3.9 }), { x: -1.7, z: 3.6 }, 'slides along the doorway instead of leaving');
   const inner = { x: 1.02, z: -0.25 };
   assert.deepEqual(keepIndoors(rooms, { x: 0.98, z: -0.25 }, inner), inner, 'inner doorways are free');
+});
+
+test('lamps follow the evening until switched, and warm light is redder than cool', () => {
+  assert.equal(isLit({}, true), true);
+  assert.equal(isLit({}, false), false);
+  assert.equal(isLit({ options: { on: false } }, true), false);
+  assert.equal(isLit({ options: { on: true } }, false), true);
+  assert.equal(warmthOf({ options: { warmth: 400 } }), 1000);
+  assert.equal(warmthOf({ options: { warmth: 9000 } }), 5000);
+  assert.equal(warmthOf({}), 2700);
+  const blue = [1000, 2000, 2700, 4000, 5000].map((k) => { const [r, , b] = lampColor(k); return b / r; });
+  for (let i = 1; i < blue.length; i++) assert.ok(blue[i] > blue[i - 1]);
 });

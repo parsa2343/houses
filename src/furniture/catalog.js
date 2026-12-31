@@ -654,8 +654,11 @@ function toilet(w, d, h) {
   const bw = Math.min(w, 0.37) / 2;
   return [
     { s: 'ext', m: 'main', plane: 'xz', p: [0, 0.13, 0], t: 0.26, r: 0.02, pts: oval(bw * 0.68, L * 0.4, cz - 0.05) },
-    { s: 'ext', m: 'main', plane: 'xz', p: [0, 0.31, 0], t: 0.14, r: 0.05, pts: oval(bw * 0.97, L * 0.47, cz) },
-    { s: 'ext', m: 'main', plane: 'xz', p: [0, sy, 0], t: 0.045, r: 0.018, pts: oval(bw, L * 0.48, cz) },
+    { s: 'ext', m: 'main', plane: 'xz', p: [0, 0.31, 0], t: 0.14, r: 0.02, pts: oval(bw * 0.97, L * 0.47, cz), hole: oval(bw - 0.045, L * 0.47 - 0.045, cz) },
+    { s: 'lathe', m: 'main', p: [0, 0.262, cz + 0.01], sz: (L * 0.47 - 0.03) / (bw - 0.03), pts: [[0, 0], [0.05, 0.002], [bw - 0.09, 0.03], [bw - 0.05, 0.08], [bw - 0.036, 0.115]] },
+    { s: 'cyl', m: 'water', p: [0, 0.296, cz + 0.01], d: [(bw - 0.085) * 2, 0.003, (L * 0.47 - 0.085) * 2] },
+    { s: 'ext', m: 'main', plane: 'xz', p: [0, 0.391, 0], t: 0.02, r: 0.008, pts: oval(bw, L * 0.48, cz), hole: oval(bw - 0.055, L * 0.48 - 0.055, cz) },
+    { s: 'ext', m: 'lid', plane: 'xz', p: [0, sy + 0.0125, 0], t: 0.02, r: 0.009, pts: oval(bw, L * 0.48, cz) },
     box('main', -w / 2, w / 2, 0.36, h - 0.03, -d / 2, -d / 2 + 0.18, { r: 0.025 }), box('main', -w / 2 - 0.0, w / 2, h - 0.035, h - 0.004, -d / 2, -d / 2 + 0.19, { r: 0.012 }),
     { s: 'cyl', m: 'metal', p: [0, h - 0.002, -d / 2 + 0.095], d: [0.045, 0.006, 0.045] }, box('main', -w * 0.25, w * 0.25, 0.05, 0.37, -d / 2 + 0.03, 0, { r: 0.04 }),
   ];
@@ -900,7 +903,7 @@ export const CATALOG = [
   M('range', 'Kitchen', 'Range', [76, 68, 92], range_, { main: S('metal', '#b9bcbe', 'Body'), top: S('gloss', '#1c1d1f', 'Cooktop'), glass: S('gloss', '#101113', 'Glass'), handle: S('metal', '#8f9395', 'Handles') }),
   M('washer', 'Kitchen', 'Washing machine', [60, 62, 85], washer, { main: S('gloss', '#f4f4f2', 'Body'), dark: S('gloss', '#24272b', 'Door glass'), handle: S('metal', '#a9adb0', 'Trim') }),
 
-  M('toilet', 'Bath', 'Toilet', [38, 68, 78], toilet, { main: S('ceramic', '#fafaf8', 'Ceramic'), metal: S('metal', STEEL, 'Button') }),
+  M('toilet', 'Bath', 'Toilet', [38, 68, 78], toilet, { main: S('ceramic', '#fafaf8', 'Ceramic'), metal: S('metal', STEEL, 'Button'), lid: S('ceramic', '#fafaf8', 'Lid'), water: S('glass', '#c4dde2', 'Water') }),
   M('vanity', 'Bath', 'Vanity', [90, 50, 88], vanity, { main: S('wood', OAK, 'Body'), front: S('wood', OAK, 'Fronts'), top: S('stone', '#eeebe5', 'Counter'), basin: S('ceramic', '#fbfbf9', 'Basin'), handle: S('metal', BLACK, 'Tap and handles') }, { options: { mount: { label: 'Mount', values: { floating: 'Floating', floor: 'Floor' } }, handle: HANDLE, front: FRONT }, set: { mount: 'floating', handle: 'bar', front: 'slab' } }),
   M('bathtub', 'Bath', 'Bathtub', [168, 78, 58], bathtub, { main: S('ceramic', '#fbfbf9', 'Tub'), metal: S('metal', STEEL, 'Drain') }, { options: { style: { label: 'Style', values: { freestanding: 'Freestanding', alcove: 'Alcove' } } }, set: { style: 'freestanding' } }),
   M('shower', 'Bath', 'Glass shower', [90, 90, 205], shower, { main: S('ceramic', '#f3f2ee', 'Tray'), glass: S('glass', '#dfeeee', 'Glass'), metal: S('metal', '#2b2c2e', 'Fittings') }),

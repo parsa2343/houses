@@ -39,9 +39,9 @@ export class Walkthrough3D {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.05, 200);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false; // redrawn only when something that casts one changes
     // Neutral keeps material colours true to the picked swatch
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.container.appendChild(this.renderer.domElement);
@@ -58,6 +58,8 @@ export class Walkthrough3D {
     this.orbit.maxDistance = 60;
     this.orbit.enabled = false;
     this.orbit.addEventListener('change', () => this.invalidate());
+    this.orbit.addEventListener('start', () => { this.held = true; });
+    this.orbit.addEventListener('end', () => { this.held = false; });
 
     // First-person state
     this.isLocked = false;
@@ -92,6 +94,11 @@ export class Walkthrough3D {
     this.clock = new THREE.Clock();
     this.running = false;
     this.dirty = true;
+    this.settled = false;
+    this.held = false;
+    this.lastMove = 0;
+    this.pace = { factor: 1, n: 0, sum: 0, before: 0, noGain: 0, on: true, last: 0 };
+    this.seen = new THREE.Matrix4();
     this.audioCtx = null;
 
     this.setupEnvironment();
@@ -102,6 +109,12 @@ export class Walkthrough3D {
 
   invalidate() { this.dirty = true; }
 
+  /** Something that casts a shadow moved, appeared or changed shape. */
+  changed() { this.renderer.shadowMap.needsUpdate = true; this.dirty = true; }
+
+  /** Only the measurements changed; the 3D picture stays as it is. */
+  refreshOverlay() { this.overlayDirty = true; }
+
   get focus() { return this.rooms.find((r) => r.id === this.store.state.focusRoom) || null; }
 
   setupEnvironment() {
@@ -111,7 +124,7 @@ export class Walkthrough3D {
     this.hemi = new THREE.HemisphereLight(0xffffff, 0xcfc4b4, 0.5);
     this.sun = new THREE.DirectionalLight(0xfff1dc, 2.6);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(this.fine ? 4096 : 2048, this.fine ? 4096 : 2048);
+    this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0002;
     this.sun.shadow.normalBias = 0.02;
     this.sun.shadow.radius = 5;
@@ -164,7 +177,7 @@ export class Walkthrough3D {
     // Contact shadows ground the furniture; phones skip them to stay smooth
     if (!this.fine) return;
     const size = new THREE.Vector2(2, 2);
-    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: 4 }));
+    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: window.devicePixelRatio >= 2 ? 2 : 4 }));
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.ao = new GTAOPass(this.scene, this.camera, size.x, size.y);
     this.ao.updateGtaoMaterial({ radius: 0.32, distanceExponent: 1.4, thickness: 1.2, scale: 1.15, samples: 16 });
@@ -390,7 +403,7 @@ export class Walkthrough3D {
 
   select(entity) {
     this.store.state.selected = entity;
-    this.invalidate();
+    this.refreshOverlay();
     this.store.emit('selection');
   }
 
@@ -423,7 +436,7 @@ export class Walkthrough3D {
     }
     const f = this.furnitureObjects.get(item.id);
     if (f) placeFurniture(f.obj, item);
-    this.invalidate();
+    this.changed();
     this.store.emit('move');
   }
 
@@ -465,10 +478,23 @@ export class Walkthrough3D {
     const h = Math.max(1, this.container.clientHeight);
     this.camera.aspect = w / h;
     this.setFov();
+    this.renderer.setPixelRatio(this.ratio(this.settled));
     this.renderer.setSize(w, h);
-    if (this.composer) { this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h); }
+    if (this.composer) {
+      const q = this.ratio(true);
+      this.composer.setPixelRatio(q);
+      this.composer.setSize(w, h);
+      // Contact shadows are soft, so they need no more than one sample per CSS pixel
+      this.ao.setSize(Math.round(w * Math.min(q, 1)), Math.round(h * Math.min(q, 1)));
+    }
     this.overlay.setAttribute('viewBox', `0 0 ${w} ${h}`);
     this.invalidate();
+  }
+
+  /** Screen density: full for a still picture, lighter while things move. */
+  ratio(still) {
+    const full = Math.min(window.devicePixelRatio || 1, 2);
+    return still ? (this.pace.factor > 0.6 ? full : Math.min(full, 1.25)) : Math.min(full, 1.5) * this.pace.factor;
   }
 
   setFov() {
@@ -532,7 +558,7 @@ export class Walkthrough3D {
     this.applyDaylight();
     this.onRooms(this.rooms);
     if (preserveOrbit && state.cameraMode3D === 'orbit') { this.updateVisibility(); this.updateCutaway(true); } else this.applyCameraMode(state.cameraMode3D, true, false);
-    this.invalidate();
+    this.changed();
   }
 
   /** Brings furniture meshes in line with the store, rebuilding only pieces whose shape changed. */
@@ -545,7 +571,7 @@ export class Walkthrough3D {
       let f = this.furnitureObjects.get(item.id);
       if (!f || f.key !== key) {
         if (f) this.furnitureGroup.remove(f.obj);
-        const obj = buildFurniture(item, (err) => { if (err) this.onModelError(item, err); this.invalidate(); });
+        const obj = buildFurniture(item, (err) => { if (err) this.onModelError(item, err); this.changed(); });
         obj.userData.entity = { type: 'furniture', id: item.id };
         this.furnitureGroup.add(obj);
         f = { obj, key };
@@ -556,7 +582,7 @@ export class Walkthrough3D {
     for (const [id, f] of this.furnitureObjects) if (!live.has(id)) { this.furnitureGroup.remove(f.obj); this.furnitureObjects.delete(id); }
     this.refreshColliders();
     this.updateVisibility();
-    this.invalidate();
+    this.changed();
   }
 
   refreshColliders() { this.furnitureColliderList = this.store.state.furniture.flatMap(furnitureColliders); }
@@ -600,7 +626,7 @@ export class Walkthrough3D {
     }
     if (this.ceilingGroup) this.ceilingGroup.visible = walk && this.store.state.settings.showCeiling;
     if (this.exterior) this.exterior.visible = walk;
-    this.invalidate();
+    this.changed();
   }
 
   /** Lowers walls that stand between the camera and the room. Returns true while still moving. */
@@ -610,7 +636,9 @@ export class Walkthrough3D {
     const full = this.bounds.maxWallH + 1;
     const c = this.camera.position;
     let moving = false;
+    let altered = false;
     for (const p of this.cutPieces) {
+      const was = p.height;
       const mine = room ? p.sides.filter((s) => s.room === room.id) : p.sides;
       const shown = !room || mine.length > 0;
       let target = full;
@@ -621,6 +649,7 @@ export class Walkthrough3D {
       }
       if (instant) p.height = target;
       else if (Math.abs(p.height - target) > 0.01) { p.height += (target - p.height) * 0.24; moving = true; } else p.height = target;
+      if (p.height !== was) altered = true;
       const { y1, y2, opening } = p.cut;
       if (opening) p.obj.visible = shown && p.height > 2.2;
       else {
@@ -638,6 +667,8 @@ export class Walkthrough3D {
       const facing = (c.x - f.x) * -Math.sin(f.rotation || 0) + (c.z - f.y) * Math.cos(f.rotation || 0) > 0;
       obj.visible = this.wallMode !== 'auto' || facing;
     }
+    // Shadows follow once the walls have stopped, not on every step
+    if (altered && !moving) this.changed();
     if (moving) this.invalidate();
     return moving;
   }
@@ -769,7 +800,7 @@ export class Walkthrough3D {
       if (Math.abs(diff) > 0.002) {
         door.currentOpen += diff * Math.min(1, dt * 8.5);
         door.applyProgress(door.currentOpen);
-        this.dirty = true;
+        this.changed();
       }
     }
     if (this.store.state.cameraMode3D === 'orbit') {
@@ -786,28 +817,62 @@ export class Walkthrough3D {
     } else {
       this.updateFirstPerson(dt);
       this.updateDoorRaycast();
-      this.dirty = true;
+      this.camera.updateMatrix();
+      if (!this.camera.matrix.equals(this.seen)) { this.seen.copy(this.camera.matrix); this.dirty = true; }
     }
-    if (this.dirty) this.renderNow();
+    const now = performance.now();
+    if (this.dirty) {
+      this.measurePace(now);
+      this.lastMove = now;
+      this.renderNow(false);
+    } else {
+      this.pace.last = 0;
+      if (!this.settled && !this.held && !this.drag && now - this.lastMove > 220) this.renderNow(true);
+      else if (this.overlayDirty) this.drawOverlay();
+    }
   }
 
-  renderNow() {
+  /** Lowers the density used while moving on machines that cannot keep up. */
+  measurePace(now) {
+    const p = this.pace;
+    const gap = now - p.last;
+    const first = !p.last;
+    p.last = now;
+    if (!p.on || first || gap > 400) return;
+    p.sum += gap;
+    if (++p.n < 14) return;
+    const avg = p.sum / p.n;
+    p.n = p.sum = 0;
+    if (avg < 26) { p.before = 0; return; }
+    // Twice no faster: the screen itself is capped (battery saver), so sharpness costs nothing
+    if (p.before && avg > p.before * 0.93 && ++p.noGain >= 2) { p.factor = 1; p.on = false; return; }
+    p.before = avg;
+    p.factor = Math.max(0.5, p.factor * 0.8);
+    if (p.factor === 0.5) p.on = false;
+  }
+
+  /** Moving frames are drawn directly; the still picture that follows adds contact shadows at full density. */
+  renderNow(still = false) {
     this.dirty = false;
+    this.settled = still;
     if (this.store.state.cameraMode3D === 'orbit') this.updateCutaway();
-    if (this.composer) this.composer.render();
+    const ratio = this.ratio(still);
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
+    if (still && this.composer && this.pace.factor > 0.6) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
     this.drawOverlay();
   }
 
   /** A PNG of the current view, without the measurement overlay. */
   snapshot() {
-    this.renderNow();
+    this.renderNow(true);
     return new Promise((res) => this.renderer.domElement.toBlob(res, 'image/png'));
   }
 
   // ------------------------------------------------------------------ measurements
 
   drawOverlay() {
+    this.overlayDirty = false;
     const { state } = this.store;
     const svg = this.overlay;
     if (state.cameraMode3D !== 'orbit') { svg.replaceChildren(); return; }

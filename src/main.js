@@ -249,7 +249,7 @@ $('btn-walls').addEventListener('click', () => {
   $('btn-walls').querySelector('span').textContent = WALLS[viewer.wallMode];
   viewer.invalidate();
 });
-$('btn-dims').addEventListener('click', (e) => { viewer.showDims = !viewer.showDims; e.currentTarget.setAttribute('aria-pressed', String(viewer.showDims)); viewer.invalidate(); });
+$('btn-dims').addEventListener('click', (e) => { viewer.showDims = !viewer.showDims; e.currentTarget.setAttribute('aria-pressed', String(viewer.showDims)); viewer.refreshOverlay(); });
 $('btn-evening').addEventListener('click', () => { state.settings.evening = !state.settings.evening; viewer.applyDaylight(); store.emit('settings'); });
 $('btn-undo').addEventListener('click', () => store.undo());
 $('btn-redo').addEventListener('click', () => store.redo());
@@ -316,7 +316,7 @@ store.subscribe((_, reason) => {
   if (reason === 'selection' && state.selected) setTab(state.selected.type === 'floor' ? 'room' : 'objects');
   if (reason !== 'move') autosave();
   if (reason === 'move') { refresh('move'); return; }
-  if (reason === 'selection') { if (state.mode === '2d') editor.render(); else viewer.invalidate(); refresh(reason); return; }
+  if (reason === 'selection') { if (state.mode === '2d') editor.render(); else viewer.refreshOverlay(); refresh(reason); return; }
   // Several edits in one frame need one rebuild
   if (queued) return;
   queued = true;
@@ -428,3 +428,6 @@ if (import.meta.env.MODE !== 'artifact') {
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); prompt = e; $('btn-install').hidden = false; });
   $('btn-install').addEventListener('click', async () => { await prompt?.prompt(); $('btn-install').hidden = true; });
 }
+
+// Lets the performance check reach the renderer; stripped from real builds
+if (import.meta.env.MODE === 'debug') window.__v = viewer;

@@ -205,12 +205,12 @@ export function slotMaterial(slot) {
   const sheen = col.clone().lerp(new THREE.Color('#ffffff'), 0.35);
   let m;
   switch (kind) {
-    case 'linen': case 'cotton': m = phys(surface(kind, { roughness: 0.95, sheen: 0.25, sheenRoughness: 0.8, sheenColor: sheen })); break;
-    case 'boucle': m = phys(surface(kind, { roughness: 1, sheen: 0.4, sheenRoughness: 0.9, sheenColor: sheen })); break;
+    case 'linen': case 'cotton': m = std(surface(kind, { roughness: 0.95 })); break;
+    case 'boucle': m = std(surface(kind, { roughness: 1 })); break;
     case 'velvet': m = phys(surface(kind, { roughness: 0.85, sheen: 1, sheenRoughness: 0.35, sheenColor: sheen })); break;
-    case 'leather': m = phys(surface(kind, { roughness: 0.48, clearcoat: 0.12, clearcoatRoughness: 0.5 })); break;
+    case 'leather': m = std(surface(kind, { roughness: 0.46 })); break;
     case 'rug': m = std(surface(kind, { roughness: 1 })); break;
-    case 'wood': m = phys(surface(kind, { roughness: 0.55, clearcoat: 0.08, clearcoatRoughness: 0.5 })); break;
+    case 'wood': m = std(surface(kind, { roughness: 0.53 })); break;
     case 'painted': m = std({ roughness: 0.55 }); break;
     case 'gloss': m = phys({ roughness: 0.18, clearcoat: 0.7, clearcoatRoughness: 0.08 }); break;
     case 'metal': m = std(surface(kind, { roughness: 0.3, metalness: 0.92 })); break;
@@ -218,7 +218,7 @@ export function slotMaterial(slot) {
     case 'marble': m = phys(surface(kind, { roughness: 0.2, clearcoat: 0.4, clearcoatRoughness: 0.1 })); break;
     case 'stone': m = std(surface(kind, { roughness: 0.6 })); break;
     case 'ceramic': m = phys({ roughness: 0.14, clearcoat: 0.6, clearcoatRoughness: 0.06 }); break;
-    case 'glass': m = phys({ roughness: 0.03, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }); break;
+    case 'glass': m = std({ roughness: 0.03, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }); break;
     case 'mirror': m = std({ roughness: 0.02, metalness: 1 }); break;
     case 'rattan': m = std(surface(kind, { roughness: 0.75 })); break;
     case 'foliage': m = std(surface(kind, { roughness: 0.6, side: THREE.DoubleSide })); break;

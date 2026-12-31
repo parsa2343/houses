@@ -415,3 +415,32 @@ button.angle[aria-expanded='true'] { background: var(--accent); color: #fff; }
   .menu-list { max-width: calc(100vw - 16px); }
 }
 @media (max-width: 560px) { .topbar .brand { display: none; } }
+
+/* ---------- rooms from photos */
+#photos-dialog { width: min(680px, calc(100vw - 24px)); }
+.photo-room { display: grid; gap: 10px; padding: 12px; background: var(--sunk); border-radius: var(--r); }
+.photo-room .row { display: flex; gap: 8px; align-items: center; }
+.photo-room .row input { flex: 1; min-width: 0; }
+.photo-strip.big { align-items: center; }
+.photo-strip.big button { position: relative; border-radius: 6px; outline: 2px solid transparent; outline-offset: 1px; }
+.photo-strip.big button.on { outline-color: var(--accent, #14573f); }
+.photo-strip.big img { width: 76px; height: 58px; }
+.photo-strip .tick { position: absolute; right: 3px; bottom: 3px; background: #14573f; color: #fff; border-radius: 50%; width: 18px; height: 18px; font-size: 12px; line-height: 18px; text-align: center; }
+.btn.start { justify-self: start; }
+.mark-box { position: relative; justify-self: center; max-width: 100%; line-height: 0; user-select: none; }
+.mark-box > img { max-width: 100%; max-height: 56dvh; border-radius: 4px; }
+.mark { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mark-line { fill: none; stroke: #ff2fa8; }
+.mark-wall { fill: rgb(40 150 255 / 0.12); stroke: #2896ff; }
+.mark-dot { cursor: grab; touch-action: none; fill: #ff2fa8; }
+.mark-dot .ring { fill: rgb(255 255 255 / 0.25); stroke: #ff2fa8; }
+.mark-dot.far { fill: #2896ff; }
+.mark-dot.far .ring { stroke: #2896ff; }
+.mark-dot .hit { fill: transparent; }
+.mark-dot:focus-visible { outline: none; }
+.mark-dot:focus-visible .ring { fill: #fff; }
+.lens { position: absolute; top: 6px; left: 6px; width: 110px; height: 110px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); pointer-events: none; }
+.lens.right { left: auto; right: 6px; }
+.lens[hidden] { display: none; }
+.progress-line { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #14573f 40%, #cfe2d8 40%) 0 0 / 200% 100%; animation: progress-line 1.4s linear infinite; }
+@keyframes progress-line { from { background-position: 200% 0; } to { background-position: 0 0; } }

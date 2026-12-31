@@ -30,6 +30,7 @@ sph   {"s":"sph","m":"..","p":[..],"d":[w,h,d],"half":true for upper half only}
 tor   {"s":"tor","m":"..","p":[..],"d":[w,tube thickness,d]}   flat ring
 tube  {"s":"tube","m":"..","pts":[[x,y,z],..],"rad":radius,"straight":true for sharp bends,"closed":true}   bent legs, wire, frames, handles, piping
 ext   {"s":"ext","m":"..","p":[..],"plane":"xy"|"xz"|"zy","pts":[[a,b],..],"t":thickness,"r":edge radius,"smooth":true for a curved outline,"hole":[[a,b],..]}   an outline with thickness: shaped table tops, side panels, cut-out frames
+leaf  {"s":"leaf","m":"..","p":[base x,y,z],"to":[tip x,y,z],"w":full width,"up":[x,y,z] the way its upper side faces,"arch":-0.4..0.4 bow along its length,"fold":0..0.5 crease along the midrib,"shape":"oval"|"fiddle"|"lance"|"blade"|"paddle"|"heart"|"monstera","tone":0..3}   every leaf of a plant, with a material of kind leaf; stalks are tubes of kind foliage, trunks kind bark, earth kind soil. A plant may use up to 220 leaves
 lathe {"s":"lathe","m":"..","p":[..],"pts":[[radius,y],..],"sz":depth/width}   turned legs, pots, shades (open shades: go up the outside and stop)
 
 LOOK FIRST

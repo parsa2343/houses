@@ -27,8 +27,8 @@ const vec2 FREE = vec2(100003.0);
 `;
 
 /** Each surface sets tint (multiplied by the chosen colour), h (height in metres) and rough (1 = as chosen). */
-const SURFACES = NOISE + `
-uniform int kind;
+const SURFACES = `
+#define kind KIND
 uniform int mode;
 uniform float metres;
 uniform sampler2D photo;
@@ -75,28 +75,29 @@ void boardAt(vec2 l, vec2 size, vec2 id, out vec3 tint, out float h, out float r
 void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
   vec2 m = uv * metres;
   tint = vec3(1.0); h = 0.0; rough = 1.0;
-  if (kind == 0) { // wood
+#if KIND == 0
+  // wood
     float t; grain(m, vec2(metres), 0.0, t, h);
     tint = woodTint(t); rough = 0.92 + t * 0.3;
     if (hasPhoto > 0.5) { float c = cut(m); tint = pow(vec3(c), vec3(0.75, 1.0, 1.3)) * 0.88; h = c * 0.00014; rough = 1.25 - c * 0.28; }
-  } else if (kind == 1) { // planks
+#elif KIND == 1 // planks
     float rows = 16.0, wide = metres / rows, row = floor(uv.y * rows);
     float x = fract(uv.x - h1(vec2(row, 5.0)));
     float cut = 0.42 + 0.16 * h1(vec2(row, 9.0));
     bool a = x < cut;
     vec2 size = vec2((a ? cut : 1.0 - cut) * metres, wide);
     boardAt(vec2((a ? x : x - cut) * metres, fract(uv.y * rows) * wide), size, vec2(row, a ? 1.0 : 2.0), tint, h, rough);
-  } else if (kind == 2) { // herringbone
+#elif KIND == 2 // herringbone
     float n = 16.0, w = metres / n;
     vec2 g = uv * n, c = floor(g), f = g - c;
     float d = mod(c.x - c.y, 8.0);
     if (d < 4.0) boardAt(vec2(d + f.x, f.y) * w, vec2(4.0, 1.0) * w, vec2(c.y, mod(c.x - d, n)), tint, h, rough);
     else { float k = 7.0 - d; boardAt(vec2(k + f.y, f.x) * w, vec2(4.0, 1.0) * w, vec2(c.x + 40.0, mod(c.y - k, n)), tint, h, rough); }
-  } else if (kind == 3) { // plaster
+#elif KIND == 3 // plaster
     float roll = fbm(uv * 260.0, vec2(260.0), 3), cloud = fbm(uv * 5.0, vec2(5.0), 4);
     tint = vec3(0.985 + 0.03 * (cloud - 0.5) + 0.02 * (roll - 0.5));
     h = roll * 0.00055 + cloud * 0.0006;
-  } else if (kind == 4) { // tile, 60 cm
+#elif KIND == 4 // tile, 60 cm
     vec2 g = uv * 2.0, c = floor(g), l = (g - c) * metres * 0.5;
     vec2 e = min(l, metres * 0.5 - l);
     float d = min(e.x, e.y), s = h1(c + 7.0);
@@ -109,7 +110,7 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
     tint = mix(tint, vec3(0.68, 0.66, 0.63) * (0.9 + 0.2 * sp), grout);
     h = smoothstep(0.0012, 0.0045, d) * 0.0009 + (cl - 0.5) * 0.0002 * (1.0 - grout);
     rough = mix(0.85 + 0.4 * cl, 2.4, grout);
-  } else if (kind == 5) { // marble
+#elif KIND == 5 // marble
     vec2 w = vec2(fbm(uv * 3.0, vec2(3.0), 5), fbm(uv * 3.0 + 1.0, vec2(3.0), 5)) - 0.5;
     float a = abs(fbm(uv * 2.0 + w * 1.7, vec2(2.0), 6) - 0.5), b = abs(fbm(uv * 5.0 + w * 2.6, vec2(5.0), 6) - 0.48);
     float big = (1.0 - smoothstep(0.0, 0.035, a)) * 0.55 + (1.0 - smoothstep(0.0, 0.13, a)) * 0.18;
@@ -117,13 +118,13 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
     float cl = fbm(uv * 4.0, vec2(4.0), 5);
     tint = mix(vec3(1.02) - 0.1 * (1.0 - cl), vec3(0.52, 0.53, 0.56), clamp(big + fine * cl * 1.5, 0.0, 0.8));
     rough = 0.9 + 0.5 * big;
-  } else if (kind == 6 || kind == 7) { // concrete, stone
+#elif KIND == 6 || KIND == 7 // concrete, stone
     float cl = fbm(uv * 4.0, vec2(4.0), 6), mid = fbm(uv * 30.0, vec2(30.0), 4), sp = vn(uv * 420.0, vec2(420.0));
     float hole = kind == 6 ? smoothstep(0.9, 0.96, vn(uv * 90.0, vec2(90.0))) * smoothstep(0.45, 0.7, vn(uv * 9.0, vec2(9.0))) : 0.0;
     tint = vec3(0.86 + 0.24 * cl + 0.08 * (mid - 0.5) + 0.07 * (sp - 0.5) - hole * 0.28);
     h = -hole * 0.0012 + mid * 0.0004;
     rough = 0.75 + 0.5 * cl;
-  } else if (kind == 8) { // brick, coloured itself
+#elif KIND == 8 // brick, coloured itself
     vec2 g = uv * vec2(4.0, 12.0); g.x += 0.5 * mod(floor(g.y), 2.0);
     vec2 c = floor(g); c.x = mod(c.x, 4.0);
     vec2 size = metres / vec2(4.0, 12.0), l = fract(g) * size;
@@ -134,7 +135,7 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
     if (h1(c + 50.0) > 0.86) br *= 0.68;
     tint = mix(vec3(0.80, 0.77, 0.72) * (0.86 + 0.24 * n), br, in_);
     h = in_ * 0.006 + n * 0.0022 + sp * 0.0004;
-  } else if (kind <= 11) { // woven: linen, cotton, rug
+#elif KIND <= 11 // woven: linen, cotton, rug
     float n = kind == 9 ? 160.0 : kind == 10 ? 200.0 : 44.0;
     vec2 wob = (vec2(fbm(uv * 10.0, vec2(10.0), 3), fbm(uv * 10.0 + 0.5, vec2(10.0), 3)) - 0.5) * (kind == 9 ? 1.1 : 0.5);
     vec2 g = uv * n + wob, c = floor(g), f = g - c - 0.5; c = mod(c, n);
@@ -146,7 +147,99 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
     float vary = kind == 9 ? 0.20 : kind == 10 ? 0.07 : 0.16;
     tint = vec3(0.70 + 0.27 * hh + vary * (slub - 0.5) + 0.05 * (ply - 0.5) + 0.08 * (fuzz - 0.5) + 0.10 * (fbm(uv * 6.0, vec2(6.0), 4) - 0.5));
     h = (hh + ply * 0.10 + fuzz * 0.18) * (metres / n) * (kind == 11 ? 0.42 : 0.24);
-  } else { // leather: pebbled cells with fine creases
+#elif KIND == 14 // leaves: four kinds side by side, four shades of each
+    vec2 g = uv * 4.0, c = floor(g), q = g - c;
+    float x = (q.x - 0.5) / 0.47, y = clamp((q.y - 0.03) / 0.94, 0.0, 1.0), ax = min(abs(x), 1.0), look = c.x, tone = c.y;
+    float s = tone * 7.0 + look * 31.0, cl = fbm(uv * 14.0 + s, FREE, 5), fine = fbm(uv * 190.0 + s, FREE, 3);
+    vec3 col = vec3(1.0); float vein = 0.0, relief_ = 0.0; rough = 1.0;
+    float rib = mix(0.060, 0.012, y), mid = 1.0 - smoothstep(rib * 0.45, rib, ax);
+    if (look < 0.5) { // side veins with a fine net between them
+      float k = y * 8.5 - ax * (2.3 - 0.9 * ax) + (x > 0.0 ? 0.45 : 0.0) + (cl - 0.5) * 0.35, d = abs(fract(k) - 0.5) * 2.0;
+      float side_ = smoothstep(0.90 + 0.05 * ax, 0.985, d) * (1.0 - 0.55 * ax);
+      vec2 cell = vec2(x * 9.0 + (cl - 0.5) * 2.0, k * 5.0), ic = floor(cell);
+      float a = 9.0, b = 9.0;
+      for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 o = ic + vec2(i, j); float dd = length(o + vec2(h1(o + s), h1(o + 71.0 + s)) - cell); if (dd < a) { b = a; a = dd; } else b = min(b, dd); }
+      float net = 1.0 - smoothstep(0.02, 0.12, b - a);
+      vein = max(side_, net * 0.16);
+      relief_ = (1.0 - d * d) * 0.0022 * (1.0 - 0.4 * ax) + smoothstep(0.0, 0.4, b - a) * 0.00022;
+      col *= 0.84 + 0.22 * (1.0 - d);
+    } else if (look < 1.5) { // fine side veins, nearly at right angles
+      float k = y * 44.0 - ax * 7.0 + (cl - 0.5) * 0.8, d = abs(fract(k) - 0.5) * 2.0;
+      float broad = fbm(vec2(y * 26.0 - ax * 4.0, x * 0.6) + s, FREE, 3);
+      vein = smoothstep(0.7, 1.0, d) * 0.22;
+      relief_ = (1.0 - d) * 0.00028 + broad * 0.0016;
+      col *= 0.82 + 0.34 * broad;
+    } else if (look < 2.5) { // snake plant: ragged bands across, a pale edge
+      float wob = fbm(vec2(x * 3.0, y * 34.0) + s, FREE, 4), band = smoothstep(0.42, 0.60, fbm(vec2(x * 1.3 + s, y * 30.0 + (wob - 0.5) * 6.0), FREE, 3));
+      col = mix(vec3(0.62, 0.70, 0.62), vec3(1.35, 1.42, 1.30), band) * (0.9 + 0.2 * wob);
+      float streak = fbm(vec2(x * 26.0, y * 5.0) + s, FREE, 3);
+      col *= 0.88 + 0.24 * streak;
+      col = mix(col, vec3(2.45, 2.0, 1.0), smoothstep(0.80, 0.86, ax + (wob - 0.5) * 0.05));
+      relief_ = streak * 0.0006; mid = 0.0; rough = 0.95;
+    } else { // small plain leaves: only the midrib shows
+      float k = y * 12.0 - ax * 3.0, d = abs(fract(k) - 0.5) * 2.0;
+      vein = smoothstep(0.86, 1.0, d) * 0.12; relief_ = (1.0 - ax) * 0.0006;
+      col *= 0.94;
+    }
+    col = mix(col, vec3(1.75, 1.62, 1.15), clamp(vein * 0.6 + mid * 0.75, 0.0, 1.0));
+    col *= 0.80 + 0.42 * cl + 0.12 * (fine - 0.5);
+    if (look < 1.5 || look > 2.5) {
+      col = mix(col, col * vec3(1.22, 1.12, 0.72), smoothstep(0.86, 1.0, ax) * 0.6);
+      if (tone == 1.0) col *= vec3(0.80, 0.86, 0.86);
+      if (tone == 2.0) col *= vec3(1.30, 1.20, 0.86);
+      if (tone == 3.0) { // an older leaf: yellowing, with a dry tip and a few spots
+        float age = smoothstep(0.52, 0.80, cl + 0.25 * ax * y);
+        col = mix(col, vec3(1.9, 1.45, 0.55), age * 0.45);
+        float dry = smoothstep(0.93, 0.985, y + (cl - 0.5) * 0.08) + smoothstep(0.80, 0.86, vn(uv * 60.0 + s, FREE)) * smoothstep(0.55, 0.7, cl);
+        col = mix(col, vec3(1.25, 0.72, 0.38), clamp(dry, 0.0, 1.0) * 0.8); rough += dry * 0.5;
+      }
+    }
+    // Stored at 1 / 2.5 so that veins can be brighter than the leaf; the material makes up for it
+    tint = pow(clamp(col / 2.5, 0.0, 1.0), vec3(1.0 / 2.2));
+    h = relief_ + (look < 0.5 ? -mid * 0.0014 : -mid * 0.0008);
+    rough *= 0.80 + 0.35 * cl + 0.25 * vein + 0.25 * mid;
+#elif KIND == 15 // potting soil: crumbs, bark bits and white perlite
+    float big = fbm(uv * 14.0, vec2(14.0), 4), mid = vn(uv * 46.0, vec2(46.0)), fine = fbm(uv * 120.0, vec2(120.0), 3);
+    float chip = smoothstep(0.74, 0.80, vn(uv * vec2(38.0, 24.0), vec2(38.0, 24.0))), pearl = smoothstep(0.90, 0.93, vn(uv * 52.0 + 0.5, vec2(52.0)));
+    tint = vec3(0.45 + 0.55 * mid * fine + 0.35 * (big - 0.3));
+    tint = mix(tint, vec3(1.0, 0.80, 0.62) * (0.7 + 0.4 * fine), chip * 0.7);
+    tint = mix(tint, vec3(1.0), pearl);
+    h = big * 0.006 + mid * 0.0045 + fine * 0.0022 + chip * 0.002;
+#elif KIND == 16 // bark: long broken ridges
+    float w = fbm(uv * vec2(4.0, 16.0), vec2(4.0, 16.0), 4), r1 = abs(fbm(uv * vec2(6.0, 40.0) + 0.3, vec2(6.0, 40.0), 4) - 0.5) * 2.0, fine = fbm(uv * vec2(40.0, 160.0), vec2(40.0, 160.0), 3);
+    float crack = 1.0 - smoothstep(0.0, 0.22, r1), ring = smoothstep(0.86, 0.95, vn(uv * vec2(26.0, 3.0), vec2(26.0, 3.0)));
+    tint = vec3(0.70 + 0.5 * (w - 0.3) + 0.35 * (fine - 0.5)) * (1.0 - 0.5 * crack) * (1.0 - 0.25 * ring);
+    h = (1.0 - crack) * 0.0016 + fine * 0.0006 + ring * 0.0006; rough = 1.0;
+#elif KIND == 17 // boucle: curls of yarn piled over one another
+    float n = 40.0, top = 0.0, shade = 0.0; vec2 g = uv * n, c = floor(g);
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) for (int k = 0; k < 2; k++) {
+      vec2 o = mod(c + vec2(i, j), n), t0 = o + float(k) * 211.0;
+      vec2 d = g - c - vec2(i, j) - vec2(h1(t0), h1(t0 + 401.0));
+      d.x *= 0.75 + 0.5 * h1(t0 + 33.0);
+      float r0 = 0.30 + 0.30 * h1(t0 + 77.0), dist = abs(length(d) - r0) / 0.17, lift = 0.45 + 0.55 * h1(t0 + 99.0);
+      float ply = 0.86 + 0.14 * sin(atan(d.y, d.x) * 9.0 + length(d) * 30.0);
+      float hh = sqrt(max(0.0, 1.0 - dist * dist)) * lift * ply;
+      if (hh > top) { top = hh; shade = h1(t0 + 123.0); }
+    }
+    float cl = fbm(uv * 7.0, vec2(7.0), 4), fuzz = vn(uv * 400.0, vec2(400.0));
+    tint = vec3(0.80 + 0.20 * top + 0.08 * (shade - 0.5) + 0.10 * (cl - 0.5) + 0.05 * (fuzz - 0.5));
+    h = top * 0.0019 + cl * 0.002 + fuzz * 0.0003;
+#elif KIND == 18 // rattan: three strands over, three under
+    vec2 g = uv * 12.0, c = floor(g), f = g - c; bool over = mod(c.x + c.y, 2.0) < 0.5;
+    float across = over ? f.y : f.x, len_ = over ? f.x : f.y, k = floor(across * 3.0), a = fract(across * 3.0) - 0.5;
+    float id = h1(vec2(over ? c.y : c.x + 50.0, k)), round_ = sqrt(max(0.0, 1.0 - 4.6 * a * a)), hump = sin(len_ * 3.14159);
+    float fibre = fbm(over ? uv * vec2(12.0, 420.0) : uv.yx * vec2(12.0, 420.0), vec2(12.0, 420.0), 3);
+    float hh = round_ * (0.45 + 0.55 * hump);
+    tint = vec3(0.30 + 0.62 * smoothstep(0.0, 0.55, hh) + 0.20 * (id - 0.5) + 0.22 * (fibre - 0.5)) * mix(vec3(1.0), vec3(1.05, 0.96, 0.82), id);
+    h = hh * 0.0016 + fibre * 0.0001; rough = 1.05 - 0.25 * round_;
+#elif KIND == 19 // metal: brushed, with faint handling marks
+    float hair = fbm(uv * vec2(5.0, 760.0), vec2(5.0, 760.0), 3), cl = fbm(uv * 5.0, vec2(5.0), 5);
+    tint = vec3(0.93 + 0.10 * (hair - 0.5) + 0.05 * (cl - 0.5));
+    h = hair * 0.000022; rough = 0.72 + 0.45 * hair + 0.5 * (cl - 0.35);
+#elif KIND == 20 // sprayed and moulded surfaces: the slightest ripple, uneven gloss
+    float ripple = fbm(uv * 70.0, vec2(70.0), 3), cl = fbm(uv * 4.0, vec2(4.0), 5), mark = 1.0 - smoothstep(0.0, 0.03, abs(fbm(uv * vec2(9.0, 5.0) + 0.4, vec2(9.0, 5.0), 4) - 0.5));
+    h = ripple * 0.00011 + cl * 0.0002; rough = 0.82 + 0.40 * cl + 0.10 * mark;
+#else // leather: pebbled cells with fine creases
     vec2 g = (uv + (fbm(uv * 12.0, vec2(12.0), 3) - 0.5) * 0.02) * 84.0, c = floor(g), f = g - c;
     float a = 9.0, b = 9.0;
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
@@ -158,7 +251,7 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
     tint = vec3(0.80 + 0.10 * cell + 0.20 * (cl - 0.3) - 0.10 * crease);
     h = cell * 0.00022 - crease * 0.00022 + fbm(uv * 200.0, vec2(200.0), 2) * 0.00005;
     rough = 1.18 - 0.22 * cell + 0.3 * (cl - 0.5);
-  }
+#endif
 }
 void main() {
   vec2 uv = gl_FragCoord.xy / res;
@@ -281,12 +374,15 @@ function draw(source, w, h, set) {
   return out;
 }
 
-const KINDS = ['wood', 'planks', 'herringbone', 'plaster', 'tile', 'marble', 'concrete', 'stone', 'brick', 'linen', 'cotton', 'rug', 'leather', 'velvet'];
+/** Each surface is a small program of its own, which starts far sooner than one that holds them all. */
+const sources = new Map();
+const surfaceOf = (kind) => { if (!sources.has(kind)) sources.set(kind, NOISE + `#define KIND ${KINDS.indexOf(kind)}\n` + SURFACES); return sources.get(kind); };
+
+const KINDS = ['wood', 'planks', 'herringbone', 'plaster', 'tile', 'marble', 'concrete', 'stone', 'brick', 'linen', 'cotton', 'rug', 'leather', 'velvet', 'leaf', 'soil', 'bark', 'boucle', 'rattan', 'metal', 'fine'];
 export const canPaint = (kind) => KINDS.includes(kind);
 
 /** layer: 'map' (tint), 'normal' or 'rough' (green channel, 0.5 = the material's own roughness). */
-export const paintSurface = (kind, layer, size, metres) => draw(SURFACES, size, size, (gl, at) => {
-  gl.uniform1i(at('kind'), KINDS.indexOf(kind));
+export const paintSurface = (kind, layer, size, metres) => draw(surfaceOf(kind), size, size, (gl, at) => {
   gl.uniform1i(at('mode'), { map: 0, normal: 1, rough: 2 }[layer]);
   gl.uniform1f(at('metres'), metres);
   const [main, relief] = PHOTO[kind] || [];

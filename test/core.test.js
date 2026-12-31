@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { parseLength, fmt } from '../src/utils/units.js';
 import { parseDimensionsText } from '../src/utils/dimensionParser.js';
-import { closeGaps, detectRooms, keepIndoors, sidesOf } from '../src/geometry/rooms.js';
-import { findConflicts, placeInRoom, snapItem, clearances } from '../src/geometry/fit.js';
+import { closeGaps, detectRooms, keepIndoors, pointInPolygon, sidesOf } from '../src/geometry/rooms.js';
+import { corners, findConflicts, placeInRoom, snapItem, clearances } from '../src/geometry/fit.js';
 import { CATALOG, MODELS, itemParts, newItem, sizeForOption } from '../src/furniture/catalog.js';
 import { normaliseSpec, footprint } from '../src/furniture/parts.js';
 import { buildPartGeometry } from '../src/scene/partMesh.js';
@@ -13,6 +13,7 @@ import { SAMPLE_PLANS } from '../src/data/samplePlans.js';
 import { greyFrom } from '../src/cv/wallDetector.js';
 import { readPlanPixels } from '../src/cv/planReader.js';
 import { placeLabels } from '../src/cv/planLabels.js';
+import { farWall, plainRoom, planFrom, readRoom } from '../src/cv/roomFromPhotos.js';
 import { productItem } from '../src/furniture/products.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 
@@ -236,4 +237,24 @@ test('a plan with openings still has its rooms, and a picture gives doors and wi
   const got = placeLabels({ labels: [{ name: 'Bedroom', x: 0.3, y: 0.5, a: 5.6, b: 7.6 }, { name: 'Kitchen', x: 0.7, y: 0.4 }, { name: 'Living room', x: 0.7, y: 0.6 }] }, state, W, H);
   assert.deepEqual(got.names.map((n) => n.name).sort(), ['Bedroom', 'Kitchen and living room']);
   near(got.factor, 2, 0.12);
+});
+
+test('photos of rooms become a plan at the marked scale', () => {
+  // A 4 x 2.5 m wall seen straight on at 100 px a metre, with a 1.2 m mark on it
+  const quad = [[300, 200], [700, 200], [700, 450], [300, 450]].map(([x, y]) => ({ x, y }));
+  const w = farWall(quad, [{ x: 400, y: 300 }, { x: 520, y: 300 }], 1.2, 1000, 750);
+  near(w.width, 4, 0.01); near(w.height, 2.5, 0.01); near(w.distance, 7.2, 0.01);
+  const answer = { name: 'Living', outline: [[0, 0], [420, 4], [420, 510], [0, 510]], height: 250, floor: 'walnut', wallColor: '#eeeeee', guessed: ['x'],
+    openings: [{ kind: 'window', side: 0, from: 110, width: 180, height: 130, sill: 90 }, { kind: 'door', side: 2, from: 40, width: 82, height: 203 }],
+    furniture: [{ model: 'sofa', x: 210, y: 470, rot: 180, width: 218, depth: 94, height: 84, color: '#8d8f8c' }, { model: 'nonsense' }] };
+  const plan = planFrom([readRoom(answer), readRoom({ ...answer, name: 'Bedroom', furniture: [] })]);
+  const rooms = detectRooms(plan.walls);
+  assert.equal(rooms.length, 2);
+  for (const r of rooms) { near(r.width, 4.2, 0.02); near(r.depth, 5.1, 0.02); }
+  assert.equal(plan.windows.length, 2);
+  assert.equal(plan.doors.length, 3); // two of their own and one between
+  assert.equal(plan.furniture.length, 1);
+  assert.ok(corners(plan.furniture[0], -0.01).every((p) => pointInPolygon(p.x, p.y, rooms.find((r) => pointInPolygon(plan.furniture[0].x, plan.furniture[0].y, r.poly)).poly)));
+  assert.equal(detectRooms(planFrom([plainRoom(w, 'Room')]).walls).length, 1);
+  assert.throws(() => readRoom({ outline: [[0, 0]] }));
 });

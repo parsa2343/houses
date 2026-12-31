@@ -64,7 +64,7 @@ export function initPlanPanel(store, app) {
     const setting = (patch) => { store.pushHistory(); Object.assign(st, patch); store.emit('geometry'); };
     root.replaceChildren(...[
       h('section', { class: 'sec' }, h('h3', {}, 'Start from'),
-        h('div', { class: 'actions' }, pick('Upload a floor plan', (f) => loadPlan(f[0]), false, 'primary'), btn('Empty room', () => app.newRoom())),
+        h('div', { class: 'actions' }, pick('Upload a floor plan', (f) => loadPlan(f[0]), false, 'primary'), btn('Use room photos', () => app.roomPhotos()), btn('Empty room', () => app.newRoom())),
         field('Sample homes', h('select', { onchange: (e) => { const p = SAMPLE_PLANS[e.target.value]; if (p) app.loadPlan(p); } }, h('option', { value: '' }, 'Choose…'), Object.entries(SAMPLE_PLANS).map(([k, p]) => h('option', { value: k }, p.label))))),
       bp.image && h('section', { class: 'sec' }, h('h3', {}, 'Plan picture'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: bp.visible, onchange: (e) => { bp.visible = e.target.checked; app.drawPlan(); } }), `Show ${bp.name}`),
@@ -88,10 +88,10 @@ export function initPlanPanel(store, app) {
           field('Floor colour', h('input', { type: 'color', value: st.floorColor || FLOORS[st.floorStyle]?.color || '#cda57a', onchange: (e) => setting({ floorColor: e.target.value }) }))),
         (st.wallColor || st.floorColor) && btn('Reset colours', () => setting({ wallColor: null, floorColor: null }), 'small'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.showCeiling, onchange: (e) => setting({ showCeiling: e.target.checked }) }), 'Ceiling when walking')),
-      h('section', { class: 'sec' }, h('h3', {}, 'Your own rooms'),
+      h('section', { class: 'sec' }, h('h3', {}, 'Match your colours'),
         h('p', { class: 'note' }, 'Photos of your rooms set the wall, floor and light tones. They stay in this browser.'),
         rp.thumbs.length ? h('div', { class: 'photo-strip' }, rp.thumbs.map((t) => h('img', { src: t, alt: 'Room photo' }))) : null,
-        h('div', { class: 'actions' }, pick('Room photos', async (files) => {
+        h('div', { class: 'actions' }, pick('Photos for colours', async (files) => {
           const imgs = await Promise.all(files.slice(0, 8).map(async (f) => loadImage(await readFile(f))));
           const x = analyzeRoomPhotos(imgs);
           if (!x) return;

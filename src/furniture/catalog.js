@@ -3,6 +3,7 @@
  * wider sofa gains cushion width, not fatter legs. See parts.js for the part format.
  */
 
+import { PLANTS, plant } from './plants.js';
 import { box, cyl, tube } from './parts.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -743,43 +744,6 @@ const rug = (w, d, h, o) => {
   return [box('main', -w / 2, w / 2, 0, h, -d / 2, d / 2, { r: Math.min(0.004, h * 0.4) })];
 };
 
-function plant(w, d, h, o) {
-  const r = rnd(o.kind.length * 77 + 5);
-  const ph = Math.min(0.34, h * 0.28);
-  const pr = Math.min(0.17, w * 0.32);
-  const P = [{ s: 'lathe', m: 'pot', p: [0, 0, 0], pts: [[0, 0], [pr * 0.74, 0], [pr, ph], [pr * 0.93, ph], [pr * 0.9, ph * 0.9], [0, ph * 0.9]] }, cyl('soil', 0, 0, ph * 0.86, ph * 0.91, pr * 1.76)];
-  if (o.kind === 'snake') {
-    for (const i of range(15)) {
-      const a = r() * 6.28;
-      const q = r() * pr * 0.6;
-      const H = (h - ph) * (0.55 + 0.45 * r()) * (i ? 1 : 1 / 0.8);
-      const L = Math.min(H, h - ph * 0.85);
-      const lean = 0.1 + r() * 0.16;
-      P.push({ s: 'ext', m: 'leaf', p: [Math.cos(a) * q, ph * 0.85, Math.sin(a) * q], t: 0.006, r: 0.002, smooth: true, rot: [Math.sin(a) * lean * 57, (a * 57.3) % 180, -Math.cos(a) * lean * 57], pts: [[-0.018, 0], [-0.03, L * 0.5], [-0.012, L * 0.9], [0, L], [0.012, L * 0.9], [0.03, L * 0.5], [0.018, 0]] });
-    }
-    return P;
-  }
-  if (o.kind === 'olive') P.push(tube('trunk', [[0, ph * 0.8, 0], [0.02, h * 0.45, 0.01], [-0.01, h * 0.72, 0]], 0.014));
-  else for (const i of range(3)) { const a = (i / 3) * 6.28; P.push(tube('trunk', [[Math.cos(a) * 0.03, ph * 0.8, Math.sin(a) * 0.03], [Math.cos(a) * w * 0.1, h * 0.55, Math.sin(a) * d * 0.1], [Math.cos(a) * w * 0.17, h * 0.86, Math.sin(a) * d * 0.17]], 0.009)); }
-  const n = o.kind === 'olive' ? 190 : 46;
-  for (const i of range(n)) {
-    const a = i * 2.4;
-    const t = o.kind === 'olive' ? Math.acos(1 - (2 * (i + 0.5)) / n) : 0;
-    const lw = o.kind === 'olive' ? 0.02 : 0.1 + r() * 0.06;
-    const ll = o.kind === 'olive' ? 0.075 : lw * 1.55;
-    if (o.kind === 'olive') {
-      const cy = h - (h - ph) * 0.3;
-      const k = 0.55 + r() * 0.35;
-      P.push({ s: 'sph', m: 'leaf', p: [Math.sin(t) * Math.cos(a) * (w / 2) * k, cy + Math.cos(t) * (h - cy) * k, Math.sin(t) * Math.sin(a) * (d / 2) * k], d: [lw, 0.004, ll], rot: [r() * 90 - 45, r() * 180, r() * 60 - 30] });
-    } else {
-      const y = lerp(h * 0.42, h * 0.95, i / n);
-      const q = 0.2 + 0.62 * Math.sin(Math.PI * lerp(0.3, 0.86, i / n)) * (0.6 + r() * 0.4);
-      P.push({ s: 'sph', m: 'leaf', p: [Math.cos(a) * (w / 2) * q, y, Math.sin(a) * (d / 2) * q], d: [ll, 0.006, lw], rot: [0, (-a * 57.3) % 360, 28 - r() * 50] });
-    }
-  }
-  return P;
-}
-
 const mirrorPiece = (w, d, h, o) => {
   if (o.shape === 'round') return [{ s: 'cyl', m: 'frame', p: [0, h / 2, -0.001], d: [w, d - 0.002, h], rot: [90, 0, 0], r: 0.004 }, { s: 'cyl', m: 'mirror', p: [0, h / 2, d / 2 - 0.004], d: [w - 0.03, 0.008, h - 0.03], rot: [90, 0, 0] }];
   if (o.shape === 'arch') {
@@ -915,7 +879,7 @@ export const CATALOG = [
   M('pendant', 'Lights and screens', 'Pendant light', [50, 50, 90], pendant, { shade: S('rattan', '#c9a670', 'Shade'), bulb: S('light', '#fff0d2', 'Bulb'), metal: S('metal', BLACK, 'Cord') }, { cat: 'ceiling', place: 'centre', options: { style: { label: 'Style', values: { woven: 'Woven', dome: 'Dome', globe: 'Globe' } } }, set: { style: 'woven' } }),
 
   M('rug', 'Decor', 'Area rug', [240, 170, 1.2], rug, { main: S('rug', '#cfc3ae', 'Pile'), border: S('rug', '#8a7a66', 'Border') }, { cat: 'rug', place: 'centre', options: { border: YES('Border'), shape: { label: 'Shape', values: { rect: 'Rectangle', round: 'Round' } } }, set: { border: 'yes', shape: 'rect' } }),
-  M('plant', 'Decor', 'Potted plant', [75, 75, 160], plant, { leaf: S('foliage', '#4c6b41', 'Leaves'), trunk: S('wood', '#6b5338', 'Stem'), pot: S('ceramic', '#d8d2c6', 'Pot'), soil: S('stone', '#3a2d22', 'Soil') }, { options: { kind: { label: 'Plant', values: { fiddle: 'Fiddle leaf', olive: 'Olive tree', snake: 'Snake plant' } } }, set: { kind: 'fiddle' } }),
+  M('plant', 'Decor', 'Potted plant', [75, 75, 160], plant, { leaf: S('leaf', '#4c6b41', 'Leaves'), stem: S('foliage', '#6f8a4c', 'Leaf stalks'), trunk: S('bark', '#7a6248', 'Stem'), pot: S('ceramic', '#d8d2c6', 'Pot'), soil: S('soil', '#4a392c', 'Soil') }, { options: { kind: { label: 'Plant', values: PLANTS } }, set: { kind: 'fiddle' } }),
   M('mirror', 'Decor', 'Mirror', [70, 3, 170], mirrorPiece, { frame: S('metal', BLACK, 'Frame'), mirror: S('mirror', '#e8edf0', 'Mirror') }, { cat: 'wall', elev: 5, options: { shape: { label: 'Shape', values: { arch: 'Arched', rect: 'Rectangle', round: 'Round' } } }, set: { shape: 'arch' } }),
   M('picture', 'Decor', 'Framed art', [70, 3, 100], picture, { frame: S('wood', OAK, 'Frame'), mount: S('painted', '#faf8f3', 'Mount'), art: S('art', '#c46a4a', 'Art') }, { cat: 'wall', elev: 110 }),
   M('curtains', 'Decor', 'Curtains', [220, 14, 240], curtains, { main: S('linen', '#e8e1d5', 'Fabric'), metal: S('metal', BLACK, 'Rod') }, { cat: 'wall' }),

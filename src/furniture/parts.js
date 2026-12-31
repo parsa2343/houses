@@ -15,14 +15,18 @@
  *        (a,b) centre and w x h size across it. Axis y: a=x b=z; axis x: a=z b=y; axis z: a=x b=y.
  *   pillow{d:[w,h,d], pinch}       stuffed cushion, thin along its shortest side, with a seam and pointed corners
  *   box also takes bulge 0..1: every face swells like upholstery, within the same overall size
+ *   leaf {p: base, to: tip, w, up, arch, fold, shape, tone}   curved blade with veins (see leaf.js); arch bows it, fold
+ *        creases it along the midrib, up is the side that faces the light
  */
 
-export const SHAPES = ['box', 'cyl', 'sph', 'tor', 'tube', 'ext', 'lathe', 'loft', 'pillow'];
+import { LEAF_SHAPES, leafPoints } from './leaf.js';
+
+export const SHAPES = ['box', 'cyl', 'sph', 'tor', 'tube', 'ext', 'lathe', 'loft', 'pillow', 'leaf'];
 
 export const MATERIALS = {
   linen: 'Linen', boucle: 'Bouclé', velvet: 'Velvet', leather: 'Leather', cotton: 'Cotton', wood: 'Wood',
   painted: 'Painted', gloss: 'High gloss', metal: 'Metal', plastic: 'Plastic', marble: 'Marble', stone: 'Stone',
-  ceramic: 'Ceramic', glass: 'Glass', mirror: 'Mirror', rattan: 'Rattan', rug: 'Woven pile', foliage: 'Foliage',
+  ceramic: 'Ceramic', glass: 'Glass', mirror: 'Mirror', rattan: 'Rattan', rug: 'Woven pile', foliage: 'Stalk', leaf: 'Leaf', bark: 'Bark', soil: 'Soil',
   light: 'Light', screen: 'Screen', art: 'Art',
 };
 
@@ -76,6 +80,7 @@ export const loftPoint = (axis, t, a, b) => (axis === 'x' ? [t, b, a] : axis ===
 export function partPoints(p) {
   const o = p.p || [0, 0, 0];
   const place = (q) => { const r = rotatePoint(q, p.rot); return [r[0] + o[0], r[1] + o[1], r[2] + o[2]]; };
+  if (p.s === 'leaf') return leafPoints(p);
   if (p.s === 'tube') {
     return p.pts.flatMap(([x, y, z]) => [[x - p.rad, y - p.rad, z - p.rad], [x + p.rad, y + p.rad, z + p.rad]]).map(place);
   }
@@ -164,6 +169,17 @@ export function normaliseSpec(raw) {
       if (o.secs.length < 2 || o.secs.at(-1)[0] - o.secs[0][0] < 1e-4) continue;
       o.end = num(q.end, 0, 60, 0) * cm;
       if (q.smooth === false) o.smooth = false;
+    } else if (q.s === 'leaf') {
+      o.to = vec(q.to, 3, -600, 600, 0).map((v) => v * cm);
+      if (Math.hypot(...o.to.map((v, i) => v - o.p[i])) < 0.005) continue;
+      delete o.rot;
+      o.w = num(q.w, 0.2, 200, 6) * cm;
+      o.up = vec(q.up || [0, 1, 0], 3, -1, 1, 0);
+      o.arch = num(q.arch, -0.6, 0.6, 0.1);
+      o.fold = num(q.fold, 0, 1, 0.18);
+      o.shape = LEAF_SHAPES.includes(q.shape) ? q.shape : 'oval';
+      o.tone = Math.round(num(q.tone, 0, 3, parts.length % 4));
+      if (q.torn) o.torn = true;
     } else {
       o.d = vec(q.d, 3, 0.1, 1000, 1).map((v) => v * cm);
       if (q.r !== undefined) o.r = num(q.r, 0, 100, 0.4) * cm;
@@ -178,7 +194,7 @@ export function normaliseSpec(raw) {
   if (!parts.length) throw new Error('None of the parts could be read.');
   // Wall-hung pieces are often described at their mounting height: bring them down to y = 0.
   const low = partsBounds(parts).minY;
-  if (low > 0.3) for (const q of parts) q.p[1] -= low;
+  if (low > 0.3) for (const q of parts) { q.p[1] -= low; if (q.to) q.to[1] -= low; }
   const b = partsBounds(parts);
   const natural = { width: b.maxX - b.minX, depth: b.maxZ - b.minZ, height: b.maxY - b.minY };
   const size = (k, short) => {

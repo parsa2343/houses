@@ -12,6 +12,7 @@ import { $, h, isNarrow, loadImage, readFile, toast } from './ui/dom.js';
 import { initLibrary } from './ui/library.js';
 import { initInspector } from './ui/inspector.js';
 import { initPlanPanel } from './ui/planPanel.js';
+import { initRoomPhotos } from './ui/roomPhotos.js';
 import { degrees, initTurnHandle, turnControls } from './ui/rotate.js';
 import { initSheet } from './ui/sheet.js';
 import { initDragIn } from './ui/dragIn.js';
@@ -132,6 +133,8 @@ const app = {
     $('swap-note').hidden = false;
     $('swap-note').replaceChildren(`Choose what replaces ${f.name}. `, h('button', { type: 'button', class: 'btn small', onclick: endSwap }, 'Cancel'));
   },
+  roomPhotos: () => roomPhotos.open(),
+  openRooms(data) { app.loadPlan(data); plan.render(); if (state.mode === '2d') setView('room'); },
   async newRoom() {
     const u = state.settings.units;
     const r = await ask('Empty room', [['Width', fmt(4.2, u)], ['Depth', fmt(3.6, u)]], 'Create room', 'Measure from wall face to wall face.');
@@ -230,6 +233,7 @@ const library = initLibrary(store, { add, draggable, openCustom: (q) => { custom
 const custom = initCustom(store, { add });
 const inspector = initInspector(store, app);
 const plan = initPlanPanel(store, app);
+const roomPhotos = initRoomPhotos(store, app);
 
 // ------------------------------------------------------------------ dialogs
 

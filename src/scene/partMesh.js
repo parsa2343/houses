@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { leafMesh } from '../furniture/leaf.js';
 import { loftPoint } from '../furniture/parts.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -354,7 +355,19 @@ const plain = (g) => {
   return out;
 };
 
+/** Leaves carry coordinates into the leaf picture instead of metres. */
+function leafGeometry(p) {
+  const { pos, uv, idx } = leafMesh(p);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return plain(g);
+}
+
 export function partGeometry(p) {
+  if (p.s === 'leaf') return leafGeometry(p);
   let g;
   if (p.s === 'box') g = metricUV(boxGeometry(p.d, p.r, p.puff, p.bulge), p.d.indexOf(Math.max(...p.d)));
   else if (p.s === 'cyl') g = cylGeometry(p.d, p.taper, p.r);
@@ -391,9 +404,17 @@ export function partGeometry(p) {
 export function buildPartGeometry(parts, { width, depth, height }) {
   const bySlot = new Map();
   const bounds = new THREE.Box3();
+  let n = 0;
   for (const p of parts) {
     const g = partGeometry(p);
     if (!g) continue;
+    n++;
+    if (p.s !== 'leaf') {
+      // Every part is cut from its own piece of wood or cloth, so no two show the same grain
+      const { uv } = g.attributes;
+      const [u, v] = [(n * 0.7548) % 1, (n * 0.5698) % 1].map((k) => k * 4);
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) + u, uv.getY(i) + v);
+    }
     if (!p.over) { g.computeBoundingBox(); bounds.union(g.boundingBox); }
     if (!bySlot.has(p.m)) bySlot.set(p.m, []);
     bySlot.get(p.m).push(g);

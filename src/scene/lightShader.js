@@ -192,6 +192,9 @@ const MAP = `
   float broad = dust(TILE_UV * 0.37) * 0.6 + dust(TILE_UV * 1.1 + 5.0) * 0.4;
 #endif
 ${read('map_fragment', 'map', 'vMapUv')}
+#ifdef LEAF
+  if (!gl_FrontFacing) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))), 0.35) * 1.25; // the underside is paler and duller
+#endif
 #if defined(TILED)
   diffuseColor.rgb *= 0.93 + 0.14 * broad; // no large surface is one even tone
 #endif`;
@@ -219,12 +222,23 @@ function patch(shader) {
             // Relief leans the light the way the air around it does
             if (dot(vViewPosition, vViewPosition) < 16.0) { vec3 plain, lean = bakedLight(atWorld, n1, n0, plain); arriving *= clamp((lean + 0.02) / (plain + 0.02), 0.55, 1.6); }
           #endif
-        } else { vec3 plain; arriving = bakedLight(atWorld, n1, n0, plain) * contact(atWorld, n0); }
+        } else {
+          vec3 plain; arriving = bakedLight(atWorld, n1, n0, plain) * contact(atWorld, n0);
+          #ifdef LEAF
+            // Leaves are thin: light on the far side comes through, yellower
+            arriving += bakedLight(atWorld, -n1, -n0, plain) * vec3(0.30, 0.36, 0.10);
+          #endif
+        }
         #if defined(RE_IndirectDiffuse)
           irradiance = mix(irradiance, arriving, baked);
         #endif
       }`)
     .replace('#include <lights_fragment_maps>', REFLECT)
+    .replace('#include <opaque_fragment>', `#ifdef CLOTH
+      // Loose fibres catch the light where cloth turns away from you
+      outgoingLight += (reflectedLight.indirectDiffuse + reflectedLight.directDiffuse * 0.5) * 0.55 * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5);
+      #endif
+#include <opaque_fragment>`)
     .replace('#include <opaque_fragment>', 'if (beamOn > 0.0) outgoingLight += sunShafts(cameraPosition, atWorld);\n#include <opaque_fragment>');
 }
 

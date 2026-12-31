@@ -1,0 +1,29 @@
+{
+ "id": "mobilia-esko-rug",
+ "name": "Esko rug, 152x244 cm (5x8 ft)",
+ "brand": "Mobilia",
+ "price": "CA$329.00",
+ "checked": "2026-12-31",
+ "url": "https://mobilia.ca/en-ca/products/esko-864164185",
+ "description": "Power-loomed rug with art deco arches and fans in black, grey and marbled white",
+ "group": "Rugs",
+ "style": "Art deco",
+ "category": "rug",
+ "place": "centre",
+ "width": 152.4,
+ "depth": 243.8,
+ "height": 0.9,
+ "elevation": 0,
+ "listed": "5' x 8' (1.5 x 2.4 m). Thickness estimated",
+ "materials": {
+  "pile": {
+   "kind": "rug",
+   "color": "#a9a5a1",
+   "label": "Pile",
+   "picture": true
+  }
+ },
+ "parts": [
+  {"s": "box", "m": "pile", "p": [0, 0.45, 0], "d": [152.4, 0.9, 243.8], "r": 0.41}
+ ]
+}

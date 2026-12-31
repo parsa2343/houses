@@ -1,0 +1,38 @@
+{
+ "id": "leons-praline-storage-ottoman",
+ "name": "Praline storage ottoman, grey",
+ "brand": "Leon's",
+ "price": "CA$99.00",
+ "checked": "2026-12-31",
+ "url": "https://www.leons.ca/products/praline-storage-ottoman-grey",
+ "description": "Round pouf shaped like three stacked cushions; the top lifts off for storage",
+ "group": "Chairs",
+ "style": "Modern",
+ "category": "solid",
+ "place": "centre",
+ "width": 44,
+ "depth": 44,
+ "height": 47,
+ "elevation": 0,
+ "listed": "17.5\" (44 cm) W, 18.5\" (47 cm) H, 17.5\" (44 cm) D. Sale price, regular CA$179.00",
+ "materials": {
+  "f": {
+   "kind": "boucle",
+   "color": "#a09b96",
+   "label": "Textured fabric"
+  },
+  "s": {
+   "kind": "boucle",
+   "color": "#5f5b57",
+   "label": "Seam"
+  }
+ },
+ "parts": [
+  {"s": "lathe", "m": "f", "p": [0, 0, 0], "pts": [[0, 0.0], [15.6, 0.0], [19.2, 1.1], [21.3, 3.8], [22, 7.95], [21.3, 12.1], [19.2, 14.8], [15.6, 15.9], [0, 15.9]], "smooth": true},
+  {"s": "lathe", "m": "f", "p": [0, 0, 0], "pts": [[0, 15.55], [15.6, 15.55], [19.2, 16.65], [21.3, 19.35], [22, 23.5], [21.3, 27.65], [19.2, 30.35], [15.6, 31.45], [0, 31.45]], "smooth": true},
+  {"s": "lathe", "m": "f", "p": [0, 0, 0], "pts": [[0, 31.1], [15.6, 31.1], [19.2, 32.2], [21.3, 34.9], [22, 39.05], [21.3, 43.2], [19.2, 45.9], [15, 46.95], [0, 47.0]], "smooth": true},
+  {"s": "tor", "m": "s", "p": [0, 15.7, 0], "d": [35.5, 1.1, 35.5]},
+  {"s": "tor", "m": "s", "p": [0, 31.25, 0], "d": [35.5, 1.1, 35.5]},
+  {"s": "tor", "m": "s", "p": [0, 46.2, 0], "d": [33.4, 0.35, 33.4]}
+ ]
+}

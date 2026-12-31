@@ -190,8 +190,9 @@ test('every shop product has a price, a store link, a photo and a model at its l
   for (const id of ids) {
     const raw = JSON.parse(readFileSync(new URL(`${id}.json`, dir), 'utf8'));
     assert.equal(raw.id, id);
-    for (const k of ['name', 'brand', 'price', 'url', 'group', 'checked']) assert.ok(raw[k], `${id} ${k}`);
+    for (const k of ['name', 'brand', 'price', 'url', 'group', 'style', 'checked']) assert.ok(raw[k], `${id} ${k}`);
     assert.match(raw.url, /^https:\/\//, id);
+    assert.ok(['Mid-century', 'Scandinavian', 'Japandi', 'Modern', 'Art deco', 'Industrial', 'Bohemian', 'Coastal', 'Farmhouse', 'Traditional', 'Retro'].includes(raw.style), `${id} ${raw.style}`);
     assert.match(raw.price, /^(CA|US)\$[\d,]+(\.\d\d)?$/, `${id} ${raw.price}`);
     assert.ok(existsSync(new URL(`${id}.webp`, dir)), `${id} photo`);
     if (Object.values(raw.materials).some((m) => m.picture)) assert.ok(existsSync(new URL(`${id}-top.webp`, dir)), `${id} picture`);

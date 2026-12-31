@@ -1,0 +1,29 @@
+{
+ "id": "ruggable-absida-rainbow-rug",
+ "name": "Absida Rainbow washable rug, 183x274 cm (6x9 ft)",
+ "brand": "Ruggable",
+ "price": "CA$427.50",
+ "checked": "2026-12-31",
+ "url": "https://ruggable.com/en-CA/products/absida-rainbow-rug",
+ "description": "Flatwoven machine-washable rug with mirrored 70s rainbow arches, sold with pad",
+ "group": "Rugs",
+ "style": "Retro",
+ "category": "rug",
+ "place": "centre",
+ "width": 182.9,
+ "depth": 274.3,
+ "height": 0.6,
+ "elevation": 0,
+ "listed": "6' x 9' (182.9 x 274.3 cm), rug and pad system. Sale price, regular CA$570.00. Thickness with pad estimated",
+ "materials": {
+  "pile": {
+   "kind": "rug",
+   "color": "#c9b49b",
+   "label": "Pile",
+   "picture": true
+  }
+ },
+ "parts": [
+  {"s": "box", "m": "pile", "p": [0, 0.3, 0], "d": [182.9, 0.6, 274.3], "r": 0.27}
+ ]
+}

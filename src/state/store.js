@@ -473,7 +473,7 @@ export class Store {
     Object.assign(this.state, data.levels?.length ? pickLevel(this.state.levels[this.state.level]) : this.readLevel(data));
     this.state.focusRoom = data.focusRoom ?? null;
     {
-      this.state.settings = { ...this.state.settings, outside: null, look: null, saved: null, ...data.settings };
+      this.state.settings = { ...this.state.settings, outside: null, look: null, saved: null, crown: false, recessed: false, ...data.settings };
     }
     if (!keepBlueprint) {
       this.state.blueprint = {

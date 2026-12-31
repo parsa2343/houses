@@ -822,6 +822,8 @@ const M = (id, group, name, dims, fn, slots, { cat = 'solid', options = {}, set 
 const BED_SIZES = { 'Twin (39 × 75 in)': [107, 203], 'Full (54 × 75 in)': [145, 203], 'Queen (60 × 80 in)': [160, 215], 'King (76 × 80 in)': [201, 215], '140 × 200 cm': [148, 212], '160 × 200 cm': [168, 212], '180 × 200 cm': [188, 212] };
 const TV_SIZES = Object.fromEntries([43, 50, 55, 65, 75, 85].map((i) => [`${i} in screen`, [+(i * 2.54 * 0.8716 + 1).toFixed(1), null, +(i * 2.54 * 0.4903 + 1.5).toFixed(1)]]));
 
+const FIRE = (color) => ({ main: S('painted', color, 'Mantel'), hearth: S('marble', '#e9e7e3', 'Hearth'), frame: S('metal', '#1d1e20', 'Surround'), dark: S('plastic', '#0e0f10', 'Vents'), logs: S('bark', '#5a4334', 'Logs'), flame: S('light', '#ff9a3c', 'Flames'), glass: S('glass', '#20242a', 'Glass') });
+
 export const CATALOG = [
   M('sofa', 'Sofas', 'Track-arm sofa', [218, 94, 84], sofa, sofaSlots('linen', '#b7ada0'), { options: SOFA_OPTS, set: { arms: 'track', back: 'cushion', seats: '3', legs: 'tapered', pillows: 'yes' } }),
   M('sofa-mid', 'Sofas', 'Mid-century sofa', [205, 85, 80], sofa, sofaSlots('velvet', '#4d6a63', '#c8a15f'), { options: SOFA_OPTS, set: { arms: 'slope', back: 'cushion', seats: '2', legs: 'tapered', pillows: 'no' } }),
@@ -928,6 +930,9 @@ export const CATALOG = [
   M('picture', 'Decor', 'Framed art', [70, 3, 100], picture, { frame: S('wood', OAK, 'Frame'), mount: S('painted', '#faf8f3', 'Mount'), art: S('art', '#c46a4a', 'Art') }, { cat: 'wall', elev: 110 }),
   M('curtains', 'Decor', 'Curtains', [220, 14, 240], curtains, { main: S('linen', '#e8e1d5', 'Fabric'), metal: S('metal', BLACK, 'Rod') }, { cat: 'wall' }),
   M('piano', 'Decor', 'Upright piano', [148, 58, 121], piano, { main: S('gloss', '#17171a', 'Case'), keys: S('gloss', '#f8f6ef', 'White keys'), black: S('gloss', '#121212', 'Black keys'), brass: S('metal', BRASS, 'Pedals') }),
+  M('fireplace', 'Decor', 'Fireplace with mantel', [150, 42, 122], fx.fireplace, FIRE('#f4f3ef'), { set: { warmth: 1900 } }),
+  M('corner-fireplace', 'Decor', 'Corner fireplace', [128, 128, 122], fx.cornerFireplace, FIRE('#f4f3ef'), { set: { warmth: 1900 } }),
+  M('heat-pump', 'Decor', 'Wall heat pump', [84, 22, 29], fx.heatPump, { main: S('plastic', '#f5f5f3', 'Body'), dark: S('plastic', '#3a3c3e', 'Vents') }, { cat: 'wall', elev: 208 }),
   M('radiator', 'Decor', 'Radiator', [100, 11, 60], radiator, { main: S('painted', '#f4f3ef', 'Body') }),
   M('treadmill', 'Decor', 'Treadmill', [84, 178, 140], treadmill, { main: S('plastic', '#34373b', 'Body'), dark: S('plastic', '#17181a', 'Belt'), metal: S('metal', '#8f9395', 'Frame') }, { place: 'centre' }),
   M('dog-bed', 'Decor', 'Pet bed', [80, 65, 18], dogBed, { main: S('boucle', '#b9a88f', 'Bolster'), seat: S('cotton', '#efe9dd', 'Cushion') }),

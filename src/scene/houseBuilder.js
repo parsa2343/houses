@@ -240,6 +240,12 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
       ceiling.name = 'Ceiling';
       ceiling.castShadow = true;
       ceilingGroup.add(ceiling);
+      if (settings.crown && r.poly) {
+        const crown = new THREE.Mesh(crownGeometry(r.poly, maxWallH), mats.baseboardMat);
+        crown.name = 'Baseboard'; // lit like one: too narrow for a place in the light map
+        crown.receiveShadow = true;
+        ceilingGroup.add(crown);
+      }
     }
     ceilingGroup.visible = settings.showCeiling;
   }
@@ -415,6 +421,30 @@ function ridges(lines, z) {
   return g;
 }
 
+/** Moulding where the walls of a room meet its ceiling, mitred at the corners. */
+function crownGeometry(poly, top) {
+  const PROFILE = [[0, -0.095], [0.012, -0.095], [0.014, -0.078], [0.022, -0.062], [0.04, -0.036], [0.06, -0.022], [0.066, -0.014], [0.068, 0]];
+  const n = poly.length;
+  let area = 0;
+  poly.forEach((p, i) => { const q = poly[(i + 1) % n]; area += p.x * q.y - q.x * p.y; });
+  const s = Math.sign(area) || 1;
+  // At each corner, how far a point one metre off both walls lies from it
+  const inward = (a, b) => { const l = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(-(b.y - a.y) / l) * s, ((b.x - a.x) / l) * s]; };
+  const mitre = poly.map((p, i) => { const [u, v] = [inward(poly[(i + n - 1) % n], p), inward(p, poly[(i + 1) % n])]; const k = 1 + u[0] * v[0] + u[1] * v[1]; return k < 0.15 ? v : [(u[0] + v[0]) / k, (u[1] + v[1]) / k]; });
+  const pos = [];
+  const at = (i, [o, y]) => [poly[i].x + mitre[i][0] * o, top + y, poly[i].y + mitre[i][1] * o];
+  for (let i = 0; i < n; i++) for (let k = 0; k + 1 < PROFILE.length; k++) {
+    const j = (i + 1) % n;
+    const [a, b, c, d] = [at(i, PROFILE[k]), at(j, PROFILE[k]), at(j, PROFILE[k + 1]), at(i, PROFILE[k + 1])];
+    pos.push(...(s > 0 ? [a, b, c, a, c, d] : [a, c, b, a, d, c]).flat());
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.computeVertexNormals();
+  return g;
+}
+
 function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thick, doorData, mats) {
   const width = u2 - u1;
   const height = yTop;
@@ -437,7 +467,7 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
   rightJamb.position.set(width / 2 - jambW / 2, height / 2, 0);
   const topJamb = new THREE.Mesh(new THREE.BoxGeometry(width, jambW, jambDepth), mats.doorFrameMat);
   topJamb.position.set(0, height - jambW / 2, 0);
-  doorRoot.add(leftJamb, rightJamb, topJamb);
+  if (style !== 'passage' || width < 1.5) doorRoot.add(leftJamb, rightJamb, topJamb); // an open plan has no frame
 
   const innerW = Math.max(0.3, width - jambW * 2);
   const leafH = Math.max(0.5, height - jambW - 0.015);

@@ -14,13 +14,14 @@ import { installLightShader, light, lightSet, MAX_PANES, stashLight, wearLight }
 import { RayTracer, tracerSet } from './rayTracer.js';
 import { paintSky } from './shaderPaint.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { windowGlass, buildHouse3D, roomMeta } from './houseBuilder.js';
 import { buildFurniture, placeFurniture, furnitureColliders } from './furnitureBuilder.js';
 import { repaintSurfaces, setLampLevel, slotMaterial } from './materials.js';
 import { isIndoors, pointInPolygon, roomAt, roomNames, sidesOf } from '../geometry/rooms.js';
 import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
-import { WARMTH, isLamp, isLit, lampColor, warmthOf } from '../furniture/warmth.js';
+import { WARMTH, isFire, isLamp, isLit, lampColor, warmthOf } from '../furniture/warmth.js';
 import { loadLight, saveLight } from '../platform.js';
 import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
@@ -33,6 +34,17 @@ import { quality } from '../utils/quality.js';
 const STUB = 0.1;
 const BLACK = new THREE.Color(0, 0, 0);
 const discGeometry = new THREE.CylinderGeometry(0.17, 0.15, 0.055, 40);
+/** Small round lights set into the ceiling of a room, in even rows. */
+function spotsIn({ room, x, z }) {
+  const { minX, maxX, minY, maxY } = room.bounds;
+  const [nx, nz] = [maxX - minX, maxY - minY].map((v) => Math.max(1, Math.min(6, Math.round(v / 1.5))));
+  const list = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const [px, pz] = [minX + ((i + 0.5) * (maxX - minX)) / nx, minY + ((j + 0.5) * (maxY - minY)) / nz];
+    if (pointInPolygon(px, pz, room.poly)) list.push(new THREE.CylinderGeometry(0.052, 0.052, 0.012, 24).translate(px - x, 0.026, pz - z));
+  }
+  return list.length ? mergeGeometries(list) : discGeometry.clone();
+}
 const SVG = 'http://www.w3.org/2000/svg';
 
 /** Where a piece belongs: standing on the floor, on top of something, on a wall or from the ceiling. */
@@ -544,14 +556,14 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** Every room has a ceiling light. It comes on by itself in the evening only where there is no lamp. */
   ceilingLights() {
-    const lit = new Set(this.store.state.furniture.filter(isLamp).map((f) => roomAt(this.rooms, f.x, f.y)?.id));
+    const lit = new Set(this.store.state.furniture.filter((f) => isLamp(f) && !isFire(f)).map((f) => roomAt(this.rooms, f.x, f.y)?.id));
     const hung = this.store.state.furniture.filter((f) => f.model === 'pendant' || (f.lamp && f.category === 'ceiling'));
     return this.rooms.map((r) => {
       let { x } = r.center;
       const z = r.center.y;
       // Beside a pendant that hangs in the middle, not through it
       if (hung.some((f) => Math.hypot(f.x - x, f.y - z) < 0.6)) x = [x + 0.9, x - 0.9].find((q) => pointInPolygon(q, z, r.poly)) ?? x;
-      return { room: r, x, z, on: roomMeta(this.store.state, r)?.light ?? (lit.has(r.id) ? false : undefined) };
+      return { room: r, x, z, on: roomMeta(this.store.state, r)?.light ?? (lit.has(r.id) && !this.store.state.settings.recessed ? false : undefined) };
     });
   }
 
@@ -562,10 +574,10 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     for (const m of this.discs || []) m.parent?.remove(m);
     const lights = this.ceilingLights();
     this.discs = lights.map((l) => {
-      const m = new THREE.Mesh(discGeometry, slotMaterial({ kind: 'light', color: '#fff6e8', warmth: WARMTH.usual, on: l.on }));
+      const m = new THREE.Mesh(this.store.state.settings.recessed ? spotsIn(l) : discGeometry, slotMaterial({ kind: 'light', color: '#fff6e8', warmth: WARMTH.usual, on: l.on }));
       m.position.set(l.x, this.bounds.maxWallH - 0.03, l.z);
       m.name = 'CeilingLight';
-      m.userData.sharedGeo = true;
+      m.userData.sharedGeo = !this.store.state.settings.recessed;
       this.ceilingGroup.add(m);
       return m;
     });
@@ -580,6 +592,11 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
         const [a, b, c] = f.lamp.at;
         const [cos, sin] = [Math.cos(f.rotation || 0), Math.sin(f.rotation || 0)];
         return { x: f.x + a * f.width * cos - c * f.depth * sin, z: f.y + a * f.width * sin + c * f.depth * cos, y: (f.elevation || 0) + b * f.height, power: f.lamp.power, color: lampColor(warmthOf(f)), on: f.options?.on };
+      }
+      if (isFire(f)) { // in front of its glass
+        const [u, v] = f.model === 'fireplace' ? [0, f.depth / 2 + 0.06] : [f.width * 0.11 + 0.05, f.depth * 0.11 + 0.05];
+        const [cos, sin] = [Math.cos(f.rotation || 0), Math.sin(f.rotation || 0)];
+        return { x: f.x + u * cos - v * sin, z: f.y + u * sin + v * cos, y: (f.elevation || 0) + 0.55, power: 4, color: lampColor(warmthOf(f)), on: f.options?.on };
       }
       const arc = f.model === 'arc-lamp' || f.options?.style === 'arc';
       const dx = arc ? f.width / 2 - 0.16 : 0;

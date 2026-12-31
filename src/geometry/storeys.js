@@ -33,36 +33,48 @@ export function takenBy(item, end) {
   return [corners(item), [[-0.45, -0.45], [0.45, -0.45], [0.45, 0.45], [-0.45, 0.45]].map(([x, y]) => ({ x: p.x + x, y: p.y + y }))];
 }
 
-/** Stairs that work on both storeys, near `wish` ({x, y, ...}) if that is given, clear of the `taken` outlines. Null when nothing fits. */
-export function placeStairs(lower, upper, rise, wish = null, taken = []) {
+/** Stairs that work on both storeys, near `wish` ({x, y, ...}) if that is given, clear of the `taken` outlines. Null when nothing fits.
+ * `cost(item)` says what a place spoils, such as rooms it would shut off; 0 is a good place. */
+export function placeStairs(lower, upper, rise, wish = null, taken = [], cost = () => 0) {
   const { below, fits } = checker(lower, upper, taken);
   if (wish) {
     const same = { ...wish, height: rise };
-    if (fits(same)) return same;
+    if (fits(same) && !cost(same)) return same;
     const near = { ...same, ...snapItem(same, { walls: lower.walls, furniture: [] }, 0.4) };
-    if (fits(near)) return near;
+    if (fits(near) && !cost(near)) return near;
   }
   const names = roomNames(below, lower);
-  let best = null;
-  SHAPES.forEach(([shape, width, depth], k) => {
+  const list = [];
+  const [own, shapes] = [wish && [wish.options.shape, wish.width, wish.depth], [...SHAPES]];
+  if (own) shapes.unshift(own);
+  shapes.forEach(([shape, width, depth], k) => {
     for (const r of below) {
       const hall = /hall|entr|stair|escal|corrid|couloir|foyer|landing|palier|vestib|passage/i.test(names.get(r.id)) ? 0 : 1.6;
-      if (!wish && best && hall + k * 0.5 >= best.s) continue;
       for (let turn = 0; turn < 4; turn++) for (const way of shape === 'straight' ? ['left'] : ['left', 'right']) {
         for (let x = r.bounds.minX + 0.45; x < r.bounds.maxX - 0.4; x += 0.2) for (let y = r.bounds.minY + 0.45; y < r.bounds.maxY - 0.4; y += 0.2) {
           const item = newItem('stairs', { x, y, width, depth, height: rise, rotation: (turn * Math.PI) / 2, options: { shape, turn: way } });
           const c = corners(item);
           const wall = Math.min(...c.map((p) => Math.min(p.x - r.bounds.minX, r.bounds.maxX - p.x, p.y - r.bounds.minY, r.bounds.maxY - p.y)));
-          const s = hall + k * 0.5 + Math.max(0, wall) + (wish ? Math.hypot(x - wish.x, y - wish.y) * 0.8 : 0);
-          if (wall < -0.02 || (best && s >= best.s) || !fits(item)) continue;
-          best = { s, item };
+          const s = hall + k * 0.5 + Math.max(0, wall) * 2 + (wish ? Math.hypot(x - wish.x, y - wish.y) * 0.8 : 0);
+          if (wall >= -0.02) list.push({ s, item });
         }
       }
     }
   });
+  // From the likeliest place on, until none of the rest can be better
+  list.sort((a, b) => a.s - b.s);
+  let best = null;
+  let tried = 0;
+  for (const { s, item } of list) {
+    if ((best && s >= best.s) || tried > 500) break;
+    if (!fits(item)) continue;
+    tried++;
+    const total = s + cost(item);
+    if (!best || total < best.s) best = { s: total, item };
+  }
   if (!best) return null;
   const snug = { ...best.item, ...snapItem(best.item, { walls: lower.walls, furniture: [] }, 0.3) };
-  return fits(snug) ? snug : best.item;
+  return fits(snug) && cost(snug) <= cost(best.item) ? snug : best.item;
 }
 
 /** The outer walls alone: what the storey above or below starts from. */

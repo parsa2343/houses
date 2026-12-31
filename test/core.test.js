@@ -335,6 +335,20 @@ test('a listing answer becomes storeys with shared walls, reachable rooms and st
   assert.equal(readLink('hello'), null);
 });
 
+test('no staircase shuts off a room: every room of a narrow house can be walked to', () => {
+  const room = (name, x, y, w, d) => ({ name, x, y, w, d });
+  const upper = [room('Linen closet', 224, 0, 319, 157), room('Bedroom', 224, 157, 319, 321), room('Bathroom', 128, 478, 415, 265), room('Master bedroom', 128, 743, 415, 587), room('Walk-in closet 1', 0, 934, 128, 132), room('Walk-in closet 2', 0, 1066, 128, 264), { ...room('Upstairs hall', 0, 0, 224, 478), more: [{ x: 0, y: 478, w: 128, d: 456 }] }];
+  // The stairs from below are drawn right in the narrow part of the hall, those to the top along the doors
+  const house = houseFrom({ name: 'House', entry: 'Ground floor', storeys: [
+    { name: 'Ground floor', rooms: [room('Living room', 0, 0, 543, 700), room('Kitchen', 0, 700, 543, 630)], stairs: { x: 64, y: 700, climb: 'up', shape: 'straight', w: 95, d: 390 } },
+    { name: 'Second floor', rooms: upper, doors: [{ between: ['Upstairs hall', 'Bedroom'], x: 224, y: 300 }], stairs: { x: 170, y: 220, climb: 'down', shape: 'straight', w: 95, d: 390 } },
+    { name: 'Third floor', rooms: [room('Mezzanine', 0, 0, 543, 700), room('Office', 0, 700, 543, 630)] },
+  ] });
+  assert.equal(house.levels.flatMap((l) => l.furniture.filter(isStairs)).length, 2);
+  assert.ok(!house.report.guessed.some((g) => /given a door|did not fit/.test(g)), house.report.guessed.join('; '));
+  assert.ok(house.levels[1].doors.length >= 6);
+});
+
 test('sizes printed in a listing are read in every notation and set the rooms', () => {
   for (const [s, a, b] of [['12.4 X 10.6 P', 3.759, 3.2], ['12 ft ,4 in X 10 ft ,6 in', 3.759, 3.2], ['13.11 x 9.2 p irr', 4.242, 2.794], ["12'4\" x 10'", 3.759, 3.048], ['3,76 m x 3.2 m', 3.76, 3.2], ['10 pi x 8 pi 6 po', 3.048, 2.591]]) {
     const r = readSize(s);

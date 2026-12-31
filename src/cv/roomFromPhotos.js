@@ -105,7 +105,9 @@ export function readPieces(list, height, most = 60) {
     const item = newItem(m.id, { width: size('width'), depth: size('depth'), height: Math.min(size('height'), height), elevation: Math.min(num(q.elevation, 0, 400, m.elevation * 100) / 100, Math.max(0, height - 0.05)), ...(typeof q.name === 'string' && q.name.trim() ? { name: q.name.trim().slice(0, 48) } : {}) });
     if (m.category === 'ceiling') item.elevation = Math.max(0, height - item.height);
     const slot = Object.keys(m.slots)[0];
-    if (hex(q.color) && !['mirror', 'art', 'light'].includes(m.slots[slot].kind)) item.slots = { [slot]: { color: hex(q.color) } };
+    if (hex(q.color) && !['mirror', 'art', 'light'].includes(m.slots[slot].kind)) item.slots = { [slot]: { color: hex(q.color) }, ...(m.slots.front && { front: { color: hex(q.color) } }) }; // doors and drawers match their cabinet
+    for (const [k, v] of Object.entries(q.options && typeof q.options === 'object' ? q.options : {})) if (Object.hasOwn(m.options, k) && Object.hasOwn(m.options[k].values, v)) item.options[k] = v;
+    for (const [k, v] of Object.entries(q.colors && typeof q.colors === 'object' ? q.colors : {})) if (Object.hasOwn(m.slots, k) && hex(v) && !['mirror', 'art', 'light', 'glass'].includes(m.slots[k].kind)) item.slots = { ...item.slots, [k]: { color: hex(v) } };
     const p = { x: num(q.x, -3000, 3000, 0) / 100, y: num(q.y, -3000, 3000, 0) / 100 };
     furniture.push({ ...item, ...p, rotation: (num(q.rot, -360, 360, 0) * Math.PI) / 180 });
   }

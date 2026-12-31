@@ -80,8 +80,8 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
     float t; grain(m, vec2(metres), 0.0, t, h);
     tint = woodTint(t); rough = 0.92 + t * 0.3;
     if (hasPhoto > 0.5) { float c = cut(m); tint = pow(vec3(c), vec3(0.75, 1.0, 1.3)) * 0.88; h = c * 0.00014; rough = 1.25 - c * 0.28; }
-#elif KIND == 1 // planks
-    float rows = 16.0, wide = metres / rows, row = floor(uv.y * rows);
+#elif KIND == 1 || KIND == 21 // planks, narrow strips
+    float rows = KIND == 21 ? 32.0 : 16.0, wide = metres / rows, row = floor(uv.y * rows);
     float x = fract(uv.x - h1(vec2(row, 5.0)));
     float cut = 0.42 + 0.16 * h1(vec2(row, 9.0));
     bool a = x < cut;
@@ -101,9 +101,8 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
     vec2 g = uv * 2.0, c = floor(g), l = (g - c) * metres * 0.5;
     vec2 e = min(l, metres * 0.5 - l);
     float d = min(e.x, e.y), s = h1(c + 7.0);
-    vec2 q = uv + vec2(s, h1(c + 19.0));
-    float cl = fbm(uv * 6.0 + floor(q * 40.0), FREE, 5);
-    float vein = 1.0 - smoothstep(0.0, 0.05, abs(fbm(uv * 5.0 + floor(q.yx * 60.0), FREE, 5) - 0.5));
+    float cl = fbm(uv * 6.0 + floor(vec2(s, h1(c + 19.0)) * 40.0), FREE, 5);
+    float vein = 1.0 - smoothstep(0.0, 0.05, abs(fbm(uv * 5.0 + floor(vec2(h1(c + 19.0), s) * 60.0), FREE, 5) - 0.5));
     float sp = vn(uv * 700.0, vec2(700.0));
     tint = vec3(1.0, 0.995, 0.985) * (0.9 + 0.14 * cl + 0.05 * (s - 0.5) + 0.05 * (sp - 0.5) - 0.07 * vein);
     float grout = 1.0 - smoothstep(0.0012, 0.0019, d);
@@ -466,7 +465,7 @@ function draw(source, w, h, set, bands = 1) {
 const sources = new Map();
 const surfaceOf = (kind) => { if (!sources.has(kind)) sources.set(kind, NOISE + `#define KIND ${KINDS.indexOf(kind)}\n` + SURFACES); return sources.get(kind); };
 
-const KINDS = ['wood', 'planks', 'herringbone', 'plaster', 'tile', 'marble', 'concrete', 'stone', 'brick', 'linen', 'cotton', 'rug', 'leather', 'velvet', 'leaf', 'soil', 'bark', 'boucle', 'rattan', 'metal', 'fine'];
+const KINDS = ['wood', 'planks', 'herringbone', 'plaster', 'tile', 'marble', 'concrete', 'stone', 'brick', 'linen', 'cotton', 'rug', 'leather', 'velvet', 'leaf', 'soil', 'bark', 'boucle', 'rattan', 'metal', 'fine', 'strip'];
 export const canPaint = (kind) => KINDS.includes(kind);
 
 /** layer: 'map' (tint), 'normal' or 'rough' (green channel, 0.5 = the material's own roughness). */
@@ -479,7 +478,7 @@ export const paintSurface = (kind, layer, size, metres) => draw(surfaceOf(kind),
   gl.uniform1f(at('hasPhoto'), bindPhoto(0, main) && bindPhoto(1, relief || main) ? 1 : 0);
 });
 
-const PHOTO = { wood: ['wood'], planks: ['wood'], herringbone: ['wood'], brick: ['brick', 'brickN'], rug: ['wool', 'woolN'], leather: ['leather', 'leatherN'], velvet: ['velvet', 'velvetN'] };
+const PHOTO = { wood: ['wood'], planks: ['wood'], strip: ['wood'], herringbone: ['wood'], brick: ['brick', 'brickN'], rug: ['wool', 'woolN'], leather: ['leather', 'leatherN'], velvet: ['velvet', 'velvetN'] };
 
 function bindPhoto(unit, name) {
   const { gl, uploads } = kit;

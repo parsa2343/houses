@@ -1,6 +1,8 @@
 /** Lamps and the warmth of their light, 1000 K (ember) to 5000 K (daylight white). */
 
-export const LAMPS = new Set(['floor-lamp', 'arc-lamp', 'table-lamp', 'pendant']);
+export const LAMPS = new Set(['floor-lamp', 'arc-lamp', 'table-lamp', 'pendant', 'fireplace', 'corner-fireplace']);
+/** A fire lights a room without taking the place of its lamps. */
+export const isFire = (item) => /fireplace$/.test(item?.model || '');
 /** Catalogue products carry their own bulb. */
 export const isLamp = (item) => Boolean(item?.lamp) || LAMPS.has(item?.model);
 export const WARMTH = { min: 1000, max: 5000, usual: 2700 };
@@ -19,9 +21,9 @@ export const warmthOf = (item) => Math.max(WARMTH.min, Math.min(WARMTH.max, Numb
 /** A lamp follows the time of day until someone switches it. */
 export const isLit = (item, evening) => item?.options?.on ?? Boolean(evening);
 
-/** Seen by an eye that has settled at 3900 K, as it does in the evening; similar brightness at any warmth. */
+/** Seen by an eye that has settled at 3050 K, as it does among lamps, so white walls look white; similar brightness at any warmth. */
 export function lampColor(kelvin) {
-  const eye = glow(3900);
+  const eye = glow(3050);
   const c = glow(kelvin).map((v, i) => v / eye[i]);
   const bright = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
   const k = Math.min(1.7, 0.62 / bright);

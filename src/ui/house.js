@@ -47,6 +47,7 @@ export function initHouse(store, app) {
       body.replaceChildren(...[
         h('p', { role: 'status' }, note),
         ...house.work.map((w, i) => h('section', { class: 'photo-room' }, h('h3', {}, house.levels[i].name), h('p', { class: 'note' }, w.rooms.map((r) => { const [p, q] = [r.x1 - r.x0 - 0.14, r.y1 - r.y0 - 0.14]; const off = r.listed && Math.max(Math.abs(p - r.listed[0]), Math.abs(q - r.listed[1])) > 0.12; return `${r.name} ${fmt(p, u)} × ${fmt(q, u)}${off ? ` (listed ${fmt(r.listed[0], u)} × ${fmt(r.listed[1], u)})` : ''}`; }).join(', ')))),
+        !house.seen && h('p', { class: 'note' }, h('strong', {}, 'No photos were given, so the layout, colours and furniture are guesses. '), 'Choose Change what I gave and add the listing\'s photos to match the real rooms.'),
         !house.report.rows && h('p', { class: 'note' }, 'For the real sizes, add a screenshot of the listing\'s room table, or paste it, and build again.'),
         house.report.left.length > 0 && h('p', { class: 'note' }, `In the room table but not placed: ${house.report.left.join(', ')}.`),
         house.report.guessed.length && h('p', { class: 'note' }, `Not shown anywhere, so estimated: ${house.report.guessed.join('; ')}.`),
@@ -59,10 +60,10 @@ export function initHouse(store, app) {
     }
     body.replaceChildren(...[
       field('Listing link or number', h('input', { type: 'text', inputmode: 'url', value: given.link, placeholder: 'realtor.ca, centris.ca or another listing', oninput: (e) => { given.link = e.target.value; } })),
-      h('p', { class: 'note' }, 'Claude searches for the listing and its room table. Many listing sites cannot be opened from here, so for a true match also add a screenshot of the room table and a few photos below.'),
+      h('p', { class: 'note' }, 'A link alone gives sizes and facts at best: Claude cannot see the photos behind it. To get the real rooms, colours and kitchen, add the listing\'s photos below. On the listing, right-click a photo, copy it, and paste it here.'),
       h('div', { class: 'photo-room' }, h('div', { class: 'photo-strip big' }, given.pictures.map((p, i) => h('button', { type: 'button', 'aria-label': `Remove picture ${i + 1}`, title: 'Remove', onclick: () => { given.pictures.splice(i, 1); render(); } }, h('img', { src: p.url, alt: '' }), h('span', { class: 'tick' }, '×'))),
         given.pictures.length < MOST && h('label', { class: 'btn' }, given.pictures.length ? 'Add more' : 'Add pictures', h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr', onchange: (e) => { const f = [...e.target.files]; e.target.value = ''; add(f); } }))),
-        h('p', { class: 'note' }, `Rooms, stairs, the outside, floor plans of any storey, the room table. Up to ${MOST}.`)),
+        h('p', { class: 'note' }, `Best: one or two of every room, the stairs, the front, and the room table. Up to ${MOST}. Paste with Ctrl+V, or save several and add them at once.`)),
       field('Room sizes or anything else you know', h('textarea', { rows: 4, placeholder: 'Paste the room table here, for example: Main level, Kitchen 12 ft 4 in x 10 ft 6 in', oninput: (e) => { given.notes = e.target.value; } }, given.notes)),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: given.furnish, onchange: (e) => { given.furnish = e.target.checked; } }), 'Furnish the rooms'),
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: () => build() }, 'Build the house'), anyway && h('button', { type: 'button', class: 'btn', onclick: () => build(true) }, 'Build an estimate')),
@@ -133,6 +134,7 @@ export function initHouse(store, app) {
       if (run.signal.aborted) return;
       raw = raw?.storeys ? raw : raw?.data ?? raw;
       const house = houseFrom(raw, known);
+      house.seen = pictures;
       let bare = 0;
       if (given.furnish) {
         const all = house.levels.length;

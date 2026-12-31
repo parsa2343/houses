@@ -283,3 +283,64 @@ export const soundbar = (w, d, h) => [box('main', -w / 2, w / 2, 0.004, h, -d / 
 export const projector = (w, d, h) => [box('main', -w / 2, w / 2, 0.01, h, -d / 2, d / 2, { r: 0.025 }), { s: 'cyl', m: 'dark', p: [-w * 0.2, h * 0.52, d / 2 + 0.004], d: [h * 0.62, 0.03, h * 0.62], rot: [90, 0, 0] }, { s: 'sph', m: 'glass', p: [-w * 0.2, h * 0.52, d / 2 + 0.014], d: [h * 0.46, h * 0.46, 0.02] }, ...range(6).map((i) => box('dark', w * 0.08 + i * w * 0.055, w * 0.08 + i * w * 0.055 + 0.006, h * 0.25, h * 0.78, d / 2 - 0.001, d / 2 + 0.001)), ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => cyl('dark', a * w * 0.38, b * d * 0.36, 0, 0.014, 0.022))];
 export const projectorScreen = (w, d, h) => [box('case', -w / 2, w / 2, h - 0.07, h, -d / 2, d / 2, { r: 0.02 }), box('dark', -w / 2 + 0.03, w / 2 - 0.03, 0.02, h - 0.06, -0.002, 0.001), box('main', -w / 2 + 0.07, w / 2 - 0.07, 0.07, h - 0.18, 0.001, 0.002), box('dark', -w / 2 + 0.03, w / 2 - 0.03, 0, 0.025, -0.012, 0.012, { r: 0.006 })];
 export const speaker = (w, d, h) => [box('main', -w / 2 + 0.015, w / 2 - 0.015, 0.03, h, -d / 2, d / 2, { r: 0.006 }), box('dark', -w / 2, w / 2, 0, 0.03, -d / 2, d / 2, { r: 0.004 }), ...[[0.93, 0.03], [0.83, 0.135], [0.66, 0.15], [0.49, 0.15]].flatMap(([k, r]) => { const q = Math.min(r, w * 0.68); return [{ s: 'tor', m: 'metal', p: [0, h * k, d / 2 + 0.002], d: [q + 0.014, 0.008, q + 0.014], rot: [90, 0, 0] }, { s: 'sph', m: 'dark', p: [0, h * k, d / 2], d: [q, q, 0.014] }, { s: 'sph', m: 'metal', p: [0, h * k, d / 2 + 0.004], d: [q * 0.3, q * 0.3, 0.014] }]; })];
+
+// ---------------------------------------------------------------- fireplaces and heat pump
+
+const flame = (x, w, h) => [[-w / 2, 0], [-w * 0.42, h * 0.3], [-w * 0.16, h * 0.55], [-w * 0.05, h], [w * 0.12, h * 0.62], [w * 0.4, h * 0.42], [w / 2, 0]].map(([a, b]) => [x + a, b]);
+
+/** A gas or wood fire behind glass under a mantel. Taller than 1.5 m, the chimney goes on above the mantel. */
+export function fireplace(w, d, h) {
+  const [hx, zb, zf, hz] = [w / 2, -d / 2, d / 2 - 0.07, d / 2];
+  const shelf = h > 1.5 ? 1.24 : h;
+  const [ow, y0, y1] = [Math.min(w * 0.36, 0.56), 0.12, Math.min(0.92, shelf - 0.22)];
+  const P = [
+    box('main', -hx + 0.05, -ow, 0.02, shelf - 0.05, zb, zf), box('main', ow, hx - 0.05, 0.02, shelf - 0.05, zb, zf), box('main', -ow, ow, y1, shelf - 0.05, zb, zf), box('main', -ow, ow, 0.02, y0, zb, zf),
+    box('hearth', -hx, hx, 0, 0.02, zb, hz, { r: 0.002 }),
+    box('main', -hx + 0.05, -ow - 0.06, 0.02, shelf - 0.09, zf, zf + 0.025, { r: 0.004 }), box('main', ow + 0.06, hx - 0.05, 0.02, shelf - 0.09, zf, zf + 0.025, { r: 0.004 }),
+    box('main', -hx + 0.03, hx - 0.03, shelf - 0.09, shelf - 0.045, zb, zf + 0.04, { r: 0.008 }), box('main', -hx, hx, shelf - 0.045, shelf, zb, hz, { r: 0.006 }),
+    ...fire(ow, y0, y1, zb + 0.02, zf)];
+  if (h > 1.5) P.push(box('main', -hx + 0.08, hx - 0.08, shelf, h, zb, zf - 0.03));
+  return P;
+}
+
+/** The firebox itself, its opening ow to each side, facing +z. */
+function fire(ow, y0, y1, zb, zf) {
+  const f = 0.05;
+  const z = Math.max(zb + 0.1, zf - 0.16);
+  return [
+    box('frame', -ow, ow, y0, y1, zb, zb + 0.02), box('frame', -ow, ow, y0, y0 + 0.02, zb, zf),
+    box('frame', -ow, -ow + f, y0, y1, zf - 0.02, zf + 0.012, { r: 0.003 }), box('frame', ow - f, ow, y0, y1, zf - 0.02, zf + 0.012, { r: 0.003 }), box('frame', -ow + f, ow - f, y1 - 0.14, y1, zf - 0.02, zf + 0.012, { r: 0.003 }), box('frame', -ow + f, ow - f, y0, y0 + 0.09, zf - 0.02, zf + 0.012, { r: 0.003 }),
+    ...range(4).map((i) => box('dark', -ow + f + 0.02, ow - f - 0.02, y1 - 0.12 + i * 0.026, y1 - 0.108 + i * 0.026, zf + 0.012, zf + 0.015)),
+    ...[[-0.1, 0.05, 0.13], [0.12, 0.03, 0.12], [0, 0.09, 0.11]].map(([x, up, len], i) => ({ s: 'cyl', m: 'logs', p: [x * ow * 2, y0 + 0.12 + up, z + (i - 1) * 0.02], d: [0.075, len * ow * 7, 0.075], rot: [0, i * 14 - 14, 84 + i * 6] })),
+    ...[[-0.42, 0.13, 0.2], [-0.2, 0.17, 0.3], [0.02, 0.2, 0.36], [0.25, 0.16, 0.27], [0.45, 0.11, 0.17]].map(([x, fw, fh], i) => ({ s: 'ext', m: 'flame', plane: 'xy', p: [0, y0 + 0.13, z + 0.045 + (i % 2) * 0.012], t: 0.006, smooth: true, pts: flame(x * ow, fw * ow * 2, fh * (y1 - y0 - 0.2) * 1.7) })),
+    box('glass', -ow + f, ow - f, y0 + 0.09, y1 - 0.14, zf - 0.012, zf - 0.008)];
+}
+
+/** The same across a corner: its back corner at -x, -z, the fire looking out between the two walls. */
+export function cornerFireplace(w, d, h) {
+  const [hx, hz] = [w / 2, d / 2];
+  const shelf = h > 1.5 ? 1.24 : h;
+  const a = Math.min(w, d) * 0.22; // how far it runs out along each wall before it turns
+  const C = [(-hx + a + hx) / 2, (-hz + a + hz) / 2];
+  const at = (u, v) => [C[0] + (u + v) * Math.SQRT1_2, C[1] + (v - u) * Math.SQRT1_2];
+  const body = (k) => [[-hx, -hz], [hx - k, -hz], [hx - k, -hz + a - k * 0.4], [-hx + a - k * 0.4, hz - k], [-hx, hz - k]];
+  const slab = (m, pts, y0, y1, r = 0) => ({ s: 'ext', m, plane: 'xz', p: [0, (y0 + y1) / 2, 0], t: y1 - y0, r, pts });
+  const L = Math.hypot(w - a, d - a);
+  const [ow, y0, y1] = [Math.min(L * 0.32, 0.54), 0.12, Math.min(0.92, shelf - 0.22)];
+  const k = 0.07;
+  const zf = -k * 0.99;
+  const inner = body(k);
+  const side = [[-hx, -hz], inner[1], inner[2], at(ow, zf), at(ow, zf - 0.34)];
+  const other = [[-hx, -hz], at(-ow, zf - 0.34), at(-ow, zf), inner[3], inner[4]];
+  const turn = (p) => { const [x, y, z] = p.p; const [X, Z] = at(x, z); return { ...p, p: [X, y, Z], rot: [p.rot?.[0] || 0, (p.rot?.[1] || 0) + 45, p.rot?.[2] || 0] }; };
+  const P = [slab('hearth', body(0), 0, 0.02), slab('main', inner, 0.02, y0), slab('main', side, y0, y1), slab('main', other, y0, y1), slab('main', inner, y1, shelf - 0.05), slab('main', body(0.03), shelf - 0.09, shelf - 0.045), slab('main', body(0), shelf - 0.045, shelf, 0.004),
+    ...fire(ow, y0, y1, zf - 0.32, zf).map(turn)];
+  if (h > 1.5) P.push(slab('main', body(k + 0.02), shelf, h));
+  return P;
+}
+
+/** The indoor unit of a wall-mounted heat pump. */
+export function heatPump(w, d, h) {
+  return [box('main', -w / 2, w / 2, 0.03, h, -d / 2, d / 2, { r: 0.035 }), box('dark', -w / 2 + 0.03, w / 2 - 0.03, 0.012, 0.05, -d / 2 + 0.02, d / 2 - 0.02, { r: 0.004 }), box('main', -w / 2 + 0.03, w / 2 - 0.03, 0, 0.014, -d / 2, d / 2 - 0.05, { r: 0.004 }),
+    ...range(5).map((i) => box('dark', -w / 2 + 0.05, w / 2 - 0.05, h - 0.002, h + 0.001 - 0.001, -d / 2 + 0.03 + i * 0.03, -d / 2 + 0.045 + i * 0.03))];
+}

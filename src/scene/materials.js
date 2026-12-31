@@ -107,7 +107,7 @@ function paint(kind) {
     speck(c, 9000, 0.03, 2); speck(b, 16000, 0.16, 2);
   } else if (kind === 'foliage') {
     for (let i = 0; i < 26; i++) { c.fillStyle = grey(r() > 0.5 ? 255 : 0, 0.07); c.fillRect(0, r() * SIZE, SIZE, 2 + r() * 8); }
-  } else if (kind === 'planks' || kind === 'herringbone') {
+  } else if (kind === 'planks' || kind === 'strip' || kind === 'herringbone') {
     const grain = paint('wood').c;
     fill(c, '#5a4a3a'); fill(b, '#101010');
     const board = (x, y, w, h) => {
@@ -123,7 +123,7 @@ function paint(kind) {
         b.fillStyle = grey(175 + Math.round(l * 30)); b.fillRect(x + dx + 1, y + dy + 1, w - 2, h - 2);
       }
     };
-    if (kind === 'planks') { const n = 8; const h = SIZE / n; for (let i = 0; i < n; i++) { const o = r() * SIZE; const cut = SIZE * (0.4 + r() * 0.2); board(o, i * h, cut, h); board(o + cut, i * h, SIZE - cut, h); } }
+    if (kind !== 'herringbone') { const n = kind === 'strip' ? 32 : 8; const h = SIZE / n; for (let i = 0; i < n; i++) { const o = r() * SIZE; const cut = SIZE * (0.4 + r() * 0.2); board(o, i * h, cut, h); board(o + cut, i * h, SIZE - cut, h); } }
     else { const w = SIZE / 8; for (let j = -1; j < 9; j++) for (let i = -1; i < 3; i++) { const x = i * w * 8 + j * w; board(x, j * w, w * 4, w); board(x + w * 4, j * w, w, w * 4); } }
   } else if (kind === 'tile') {
     fill(c, '#b9b4aa'); fill(b, '#303030');
@@ -141,7 +141,7 @@ function paint(kind) {
 const META = {
   wood: [1.1, 0.4], linen: [0.32, 1.6], cotton: [0.2, 0.7], rug: [0.6, 4], boucle: [0.3, 3.5], velvet: [0.35, 0.5], leather: [0.32, 0.8],
   marble: [1.4, 0], stone: [0.7, 0.3], concrete: [2.4, 0.5], rattan: [0.12, 1.6], metal: [0.5, 0], plaster: [1.2, 0.3], foliage: [0.12, 0], leaf: [1, 0], soil: [0.22, 0], bark: [0.3, 0], fine: [0.5, 0],
-  planks: [2.56, 0.8], herringbone: [1.6, 0.8], tile: [1.2, 1.2], brick: [0.88, 4],
+  planks: [2.56, 0.8], strip: [2.56, 0.8], herringbone: [1.6, 0.8], tile: [1.2, 1.2], brick: [0.88, 4],
 };
 
 function tex(kind) {
@@ -172,6 +172,7 @@ function hideRepeat(m, kind) {
   if (!m.map && !m.normalMap) return m;
   if (LOOSE.has(kind)) m.defines.TILE_FREE = 1;
   else if (kind === 'planks') m.defines.TILE_ROWS = 16;
+  else if (kind === 'strip') m.defines.TILE_ROWS = 32;
   else if (kind === 'tile') m.defines.TILE_CELLS = 2;
   return m;
 }
@@ -187,18 +188,18 @@ function wrapped(canvas, m, srgb, sharp = 1) {
   return t;
 }
 
-const SHINY = new Set(['planks', 'herringbone', 'tile', 'marble', 'concrete', 'wood', 'leather', 'leaf', 'metal', 'fine', 'rattan']);
+const SHINY = new Set(['planks', 'strip', 'herringbone', 'tile', 'marble', 'concrete', 'wood', 'leather', 'leaf', 'metal', 'fine', 'rattan']);
 
 /** Large surfaces: fine colour, relief and gloss maps painted on the graphics card. */
 function detailed(kind) {
   if (!canPaint(kind)) return null;
   const m = META[kind][0];
   const small = quality.smallTextures ? 2 : 1;
-  const size = (['planks', 'herringbone', 'wood', 'leaf'].includes(kind) ? 2048 : ['soil', 'bark', 'fine'].includes(kind) ? 512 : 1024) / small;
+  const size = (['planks', 'strip', 'herringbone', 'wood', 'leaf'].includes(kind) ? 2048 : ['soil', 'bark', 'fine'].includes(kind) ? 512 : 1024) / small;
   const map = paintSurface(kind, 'map', size, m);
   if (!map) return null;
   return {
-    map: kind === 'plaster' || kind === 'fine' ? null : wrapped(map, m, true, kind === 'planks' || kind === 'herringbone' || kind === 'tile' ? 4 : 2), // plaster is all relief
+    map: kind === 'plaster' || kind === 'fine' ? null : wrapped(map, m, true, kind === 'planks' || kind === 'strip' || kind === 'herringbone' || kind === 'tile' ? 4 : 2), // plaster is all relief
     normalMap: kind === 'marble' ? null : wrapped(paintSurface(kind, 'normal', size, m), m),
     roughnessMap: SHINY.has(kind) ? wrapped(paintSurface(kind, 'rough', size / 2, m), m) : null,
   };
@@ -309,6 +310,7 @@ export function setLampLevel(evening) {
 
 export const FLOORS = {
   oak: { label: 'Oak planks', kind: 'planks', color: '#cda57a', roughness: 0.6 },
+  strip: { label: 'Narrow oak strips', kind: 'strip', color: '#d3a878', roughness: 0.42 },
   walnut: { label: 'Walnut planks', kind: 'planks', color: '#7d583f', roughness: 0.55 },
   ash: { label: 'Pale ash planks', kind: 'planks', color: '#e3d2b8', roughness: 0.62 },
   herringbone: { label: 'Oak herringbone', kind: 'herringbone', color: '#c49b6d', roughness: 0.55 },

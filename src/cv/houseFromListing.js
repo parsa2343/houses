@@ -9,6 +9,7 @@ import { placeStairs, stackStairs, takenBy } from '../geometry/storeys.js';
 import { lostRooms, walker } from '../geometry/ways.js';
 import { endsOf } from '../furniture/stairs.js';
 import { pointOnWall } from '../geometry/faces.js';
+import { detectRooms, roomAt } from '../geometry/rooms.js';
 import { FLOORS } from '../scene/materials.js';
 import { hex, num, readPieces } from './roomFromPhotos.js';
 import { fitSizes, readTable } from './roomSizes.js';
@@ -67,6 +68,7 @@ Then count the doors. For every room list each door, closet and opening the pict
 HOW TO DECIDE
 - floor strip is hardwood in narrow boards of about 6 to 8 cm, common in older houses; oak, walnut and ash are wide planks. Rooms seen as one space usually share one floor and one wall colour.
 - Sizes in a room table, in a plan or from the owner win over what you judge from a picture. In Quebec listings 12.4 X 10.6 P means feet and inches (12 ft 4 in by 10 ft 6 in).
+- Listed sizes are fixed. Stairs, landings, halls, niches and closets take space of their own beside a listed room, never out of it, unless a picture shows the stairs standing in that room. A bay window or alcove does not count in a listed size. All storeys stand within the same outer walls: add up the listed rooms, walls and stairs along x and along y on every storey, and make the house as wide and as deep as the storey that needs the most. On the other storeys the rest is hall, stairs and closets. If listed rooms do not fit next to each other, one of them lies the other way round.
 - Without such sizes, measure from the pictures against doors (203 cm), counters (91 cm), beds and ceilings, and check that the floor areas add up to the building's size.
 - Arrange the rooms as the pictures, plans and good sense say: what is seen through a doorway is next door, bedrooms and bathrooms open to a hall, wet rooms lie together, windows are on outer walls, upper storeys stand on the lower ones. Include every room of the listing, its bathrooms, halls and closets, and a basement or garage if it has one.
 - Never invent a source. Say honestly in "sizes" where the sizes come from: listing (a room table or plan of this house), owner, pictures, or estimated. Name in "guessed" what nothing showed.
@@ -288,14 +290,15 @@ export function houseFrom(raw, known = {}) {
   if (!storeys.length) throw new Error('No rooms could be made out. Add the listing\'s room table, or more pictures.');
   const guessed = list(raw.guessed, 8).filter((g) => typeof g === 'string').map((g) => g.slice(0, 90));
   // One set of lines for all storeys, so walls stand on walls; and the middle of the house at zero
-  const all = storeys.flatMap((s) => s.rooms.flatMap((r) => r.rects));
+  let all = storeys.flatMap((s) => s.rooms.flatMap((r) => r.rects));
   const snap = (tol) => {
     const [sx, sy] = [snapper(all.flatMap((q) => [q.x0, q.x1]), tol), snapper(all.flatMap((q) => [q.y0, q.y1]), tol)];
     for (const q of all) Object.assign(q, { x0: sx(q.x0), x1: sx(q.x1), y0: sy(q.y0), y1: sy(q.y1) });
   };
   snap(0.16);
   const moved = fitSizes(storeys, INNER, OUTER);
-  if (table.length) snap(0.03);
+  all = storeys.flatMap((s) => s.rooms.flatMap((r) => r.rects));
+  if (table.length) snap(0.012);
   const [mx, my] = [['x0', 'x1'], ['y0', 'y1']].map(([a, b]) => (Math.min(...all.map((q) => q[a])) + Math.max(...all.map((q) => q[b]))) / 2);
   for (const q of all) Object.assign(q, { x0: r3(q.x0 - mx), x1: r3(q.x1 - mx), y0: r3(q.y0 - my), y1: r3(q.y1 - my) });
   const where = (q, i) => (Number.isFinite(+q?.x) && Number.isFinite(+q?.y) && q.x !== null && q.y !== null ? { x: moved[i][0](q.x / 100) - mx, y: moved[i][1](q.y / 100) - my } : null);
@@ -439,14 +442,25 @@ export function houseFrom(raw, known = {}) {
     level.spawn = { x: level.meta[start].x, y: level.meta[start].y, angle: b.x1 - b.x0 >= b.y1 - b.y0 ? 0 : Math.PI / 2 };
   });
   for (const l of levels) for (const d of l.doors) delete d.joins;
+  // Every listed room is measured in the finished plan: what does not come out right is told, never passed over
+  const off = [];
+  levels.forEach((l, i) => {
+    const made = detectRooms(l.walls);
+    storeys[i].rooms.forEach((r, k) => {
+      const m = l.meta[k] && roomAt(made, l.meta[k].x, l.meta[k].y);
+      if (!m) return;
+      r.size = [m.width, m.depth];
+      if (r.want && Math.max(Math.abs(m.width - r.want[0]), Math.abs(m.depth - r.want[1])) > 0.03) off.push({ name: r.name, storey: storeys[i].name, size: r.size, listed: r.want });
+    });
+  });
   return {
     level: entry, views: list(raw.views, 30).filter((v) => v && typeof v === 'object').map((v) => ({ picture: num(v.picture, 1, 999, 0), room: text(v.room, 40), from: text(v.from, 160), sees: text(v.sees, 400), lines: text(v.lines, 500) })).filter((v) => v.sees),
     settings: { crown: raw.crown === true, recessed: raw.recessed === true, casing: raw.casing === true, windowFrame: hex(raw.windowFrame), wallHeight: storeys[entry].height, raise: num(raw.raise, 0, 300, 0) / 100,
       attic: raw.attic && typeof raw.attic === 'object' ? { knee: num(raw.attic.knee, 30, 240, 120) / 100, angle: num(raw.attic.angle, 15, 60, 35), ridge: raw.attic.ridge === 'y' ? 'y' : 'x', skylights: list(raw.attic.skylights, 6).map((q) => where(q, levels.length - 1)).filter(Boolean) } : null, outside: true, look: readLook(known.look) },
     levels: levels.map(({ walls, doors, windows, furniture, roomMeta, spawn }, i) => ({ name: storeys[i].name, walls, doors, windows, furniture, roomMeta, spawn })),
-    work: levels.map((l, i) => ({ taken: l.taken, stairs: [l.stairs, l.arrive].filter(Boolean), at: l.at, reach: reachOf(l), bays: l.bays.map((y) => ({ ...y, room: names[i][y.room] })), height: storeys[i].height, rooms: storeys[i].rooms.map((r, k) => ({ k, name: r.name, listed: r.want || null, ...l.bounds[k] })).filter((r) => r.x1 > r.x0) })),
+    work: levels.map((l, i) => ({ taken: l.taken, stairs: [l.stairs, l.arrive].filter(Boolean), at: l.at, reach: reachOf(l), bays: l.bays.map((y) => ({ ...y, room: names[i][y.room] })), height: storeys[i].height, rooms: storeys[i].rooms.map((r, k) => ({ k, name: r.name, listed: r.want || null, size: r.size || null, ...l.bounds[k] })).filter((r) => r.x1 > r.x0) })),
     report: {
-      name: text(raw.name, 80, 'House'), sizes: table.length ? 'listing' : raw.sizes === 'pictures' || raw.sizes === 'owner' ? raw.sizes : 'estimated', guessed, rows: table.length,
+      name: text(raw.name, 80, 'House'), sizes: table.length ? 'listing' : raw.sizes === 'pictures' || raw.sizes === 'owner' ? raw.sizes : 'estimated', guessed, off, rows: table.length,
       set: storeys.reduce((n, q) => n + q.rooms.filter((r) => r.listed).length, 0), left: table.filter((t) => !storeys.some((q) => q.rooms.some((r) => r.listed === t))).map((t) => t.name),
       sources: [...new Set([...list(known.sources, 4), ...list(raw.sources, 4)])].slice(0, 5).map((u) => { try { const l = new URL(u); return l.protocol === 'https:' ? l.href : null; } catch { return null; } }).filter(Boolean),
     },
@@ -596,7 +610,7 @@ export function furnish(house, i, raw) {
 }
 
 /** Shows Claude its own plan next to the pictures, so that it can put right what does not match. The plan is the first picture. */
-export function checkPrompt(raw, pictures, views = []) {
+export function checkPrompt(raw, pictures, views = [], off = []) {
   const { views: seen, ...plan } = raw;
   return `You drew floor plans of a real house from its pictures. The first image is that plan as it was built, one storey beside the other, with the street at the bottom. The other images are the ${pictures} numbered pictures of the real house. Find where the plan is wrong and correct it.
 
@@ -611,7 +625,7 @@ Stand on the plan where the camera stood, look the same way, and name from left 
 - angled walls drawn square, alcoves and dormers left out, a low wall or cabinet drawn as a full wall
 - stairs: where the first and the last step of each flight are, whether they go round a corner, and which door and machine stand beside the lowest step
 - windows, bay windows, glass doors and patio doors left out or on another wall
-- rooms far too large or too small against doors (203 cm), counters (91 cm) and beds
+${off.length ? `- rooms that did not get their listed size, because the rooms around them ask for something else: ${off.map((q) => `${q.name} (${q.storey}) came out ${cm(q.size[0])} x ${cm(q.size[1])} and is listed ${cm(q.listed[0])} x ${cm(q.listed[1])}`).join('; ')}. The listed sizes are right, so the arrangement is wrong: turn a room the other way round, make the house deeper or wider, or give stairs, halls and closets space of their own\n` : ''}- rooms far too large or too small against doors (203 cm), counters (91 cm) and beds
 ${seen || views.length ? `\nYour notes on the pictures:\n${viewLines(views.length ? views : list(seen, 30).filter((v) => v?.sees))}\n` : ''}
 THE PLAN AS DATA, in the format and centimetres you used. Rows of the room table and names stay.
 ${JSON.stringify(plan)}

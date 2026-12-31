@@ -82,7 +82,7 @@ export function initHouse(store, app) {
       const u = store.state.settings.units;
       body.replaceChildren(...[
         h('p', { role: 'status' }, note),
-        ...house.work.map((w, i) => h('section', { class: 'photo-room' }, h('h3', {}, house.levels[i].name), h('p', { class: 'note' }, w.rooms.map((r) => { const [p, q] = [r.x1 - r.x0 - 0.14, r.y1 - r.y0 - 0.14]; const off = r.listed && Math.max(Math.abs(p - r.listed[0]), Math.abs(q - r.listed[1])) > 0.12; return `${r.name} ${fmt(p, u)} × ${fmt(q, u)}${off ? ` (listed ${fmt(r.listed[0], u)} × ${fmt(r.listed[1], u)})` : ''}`; }).join(', ')))),
+        ...house.work.map((w, i) => h('section', { class: 'photo-room' }, h('h3', {}, house.levels[i].name), h('p', { class: 'note' }, w.rooms.map((r) => { const [p, q] = r.size || [r.x1 - r.x0 - 0.14, r.y1 - r.y0 - 0.14]; const off = r.listed && Math.max(Math.abs(p - r.listed[0]), Math.abs(q - r.listed[1])) > 0.03; return `${r.name} ${fmt(p, u)} × ${fmt(q, u)}${off ? ` (listed ${fmt(r.listed[0], u)} × ${fmt(r.listed[1], u)})` : ''}`; }).join(', ')))),
         !house.seen && h('p', { class: 'note' }, h('strong', {}, 'No photos were given, so the layout, colours and furniture are guesses. '), 'Choose Change what I gave and add the listing\'s photos to match the real rooms.'),
         !house.report.rows && h('p', { class: 'note' }, 'For the real sizes, add a screenshot of the listing\'s room table, or paste it, and build again.'),
         house.report.left.length > 0 && h('p', { class: 'note' }, `In the room table but not placed: ${house.report.left.join(', ')}.`),
@@ -208,7 +208,7 @@ export function initHouse(store, app) {
         bar.step('Checking the plan against your pictures', given.furnish ? 0.76 : 0.96, 70);
         try {
           const room = most > 1 ? await sheets(most - 1, chosen) : [];
-          let better = room.length && await sample.json(`${checkPrompt(raw, pictures, views)}\n${PLAN_KEY}`, { images: [await planPicture(house), ...room], modelTier: 'complex', signal: run.signal, onText: seen(9000) });
+          let better = room.length && await sample.json(`${checkPrompt(raw, pictures, views, house.report.off)}\n${PLAN_KEY}`, { images: [await planPicture(house), ...room], modelTier: 'complex', signal: run.signal, onText: seen(9000) });
           better = better?.storeys || better?.mistakes ? better : better?.data ?? better;
           if (Array.isArray(better?.storeys) && better.storeys.length >= raw.storeys.length) house = houseFrom({ ...raw, ...better, views: raw.views }, known);
         } catch (e) { if (run.signal.aborted) return; console.warn('Checking:', e?.code || '', e?.message); }

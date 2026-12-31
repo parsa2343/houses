@@ -1913,8 +1913,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const cam = this.camera.position;
       const z = Math.abs(cam.z - b.maxY) < Math.abs(cam.z - b.minY) ? b.maxY + 0.42 : b.minY - 0.42;
       const x = Math.abs(cam.x - b.maxX) < Math.abs(cam.x - b.minX) ? b.maxX + 0.42 : b.minX - 0.42;
-      dim([b.minX, 0, z], [b.maxX, 0, z], fmt(room.width, u), 'room');
-      dim([x, 0, b.minY], [x, 0, b.maxY], fmt(room.depth, u), 'room');
+      dim([b.minX, 0, z], [b.maxX, 0, z], fmt(b.maxX - b.minX, u), 'room');
+      dim([x, 0, b.minY], [x, 0, b.maxY], fmt(b.maxY - b.minY, u), 'room');
     }
     if (this.showDims && !room && !sel) {
       const names = roomNames(this.rooms, state);

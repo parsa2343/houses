@@ -430,6 +430,23 @@ test('sizes printed in a listing are read in every notation and set the rooms', 
     { name: 'Second floor', rooms: [room('Bedroom', 3, 0, 0, 480, 560), room('Landing', null, 480, 0, 320, 560)] },
   ] }, { table });
   const clear = (n, storey) => { const r = detectRooms(house.levels[storey].walls); const m = house.levels[storey].roomMeta.find((q) => q.name === n); const q = r.find((p) => pointInPolygon(m.x, m.y, p.poly)); return [q.width, q.depth].sort((p, k) => p - k); };
-  for (const [n, s, a, b] of [['Living room', 0, 3.658, 4.877], ['Kitchen', 0, 3.048, 3.658], ['Bedroom', 1, 4.115, 4.267]]) { const [p, q] = clear(n, s); near(p, a, 0.12, `${n} short side`); near(q, b, 0.12, `${n} long side`); }
+  for (const [n, s, a, b] of [['Living room', 0, 3.658, 4.877], ['Kitchen', 0, 3.048, 3.658], ['Bedroom', 1, 4.115, 4.267]]) { const [p, q] = clear(n, s); near(p, a, 0.02, `${n} short side`); near(q, b, 0.02, `${n} long side`); }
   assert.equal(house.report.set, 3);
+  assert.deepEqual(house.report.off, []);
+});
+
+test('stairs never take from a listed room, and a size that cannot come out is told', () => {
+  const table = readTable([['Cellar', "12'6 x 8'2"], ['Laundry', "7'7 x 10'4"], ['Living room', "15'2 x 12'5"], ['Dining room', "10'3 x 9'"], ['Bedroom', "11'3 x 19'2"], ['Bath', "8'1 x 14'5"]].map(([name, size]) => ({ storey: '', name, size })));
+  const room = (name, row, x, y, w, d) => ({ name, row, x, y, w, d });
+  // Drawn 60 cm too short for what is listed, with walls that nearly line up from storey to storey
+  const storeys = [
+    { name: 'Basement', rooms: [room('Garage', null, 0, 0, 330, 900), room('Laundry', 2, 330, 0, 250, 320), room('Stairs', null, 330, 320, 250, 240), room('Cellar', 1, 330, 560, 250, 340)], stairs: { x: 455, y: 440, climb: 'left', shape: 'l', w: 224, d: 225, turn: 'right', winders: true } },
+    { name: 'Ground floor', rooms: [room('Kitchen', null, 0, 0, 300, 500), room('Dining room', 4, 300, 0, 280, 290), room('Hall', null, 300, 290, 280, 210), room('Entrance', null, 0, 500, 200, 400), room('Living room', 3, 200, 500, 380, 400)], stairs: { x: 455, y: 395, climb: 'left', shape: 'u', w: 190, d: 224, turn: 'left' } },
+    { name: 'Second floor', rooms: [room('Bath', 6, 0, 0, 260, 440), room('Landing', null, 260, 0, 320, 550), room('Closet', null, 0, 440, 260, 110), room('Bedroom', 5, 0, 550, 580, 350)] },
+  ];
+  const house = houseFrom({ storeys }, { table });
+  assert.deepEqual(house.report.off, [], 'every listed room has its size');
+  assert.equal(house.levels.flatMap((l) => l.furniture.filter((f) => f.model === 'stairs')).length, 2, 'and the stairs stand too');
+  const tight = houseFrom({ storeys: [{ name: 'One', rooms: [room('Living room', 3, 0, 0, 400, 400), room('Bedroom', 5, 0, 400, 400, 400)] }] }, { table });
+  assert.ok(tight.report.off.length > 0 && tight.report.off.every((q) => q.listed && q.size));
 });

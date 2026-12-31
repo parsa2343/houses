@@ -3,6 +3,7 @@
  * rooms; the arithmetic is done here, because a drawn rectangle is only ever roughly the size it should be.
  */
 const FT = 0.3048;
+const LISTED = 40; // how much more a listed size counts than walls that would like to stand on each other
 const FEET = String.raw`(?:'|ft\.?|feet|foot|pi(?:eds?)?\.?)`;
 const INCH = String.raw`(?:"|in\.?|inch(?:es)?|po(?:uces?)?\.?)`;
 const PART = new RegExp(String.raw`^(\d+(?:\.\d+)?)\s*(${FEET})?\s*(?:(\d+(?:\.\d+)?)\s*(?:${INCH})?)?`);
@@ -70,7 +71,7 @@ export function fitSizes(storeys, wall = 0.12, outer = 0.2) {
         const gaps = Array.from({ length: i1 - i0 }, (_, k) => first[s] + 1 + i0 + k);
         if (gaps.length === 1) vars[gaps[0]].min = Math.min(vars[gaps[0]].v, 0.75);
         const edge = (wall + (i0 === 0 ? outer : wall)) / 2 - wall / 2 + ((wall + (i1 === l.length - 1 ? outer : wall)) / 2 - wall / 2);
-        if (r.want) add(gaps, [], r.want[axis] + edge, r.rects.length > 1 || r.listed.rough ? 0.35 : 1);
+        if (r.want) add(gaps, [], r.want[axis] + edge, (r.rects.length > 1 || r.listed.rough ? 0.35 : 1) * LISTED);
       }
     });
     add([first[0]], [], vars[first[0]].v, 50);
@@ -111,5 +112,42 @@ export function fitSizes(storeys, wall = 0.12, outer = 0.2) {
   };
   const [xs, ys] = [solve(0), solve(1)];
   storeys.forEach((s, i) => { for (const r of s.rooms) for (const q of r.rects) Object.assign(q, { x0: xs[i](q.x0), x1: xs[i](q.x1), y0: ys[i](q.y0), y1: ys[i](q.y1) }); });
+  for (const s of storeys) ownLines(s.rooms, wall, outer);
   return storeys.map((_, i) => [xs[i], ys[i]]);
+}
+
+/** What is left of a rectangle without another one. */
+const without = (q, c) => {
+  const [x0, x1, y0, y1] = [Math.max(q.x0, c.x0), Math.min(q.x1, c.x1), Math.max(q.y0, c.y0), Math.min(q.y1, c.y1)];
+  if (x1 - x0 < 1e-6 || y1 - y0 < 1e-6) return [q];
+  return [{ ...q, y1: y0 }, { ...q, y0: y1 }, { x0: q.x0, x1: x0, y0, y1 }, { x0: x1, x1: q.x1, y0, y1 }].filter((r) => r.x1 - r.x0 > 1e-6 && r.y1 - r.y0 > 1e-6);
+};
+
+/**
+ * Rooms in a row share a wall line, though their listed sizes differ. Such a room gets a wall of its own there,
+ * and the room without a listed size on the other side gives or takes the difference.
+ */
+function ownLines(rooms, wall, outer) {
+  const at = (x, y) => rooms.find((r) => r.rects.some((q) => x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1));
+  for (const r of rooms) {
+    if (!r.want || r.rects.length > 1) continue;
+    const q = r.rects[0];
+    for (const [axis, lo, hi, u, v] of [[0, 'x0', 'x1', 'y0', 'y1'], [1, 'y0', 'y1', 'x0', 'x1']]) {
+      const beyond = (side) => Array.from({ length: 24 }, (_, i) => { const [a, b] = [side === hi ? q[hi] + 0.05 : q[lo] - 0.05, q[u] + ((q[v] - q[u]) * (i + 0.5)) / 24]; return axis ? at(b, a) : at(a, b); });
+      const sides = [hi, lo].map((side) => ({ side, next: beyond(side) }));
+      const half = ({ next }) => (next.some(Boolean) ? wall : outer) / 2;
+      const miss = r.want[axis] + half(sides[0]) + half(sides[1]) - (q[hi] - q[lo]);
+      if (Math.abs(miss) < 0.005) continue;
+      const free = sides.find(({ side, next }) => next.every((n) => n && !n.want) && [...new Set(next)].every((n) => n.rects.every((p) => miss < 0 || p[v] <= q[u] || p[u] >= q[v] || (side === hi ? p[lo] < q[hi] - 0.01 || p[hi] > q[hi] + miss + 0.6 : p[hi] > q[lo] + 0.01 || p[lo] < q[lo] - miss - 0.6))));
+      if (!free) continue;
+      const was = q[free.side];
+      const now = free.side === hi ? was + miss : was - miss;
+      const strip = { [lo]: Math.min(was, now), [hi]: Math.max(was, now), [u]: q[u], [v]: q[v] };
+      if (miss > 0) for (const n of rooms) { if (n !== r) n.rects = n.rects.flatMap((p) => without(p, strip)); }
+      else [...new Set(free.next)].forEach((n) => {
+        for (const p of [...n.rects]) if (Math.abs(p[free.side === hi ? lo : hi] - was) < 0.01 && p[v] > q[u] && p[u] < q[v]) n.rects.push({ ...strip, [u]: Math.max(p[u], q[u]), [v]: Math.min(p[v], q[v]) });
+      });
+      q[free.side] = now;
+    }
+  }
 }

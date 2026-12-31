@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SLAB, isStairs, openingOf } from '../furniture/stairs.js';
 import { facing } from '../geometry/faces.js';
-import { detectRooms, pointInPolygon } from '../geometry/rooms.js';
+import { detectRooms, pointInPolygon, withoutBays } from '../geometry/rooms.js';
 import { atticOf } from '../geometry/slopes.js';
 import { wallMaterial } from './materials.js';
 import { quality } from '../utils/quality.js';
@@ -182,30 +182,6 @@ function clad(lot, panes, level, rooms, y0, y1, base, finish) {
       }
     }
   }
-}
-
-/** An outline without its bay windows, and those: [{ pts, a, b }], a and b being where each one meets its wall. */
-function withoutBays(outer) {
-  const n = outer.length;
-  const slant = (p, q) => Math.min(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) > 0.08;
-  const turn = Math.sign(outer.reduce((s, p, i) => { const q = outer[(i + 1) % n]; return s + p.x * q.y - q.x * p.y; }, 0));
-  const gone = new Set();
-  const bays = [];
-  for (let i = 0; i < n; i++) {
-    if (!slant(outer[i], outer[(i + 1) % n]) || slant(outer[(i + n - 1) % n], outer[i])) continue;
-    for (let k = 3; k <= 7 && k < n - 2; k++) {
-      const [a, b] = [outer[i], outer[(i + k) % n]];
-      const d = Math.hypot(b.x - a.x, b.y - a.y);
-      const pts = Array.from({ length: k + 1 }, (_, m) => outer[(i + m) % n]);
-      if (slant(a, b) || d < 0.8 || !slant(pts[k - 1], b)) continue;
-      const out = pts.slice(1, -1).map((p) => -turn * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / d);
-      if (Math.min(...out) < 0.05 || Math.max(...out) > d) continue;
-      for (let m = 1; m < k; m++) gone.add((i + m) % n);
-      bays.push({ pts, a, b });
-      break;
-    }
-  }
-  return { outer: outer.filter((_, i) => !gone.has(i)), bays };
 }
 
 /** A pointed roof over a bay window, leaning on the wall behind it, or running into the main roof. */

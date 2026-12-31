@@ -34,19 +34,21 @@ export function buildWallGraph(walls) {
     .map((s) => ({ ...s, ux: (s.w.x2 - s.w.x1) / s.len, uy: (s.w.y2 - s.w.y1) / s.len, cuts: [0, s.len] }));
 
   const nodes = [];
-  const nodeAt = (x, y) => {
+  // Two corners that each sit exactly on a wall are meant to be two, however close: a wall steps aside there
+  const exact = (x, y, own) => segs.some((s) => { if (s === own) return false; const u = (x - s.w.x1) * s.ux + (y - s.w.y1) * s.uy; return u > -0.006 && u < s.len + 0.006 && Math.abs(cross(s.ux, s.uy, x - s.w.x1, y - s.w.y1)) < 0.006; });
+  const nodeAt = (x, y, firm = false) => {
     let best = -1;
     let bd = SNAP;
     nodes.forEach((n, i) => {
       const d = Math.hypot(n.x - x, n.y - y);
-      if (d < bd) { bd = d; best = i; }
+      if (d < bd && !(firm && n.firm && d > 0.03)) { bd = d; best = i; }
     });
     if (best >= 0) return best;
-    nodes.push({ x, y });
+    nodes.push({ x, y, firm });
     return nodes.length - 1;
   };
   // Endpoints first, so shared corners win over near-miss crossings.
-  for (const s of segs) { nodeAt(s.w.x1, s.w.y1); nodeAt(s.w.x2, s.w.y2); }
+  for (const s of segs) { nodeAt(s.w.x1, s.w.y1, exact(s.w.x1, s.w.y1, s)); nodeAt(s.w.x2, s.w.y2, exact(s.w.x2, s.w.y2, s)); }
 
   for (let i = 0; i < segs.length; i++) {
     for (let j = 0; j < segs.length; j++) {
@@ -277,9 +279,53 @@ export function closeGaps(walls) {
   return extra;
 }
 
+/** An outline without its bay windows, and those: [{ pts, a, b }], a and b being where each one meets its wall. */
+export function withoutBays(outer) {
+  const n = outer.length;
+  const slant = (p, q) => Math.min(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) > 0.08;
+  const turn = Math.sign(outer.reduce((s, p, i) => { const q = outer[(i + 1) % n]; return s + p.x * q.y - q.x * p.y; }, 0));
+  const gone = new Set();
+  const bays = [];
+  for (let i = 0; i < n; i++) {
+    if (!slant(outer[i], outer[(i + 1) % n]) || slant(outer[(i + n - 1) % n], outer[i])) continue;
+    for (let k = 3; k <= 7 && k < n - 2; k++) {
+      const [a, b] = [outer[i], outer[(i + k) % n]];
+      const d = Math.hypot(b.x - a.x, b.y - a.y);
+      const pts = Array.from({ length: k + 1 }, (_, m) => outer[(i + m) % n]);
+      if (slant(a, b) || d < 0.8 || !slant(pts[k - 1], b)) continue;
+      const out = pts.slice(1, -1).map((p) => -turn * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / d);
+      if (Math.min(...out) < 0.05 || Math.max(...out) > d) continue;
+      for (let m = 1; m < k; m++) gone.add((i + m) % n);
+      bays.push({ pts, a, b });
+      break;
+    }
+  }
+  return { outer: outer.filter((_, i) => !gone.has(i)), bays };
+}
+
+/** Clear size along x and y the way listings give it: bay windows and alcoves in a wall do not count. */
+export function clearSize(poly) {
+  let pts = withoutBays(poly).outer;
+  const turn = Math.sign(polygonArea(pts));
+  for (let i = 0; i < pts.length && pts.length > 6; i++) {
+    const [o, a, p, q, b, z] = Array.from({ length: 6 }, (_, m) => pts[(i + m) % pts.length]);
+    for (const [u, v] of [['x', 'y'], ['y', 'x']]) {
+      if ([o, b, z].some((t) => Math.abs(t[v] - a[v]) > 0.03) || Math.abs(p[v] - q[v]) > 0.03 || Math.abs(p[u] - a[u]) > 0.03 || Math.abs(q[u] - b[u]) > 0.03) continue;
+      const out = -turn * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+      if (out <= 0 || Math.abs(p[v] - a[v]) > 1.6 || Math.abs(b[u] - a[u]) > Math.abs(z[u] - o[u]) * 0.6) continue;
+      const gone = new Set([a, p, q, b]);
+      pts = pts.filter((t) => !gone.has(t));
+      i = -1;
+      break;
+    }
+  }
+  const span = (k) => Math.max(...pts.map((t) => t[k])) - Math.min(...pts.map((t) => t[k]));
+  return { width: span('x'), depth: span('y') };
+}
+
 /**
  * @returns {Array<{id,poly,center,area,width,depth,bounds,edges,gaps,outer}>}
- * poly: clear inner outline; outer: centreline outline; width/depth: clear extent along x/y;
+ * poly: clear inner outline; outer: centreline outline; width/depth: clear extent along x/y without bays and alcoves;
  * edges: [{wallId,u0,u1,nx,ny,mx,my}] with the normal pointing out of the room; gaps: open stretches of its outline.
  */
 export function detectRooms(walls = []) {
@@ -301,8 +347,7 @@ export function detectRooms(walls = []) {
       outer: outer.map((p) => ({ x: p.x, y: p.y })),
       center,
       area,
-      width: bounds.maxX - bounds.minX,
-      depth: bounds.maxY - bounds.minY,
+      ...clearSize(poly),
       bounds,
       gaps: loop.filter((l) => l.e.wall.gap).map((l) => l.e.wall),
       edges: loop.filter((l) => !l.e.wall.gap).map((l) => {

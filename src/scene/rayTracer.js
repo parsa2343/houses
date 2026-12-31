@@ -274,6 +274,12 @@ export class RayTracer {
         pos[j + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
         col[j] = c.r; col[j + 1] = c.g; col[j + 2] = c.b;
       }
+      // A wall painted on one side bounces that colour from that side only
+      if (Array.isArray(o.material) && ix) for (const q of o.geometry.groups) {
+        if (q.materialIndex < 2) continue;
+        const own = albedo(o.material[q.materialIndex]);
+        for (let i = q.start; i < q.start + q.count; i++) { const j = (v + ix.getX(i)) * 3; col[j] = own.r; col[j + 1] = own.g; col[j + 2] = own.b; }
+      }
       const count = ix ? ix.count : p.count;
       if (!moves([o])) still += count;
       for (let i = 0; i < count; i++) idx[k++] = v + (ix ? ix.getX(i) : i);

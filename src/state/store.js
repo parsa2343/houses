@@ -381,6 +381,7 @@ export class Store {
       height: w.height ?? this.state.settings.wallHeight,
       photoUrl: w.photoUrl || null,
       color: w.color || null,
+      paint: Array.isArray(w.paint) ? w.paint.filter((p) => p && typeof p.color === 'string').map((p) => ({ ...p })) : [],
     }));
     const validWallIds = new Set(this.state.walls.map((w) => w.id));
     this.state.doors = (data.doors || [])

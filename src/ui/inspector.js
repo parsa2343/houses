@@ -5,6 +5,7 @@ import { WARMTH, isLamp, isLit, warmthOf } from '../furniture/warmth.js';
 import { MATERIALS } from '../furniture/parts.js';
 import { MODELS, itemSlots, sizeForOption, usedSlots } from '../furniture/catalog.js';
 import { FLOORS } from '../scene/materials.js';
+import { facing, paintFace, paintOf, wallFaces } from '../geometry/faces.js';
 import { roomMeta } from '../scene/houseBuilder.js';
 import { clearances, findConflicts, isFlat } from '../geometry/fit.js';
 import { pointInPolygon, roomNames, roomsOf } from '../geometry/rooms.js';
@@ -185,11 +186,38 @@ export function initInspector(store, app) {
 
   // ------------------------------------------------------------- walls, doors, windows
 
+  const PAINTS = ['#f6f4ef', '#e7e2d8', '#d5d9d6', '#a9b5a6', '#8d9fae', '#c98f76', '#5b6b63', '#2f3a48'];
+  /** Paint for the side that was clicked, any other side, or the whole wall. */
+  function paint(w) {
+    const sel = store.state.selected;
+    const rooms = roomsOf(store.state);
+    const names = roomNames(rooms, store.state);
+    const faces = wallFaces(w, rooms);
+    const title = (f) => (f.room ? `${names.get(f.room)} side` : 'Outside');
+    const at = facing(w, rooms);
+    const pick = sel.side ? faces.findIndex((f) => f.side === sel.side && f.room === at(sel.side, sel.u)) : -1;
+    const face = faces[pick] || null;
+    const now = (face && paintOf(w, rooms)(face.side, face.u)) || (face && w.photoUrl ? null : w.color);
+    const put = (c) => { if (face) paintFace(w, rooms, face, c); else { w.color = c; w.photoUrl = null; w.paint = []; } };
+    const once = (fn) => () => { store.pushHistory(); fn(); commit(); };
+    const labels = faces.map((f, i) => (faces.some((g, k) => k !== i && title(g) === title(f)) ? `${title(f)}, ${f.side > 0 ? 'A' : 'B'}` : title(f)));
+    const everywhere = (c) => {
+      for (const q of store.state.walls) for (const f of wallFaces(q, rooms)) if (f.room === face.room) paintFace(q, rooms, f, c);
+    };
+    return section('Paint', field('Side to paint', select({ '': 'Both sides', ...Object.fromEntries(labels.map((t, i) => [`f${i}`, t])) }, face ? `f${pick}` : '', (v) => {
+      const f = faces[v.slice(1)];
+      store.state.selected = { type: 'wall', id: w.id, ...(v ? { side: f.side, u: f.u } : {}) };
+      store.emit('selection');
+    })),
+    h('div', { class: 'swatches' }, PAINTS.map((c) => h('button', { type: 'button', class: 'swatch', style: `--c:${c}`, 'aria-label': `Paint ${c}`, 'aria-pressed': String(c === now), onclick: once(() => put(c)) })),
+      color(now || store.state.settings.wallColor || '#f6f4ef', put)),
+    (now || w.paint?.length > 0) && actions(face?.room && now && btn('Use on all walls of this room', once(() => everywhere(now)), 'small'), btn('Remove paint', once(() => put(null)), 'small')));
+  }
+
   function wall(w) {
     return [head(h('h2', {}, `Wall, ${fmt(store.getWallLength(w), units())}`), back()),
       section('Size', h('div', { class: 'duo' }, length('Height', () => w.height, (v) => { w.height = v; }, 1.5, 6), length('Thickness', () => w.thickness, (v) => { w.thickness = v; }, 0.05, 0.6))),
-      section('Paint', h('div', { class: 'swatches' }, ['#f6f4ef', '#e7e2d8', '#d5d9d6', '#a9b5a6', '#8d9fae', '#c98f76', '#5b6b63', '#2f3a48'].map((c) => h('button', { type: 'button', class: 'swatch', style: `--c:${c}`, 'aria-label': `Paint ${c}`, 'aria-pressed': String(c === w.color), onclick: () => { store.pushHistory(); w.color = c; w.photoUrl = null; commit(); } })),
-        color(w.color || store.state.settings.wallColor || '#f6f4ef', (v) => { w.color = v; w.photoUrl = null; }))),
+      paint(w),
       section(null, actions(btn('Add door', () => store.addDoor(w.id, 0.5)), btn('Add window', () => store.addWindow(w.id, 0.5)),
         h('label', { class: 'btn' }, w.photoUrl ? 'Change wall photo' : 'Use a wall photo', h('input', { type: 'file', accept: 'image/*', class: 'sr', onchange: async (e) => { const f = e.target.files[0]; if (!f) return; try { const img = await loadImage(await readFile(f)); store.pushHistory(); w.photoUrl = resizeImageToDataUrl(img, 1024, 0.84); commit(); } catch (err) { toast(err.message); } } })),
         w.photoUrl && btn('Remove photo', () => { store.pushHistory(); w.photoUrl = null; commit(); }), btn('Remove wall', () => app.remove(), 'danger')))];

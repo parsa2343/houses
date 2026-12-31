@@ -24,6 +24,7 @@ import { WARMTH, isLamp, isLit, lampColor, warmthOf } from '../furniture/warmth.
 import { loadLight, saveLight } from '../platform.js';
 import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
+import { pointOnWall } from '../geometry/faces.js';
 import { quality } from '../utils/quality.js';
 
 const STUB = 0.1;
@@ -715,7 +716,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       dom.style.cursor = '';
       if (active()) this.orbit.enabled = true;
       if (dragged) { this.refreshColliders(); this.applyDaylight(); this.store.emit('geometry'); return; }
-      if (e.type === 'pointerup' && active() && !d.moved && performance.now() - d.t < 500) this.select(d.hit ? { ...d.hit.entity } : null);
+      if (e.type === 'pointerup' && active() && !d.moved && performance.now() - d.t < 500) this.select(d.hit ? this.faceOf(d.hit) : null);
     };
     dom.addEventListener('pointerup', up);
     dom.addEventListener('pointercancel', up);
@@ -724,6 +725,12 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const room = h && roomAt(this.rooms, h.point.x, h.point.z);
       if (room) this.setFocusRoom(this.focus?.id === room.id ? null : room.id);
     });
+  }
+
+  /** What was clicked; for a wall, also which side of it and where. */
+  faceOf({ entity, point }) {
+    const w = entity.type === 'wall' && this.store.getWall(entity.id);
+    return w ? { ...entity, ...pointOnWall(w, point.x, point.z) } : { ...entity };
   }
 
   select(entity) {

@@ -5,6 +5,7 @@
  */
 
 import * as THREE from 'three';
+import { paintOf } from '../geometry/faces.js';
 import { buildFurnitureGroup } from './furnitureBuilder.js';
 import { floorMaterial, wallMaterial, slotMaterial, imageTexture } from './materials.js';
 import { shaftsOnGlass } from './lightShader.js';
@@ -114,6 +115,8 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
     if (wall.photoUrl) bodyMat = new THREE.MeshStandardMaterial({ map: imageTexture(wall.photoUrl), roughness: 0.85 });
     else if (wall.color) bodyMat = wallMaterial('plaster', wall.color);
 
+    const painted = paintOf(wall, rooms);
+
     // Openings in local wall coordinates [0..len]
     const openings = [];
     for (const d of doors) {
@@ -134,20 +137,23 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
       const uMid = (u1 + u2) / 2;
       const yMid = (y1 + y2) / 2;
       const geo = metricUV(new THREE.BoxGeometry(u2 - u1 + 0.004, y2 - y1, depth), 0); // overlaps its neighbours by 2 mm
+      // Its two long faces, where they are painted apart from the rest
+      const own = mat === bodyMat ? [painted(1, uMid), painted(-1, uMid)] : null;
+      const faces = own?.some(Boolean) ? own : null;
       const uv = geo.attributes.uv;
       for (let i = 0; i < uv.count; i++) {
         const u = uv.getX(i) + uMid;
         const v = uv.getY(i) + yMid;
-        if (wall.photoUrl && mat === bodyMat) uv.setXY(i, u / len, v / wallH);
+        if (wall.photoUrl && mat === bodyMat && !(faces && i >= 16 && faces[i < 20 ? 0 : 1])) uv.setXY(i, u / len, v / wallH);
         else uv.setXY(i, u, v);
       }
       // End faces lose depth ties with the neighbouring piece, or they flicker through at every joint
       geo.clearGroups();
-      geo.addGroup(12, 24, 0);
+      if (faces) { geo.addGroup(12, 12, 0); geo.addGroup(24, 6, 2); geo.addGroup(30, 6, 3); } else geo.addGroup(12, 24, 0);
       geo.addGroup(0, 12, 1);
       let cap = capMats.get(mat);
       if (!cap) { cap = mat.clone(); cap.defines = { ...mat.defines }; Object.assign(cap, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 60 }); capMats.set(mat, cap); }
-      const mesh = new THREE.Mesh(geo, [mat, cap]);
+      const mesh = new THREE.Mesh(geo, [mat, cap, ...(faces || []).map((c) => (c ? wallMaterial('plaster', c) : mat))]);
       mesh.name = kind;
       mesh.position.set(wall.x1 + ux * uMid, yMid, wall.y1 + uz * uMid);
       mesh.rotation.y = angleY;

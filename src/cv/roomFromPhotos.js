@@ -4,6 +4,7 @@
  * Without Claude, the corners of the far wall and the camera's usual angle give a plain rectangular room.
  */
 import { CATALOG, MODELS, newItem } from '../furniture/catalog.js';
+import { pointOnWall } from '../geometry/faces.js';
 import { corners, snapItem } from '../geometry/fit.js';
 import { pointInPolygon, polygonArea } from '../geometry/rooms.js';
 import { FLOORS } from '../scene/materials.js';
@@ -213,7 +214,17 @@ export function planFrom(rooms, { furnish = true } = {}) {
   if (!doors.length) { const w = [...walls].sort((p, q) => q.y1 + q.y2 - p.y1 - p.y2)[0]; doors.push({ wallId: w.id, t: 0.25, width: 0.86, height: 2.05, style: 'single', swingDir: 1, hingeSide: 'start' }); }
   // One colour throughout belongs in the home's own setting, where it can be changed in one place
   const one = placed.every((r) => r.wallColor === placed[0].wallColor) ? placed[0].wallColor : null;
-  for (const w of walls) { delete w.shared; if (one) w.color = null; }
+  for (const w of walls) {
+    // On a wall between two rooms, each side has the colour of its own room
+    if (w.shared && !one) w.paint = placed.filter((r) => r.wallColor).flatMap((r) => {
+      const b = boundsOf(r.outline);
+      if (Math.min(Math.abs(b.x0 - T / 2 - w.x1), Math.abs(b.x1 + T / 2 - w.x1)) > 0.03) return [];
+      const { side, u } = pointOnWall(w, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2);
+      return [{ side, t: u / Math.hypot(w.x2 - w.x1, w.y2 - w.y1), color: r.wallColor }];
+    });
+    delete w.shared;
+    if (one) w.color = null;
+  }
   if (furnish) for (const r of placed) for (const f of r.furniture) {
     const item = { ...f };
     // Back inside the room, then up against whatever it nearly touches

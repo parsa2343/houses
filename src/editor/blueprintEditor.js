@@ -5,6 +5,7 @@
  * and spawn placement.
  */
 
+import { pointOnWall } from '../geometry/faces.js';
 import { footprint } from '../furniture/parts.js';
 import { itemParts, itemSlots } from '../furniture/catalog.js';
 import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
@@ -522,7 +523,7 @@ export class BlueprintEditor {
       this.dragTarget = { kind: 'window', win: hit.win, wall: hit.wall };
       this.store.emit('selection');
     } else if (hit.kind === 'wall') {
-      this.store.state.selected = { type: 'wall', id: hit.wall.id };
+      this.store.state.selected = { type: 'wall', id: hit.wall.id, ...pointOnWall(hit.wall, wpt.x, wpt.y) };
       this.store.emit('selection');
     } else if (hit.kind === 'furniture') {
       this.store.state.selected = { type: 'furniture', id: hit.item.id };

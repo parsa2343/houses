@@ -14,6 +14,7 @@ import { greyFrom } from '../src/cv/wallDetector.js';
 import { readPlanPixels } from '../src/cv/planReader.js';
 import { placeLabels } from '../src/cv/planLabels.js';
 import { farWall, plainRoom, planFrom, readRoom } from '../src/cv/roomFromPhotos.js';
+import { paintFace, paintOf, pointOnWall, wallFaces } from '../src/geometry/faces.js';
 import { productItem } from '../src/furniture/products.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 
@@ -261,4 +262,28 @@ test('photos of rooms become a plan at the marked scale', () => {
   assert.ok(corners(plan.furniture[0], -0.01).every((p) => pointInPolygon(p.x, p.y, rooms.find((r) => pointInPolygon(plan.furniture[0].x, plan.furniture[0].y, r.poly)).poly)));
   assert.equal(detectRooms(planFrom([plainRoom(w, 'Room')]).walls).length, 1);
   assert.throws(() => readRoom({ outline: [[0, 0]] }));
+});
+
+test('one side of a wall takes paint, as far as the room it faces', () => {
+  const W = (id, x1, y1, x2, y2) => ({ id, x1, y1, x2, y2, thickness: 0.15, height: 2.5 });
+  // Two rooms side by side below a long wall that both share with one room above it
+  const walls = [W('mid', 0, 3, 8, 3), W('l', 0, 0, 0, 6), W('r', 8, 6, 8, 0), W('t', 0, 0, 8, 0), W('b', 8, 6, 0, 6), W('part', 4, 3, 4, 6)];
+  const rooms = detectRooms(walls);
+  assert.equal(rooms.length, 3);
+  const mid = walls[0];
+  const faces = wallFaces(mid, rooms);
+  assert.equal(faces.length, 3);
+  assert.equal(wallFaces(walls[3], rooms).filter((f) => f.room === null).length, 1);
+  const stub = W('stub', 2, 0, 2, 1.5);
+  assert.ok(wallFaces(stub, detectRooms([...walls, stub])).every((f) => f.room));
+  const left = pointOnWall(mid, 1, 4);
+  paintFace(mid, rooms, left, '#112233');
+  const at = paintOf(mid, rooms);
+  assert.equal(at(left.side, 3.5), '#112233');
+  assert.equal(at(left.side, 5), null); // the other room below
+  assert.equal(at(-left.side, 1), null); // the room above
+  paintFace(mid, rooms, { side: left.side, u: 3 }, '#445566');
+  assert.deepEqual(mid.paint.map((p) => p.color), ['#445566']);
+  paintFace(mid, rooms, left, null);
+  assert.equal(mid.paint.length, 0);
 });

@@ -16,6 +16,7 @@ import { placeLabels } from '../src/cv/planLabels.js';
 import { farWall, plainRoom, planFrom, readRoom } from '../src/cv/roomFromPhotos.js';
 import { paintFace, paintOf, pointOnWall, wallFaces } from '../src/geometry/faces.js';
 import { productItem } from '../src/furniture/products.js';
+import { choosePictures, readNotes } from '../src/cv/pictureNotes.js';
 import { furnish, houseFrom, readLink } from '../src/cv/houseFromListing.js';
 import { readSize, readTable } from '../src/cv/roomSizes.js';
 import { endsOf, heightAt, isStairs } from '../src/furniture/stairs.js';
@@ -347,6 +348,20 @@ test('no staircase shuts off a room: every room of a narrow house can be walked 
   assert.equal(house.levels.flatMap((l) => l.furniture.filter(isStairs)).length, 2);
   assert.ok(!house.report.guessed.some((g) => /given a door|did not fit/.test(g)), house.report.guessed.join('; '));
   assert.ok(house.levels[1].doors.length >= 6);
+});
+
+test('with many pictures every room is among those that go along, tables first', () => {
+  const kind = (i) => (i === 57 ? 'table' : i > 50 ? 'other' : i > 45 ? 'outside' : 'room');
+  const numbers = Array.from({ length: 60 }, (_, i) => i + 1);
+  const notes = readNotes({ pictures: [...numbers.map((i) => ({ picture: i, kind: kind(i), room: `Room ${i % 9}`, sees: 'a window', worth: i % 11 })), { picture: 99, sees: 'not asked about' }] }, numbers);
+  assert.equal(notes.length, 60);
+  const got = choosePictures(notes, 60, 24);
+  assert.equal(new Set(got).size, 24);
+  assert.ok(got.includes(57));
+  assert.ok(!got.some((n) => kind(n) === 'other'));
+  assert.equal(new Set(got.filter((n) => kind(n) === 'room').map((n) => n % 9)).size, 9);
+  assert.deepEqual(choosePictures([], 5, 24), [1, 2, 3, 4, 5]);
+  assert.equal(choosePictures([], 60, 24).length, 24);
 });
 
 test('sizes printed in a listing are read in every notation and set the rooms', () => {

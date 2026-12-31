@@ -1,12 +1,15 @@
 /** "Design a house": a listing link, its text and pictures in; every storey with its stairs out. */
 import { furnish, furnishPrompt, houseFrom, housePrompt, lookupPrompt, readLink, readLookup } from '../cv/houseFromListing.js';
+import { choosePictures, notesPrompt, readNotes, sameOne } from '../cv/pictureNotes.js';
 import { resizeImageToDataUrl } from '../cv/photoAnalyzer.js';
 import { claudeSample } from '../platform.js';
 import { fmt } from '../utils/units.js';
 import { field, h, loadImage, readFile, toast } from './dom.js';
 import { track } from './progress.js';
 
-const MOST = 24;
+const MOST = 100;
+const AT_ONCE = 24; // more are read in sets of this many, so that each stays large enough to see
+const TINY = 200; // icons and buttons saved along with a page
 const WHY = {
   usage_limit: 'Your Claude usage limit is reached. Try again when it resets.', rate_limited: 'Claude is busy or your limit is reached. Try again in a while.',
   image_rejected: 'One of the pictures could not be used. Remove it and try again.', not_authorized: 'This page may not ask Claude. Allow it when the page asks, then try again.',
@@ -25,12 +28,44 @@ export function initHouse(store, app) {
   let ready = null;
   let note = '';
   let bar = null;
+  let adding = ''; // how far reading the pictures is
   let anyway = false; // nothing about the rooms was found, and an invented layout is fine
 
+  /** What a picture looks like at 32 x 32, to tell copies in other sizes. */
+  function markOf(img) {
+    const c = h('canvas', { width: 32, height: 32 });
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, 32, 32);
+    const { data } = g.getImageData(0, 0, 32, 32);
+    return Array.from({ length: 1024 }, (_, i) => data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11);
+  }
+
   async function add(files) {
-    for (const f of files.filter((q) => q.type.startsWith('image/')).slice(0, MOST - given.pictures.length)) {
-      try { const url = resizeImageToDataUrl(await loadImage(await readFile(f)), 1500, 0.88); given.pictures.push({ url, img: await loadImage(url) }); } catch { toast(`${f.name} could not be read. Use JPG, PNG or WebP.`); }
-    }
+    if (adding) { toast('Wait until the last pictures are in.'); return; }
+    const all = files.filter((q) => q.type.startsWith('image/') && q.type !== 'image/svg+xml');
+    const left = { small: 0, copies: 0, over: 0 };
+    try {
+      for (const [i, f] of all.entries()) {
+        const first = !adding;
+        adding = `Reading picture ${i + 1} of ${all.length}`;
+        if (first) render(); else body.querySelector('[role=status]')?.replaceChildren(adding); // what is being typed stays
+        try {
+          const img = await loadImage(await readFile(f));
+          if (all.length > 1 && Math.max(img.width, img.height) < TINY) { left.small++; continue; }
+          const p = { w: img.width, h: img.height, mark: markOf(img) };
+          const twin = given.pictures.find((q) => sameOne(q, p));
+          if (twin) left.copies++;
+          if (twin && twin.w >= p.w) continue;
+          if (!twin && given.pictures.length >= MOST) { left.over++; continue; }
+          p.url = resizeImageToDataUrl(img, 1500, 0.88);
+          p.img = await loadImage(p.url);
+          if (twin) Object.assign(twin, p); else given.pictures.push(p);
+        } catch { toast(`${f.name} could not be read. Use JPG, PNG or WebP.`); }
+      }
+    } finally { adding = ''; }
+    const said = [left.copies && `${left.copies} ${left.copies === 1 ? 'copy' : 'copies'}`, left.small && `${left.small} tiny ${left.small === 1 ? 'picture' : 'pictures'}`, left.over && `${left.over} over the limit of ${MOST}`].filter(Boolean);
+    note = said.length ? `Left out: ${said.join(', ')}.` : '';
     render();
   }
   dlg.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length && !busy && !ready) { e.preventDefault(); add(f); } });
@@ -60,24 +95,25 @@ export function initHouse(store, app) {
     }
     body.replaceChildren(...[
       field('Listing link or number', h('input', { type: 'text', inputmode: 'url', value: given.link, placeholder: 'realtor.ca, centris.ca or another listing', oninput: (e) => { given.link = e.target.value; } })),
-      h('p', { class: 'note' }, 'A link alone gives sizes and facts at best: Claude cannot see the photos behind it. To get the real rooms, colours and kitchen, add the listing\'s photos below. On the listing, right-click a photo, copy it, and paste it here.'),
-      h('div', { class: 'photo-room' }, h('div', { class: 'photo-strip big' }, given.pictures.map((p, i) => h('button', { type: 'button', 'aria-label': `Remove picture ${i + 1}`, title: 'Remove', onclick: () => { given.pictures.splice(i, 1); render(); } }, h('img', { src: p.url, alt: '' }), h('span', { class: 'tick' }, '×'))),
-        given.pictures.length < MOST && h('label', { class: 'btn' }, given.pictures.length ? 'Add more' : 'Add pictures', h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr', onchange: (e) => { const f = [...e.target.files]; e.target.value = ''; add(f); } }))),
-        h('p', { class: 'note' }, `Best: one or two of every room, the stairs, the front, and the room table. Up to ${MOST}. Paste with Ctrl+V, or save several and add them at once.`)),
+      h('p', { class: 'note' }, 'A link alone gives sizes and facts at best: Claude cannot see the photos behind it. To get the real rooms, colours and kitchen, add the listing\'s photos below. On a computer, save the listing\'s photo page as Webpage, Complete, choose Add pictures, open the folder it made and select everything in it.'),
+      h('div', { class: 'photo-room' }, h('div', { class: 'photo-strip big many' }, given.pictures.map((p, i) => h('button', { type: 'button', 'aria-label': `Remove picture ${i + 1}`, title: 'Remove', onclick: () => { given.pictures.splice(i, 1); render(); } }, h('img', { src: p.url, alt: '' }), h('span', { class: 'tick' }, '×'))),
+        given.pictures.length < MOST && !adding && h('label', { class: 'btn' }, given.pictures.length ? 'Add more' : 'Add pictures', h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr', onchange: (e) => { const f = [...e.target.files]; e.target.value = ''; add(f); } }))),
+        h('p', { class: 'note' }, `${given.pictures.length ? `${given.pictures.length} of up to ${MOST} pictures.` : `Up to ${MOST} pictures.`} Include every room, the stairs, the front, and the room table. Icons and copies are left out by themselves. Pasting with Ctrl+V works too.${given.pictures.length > AT_ONCE ? ' This many take longer and use more of your Claude limit.' : ''}`)),
       field('Room sizes or anything else you know', h('textarea', { rows: 4, placeholder: 'Paste the room table here, for example: Main level, Kitchen 12 ft 4 in x 10 ft 6 in', oninput: (e) => { given.notes = e.target.value; } }, given.notes)),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: given.furnish, onchange: (e) => { given.furnish = e.target.checked; } }), 'Furnish the rooms'),
-      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: () => build() }, 'Build the house'), anyway && h('button', { type: 'button', class: 'btn', onclick: () => build(true) }, 'Build an estimate')),
-      h('p', { class: 'note', role: 'status' }, note),
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', disabled: Boolean(adding), onclick: () => build() }, 'Build the house'), anyway && h('button', { type: 'button', class: 'btn', onclick: () => build(true) }, 'Build an estimate')),
+      h('p', { class: 'note', role: 'status' }, adding || note),
     ].filter(Boolean));
   }
 
   /** The numbered pictures, several on one sheet when there are more than Claude takes at once. */
-  function sheets(most) {
-    const per = Math.ceil(given.pictures.length / most);
+  function sheets(most, numbers) {
+    const chosen = numbers.map((n) => ({ n, img: given.pictures[n - 1].img }));
+    const per = Math.ceil(chosen.length / most);
     const cols = per > 4 ? 3 : per > 1 ? 2 : 1;
     const out = [];
-    for (let i = 0; i < given.pictures.length; i += per) {
-      const set = given.pictures.slice(i, i + per);
+    for (let i = 0; i < chosen.length; i += per) {
+      const set = chosen.slice(i, i + per);
       const rows = Math.ceil(set.length / cols);
       const one = per === 1 && set[0].img;
       const k = one ? Math.min(1, 1400 / Math.max(one.width, one.height)) : 1;
@@ -86,12 +122,12 @@ export function initHouse(store, app) {
       const g = c.getContext('2d');
       g.fillStyle = '#fff';
       g.fillRect(0, 0, c.width, c.height);
-      set.forEach(({ img }, j) => {
+      set.forEach(({ img, n }, j) => {
         const s = Math.min(cw / img.width, ch / img.height);
         const [x, y] = [(j % cols) * cw, Math.floor(j / cols) * ch];
         g.drawImage(img, x + (cw - img.width * s) / 2, y + (ch - img.height * s) / 2, img.width * s, img.height * s);
-        g.fillStyle = '#14573f'; g.fillRect(x, y, 44, 34);
-        g.fillStyle = '#fff'; g.font = 'bold 24px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + j + 1), x + 22, y + 18);
+        g.fillStyle = '#14573f'; g.fillRect(x, y, n > 99 ? 58 : 44, 34);
+        g.fillStyle = '#fff'; g.font = 'bold 24px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), x + (n > 99 ? 29 : 22), y + 18);
       });
       out.push(new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88)));
     }
@@ -117,24 +153,56 @@ export function initHouse(store, app) {
       const most = limits?.images ? limits.images.maxCount || 6 : 0;
       if (!most && given.pictures.length && !link && given.notes.trim().length < 20) throw new Error('Pictures cannot be sent to Claude here. Paste the room sizes in place of them.');
       const web = Boolean(limits?.webSearch && link);
-      const images = most ? await sheets(most) : [];
-      const pictures = images.length ? given.pictures.length : 0;
+      // More pictures than can be seen well at once: notes on every one, then the best of them go along
+      const total = most ? given.pictures.length : 0;
+      let views = [];
+      let unread = 0;
+      if (total > AT_ONCE) {
+        const sets = [];
+        const each = Math.ceil(total / Math.ceil(total / AT_ONCE));
+        for (let i = 0; i < total; i += each) sets.push(Array.from({ length: Math.min(each, total - i) }, (_, k) => i + k + 1));
+        let through = 0;
+        const stage = () => bar.step(`Looking at ${total} pictures: ${through} of ${sets.length} sets done`, (0.25 * (through + 1)) / sets.length, 40);
+        stage();
+        const look = async () => {
+          for (let set = todo.shift(); set && !run.signal.aborted; set = todo.shift()) {
+            const read = async () => readNotes(await sample.json(notesPrompt(set, total), { images: await sheets(most, set), modelTier: 'complex', signal: run.signal }), set);
+            let got = [];
+            for (let go = 0; go < 2 && !got.length && !run.signal.aborted; go++) {
+              try { got = await read(); } catch (e) { if (run.signal.aborted) return; if (['usage_limit', 'not_authorized', 'not_granted', 'session_expired', 'image_rejected'].includes(e?.code)) throw e; console.warn('Pictures:', e?.code || e?.message); }
+            }
+            if (!got.length) unread += set.length;
+            views.push(...got);
+            through++;
+            if (busy === run && through < sets.length) stage();
+          }
+        };
+        const todo = [...sets];
+        await Promise.all([look(), look()]);
+        if (run.signal.aborted) return;
+        views.sort((a, b) => a.picture - b.picture);
+        bar.step(link ? 'Looking up the listing' : 'Reading the room sizes', 0.45, link ? 80 : 40);
+      }
+      const chosen = choosePictures(views, total, AT_ONCE);
+      const images = total ? await sheets(most, chosen) : [];
+      const pictures = chosen.length;
       const ask = { ...(images.length ? { images } : {}), modelTier: 'complex', signal: run.signal };
       const notes = given.notes.trim().slice(0, 8000);
       const seen = (size) => (onText) => { const len = onText?.text?.length || 0; if (len) bar.seen(len / size); };
       let known = readLookup({});
-      try { const q = await sample.json(lookupPrompt({ link, notes, pictures, web }), { ...ask, ...(web ? { webSearch: true } : {}) }); known = readLookup(q?.table || q?.facts ? q : q?.data ?? q); } catch (e) { if (run.signal.aborted) return; if (WHY[e?.code] && e.code !== 'invalid_json') throw e; console.warn('Looking up:', e?.code || e?.message); }
+      try { const q = await sample.json(lookupPrompt({ link, notes, pictures, web, views }), { ...ask, ...(web ? { webSearch: true } : {}) }); known = readLookup(q?.table || q?.facts ? q : q?.data ?? q); } catch (e) { if (run.signal.aborted) return; if (WHY[e?.code] && e.code !== 'invalid_json') throw e; console.warn('Looking up:', e?.code || e?.message); }
       if (run.signal.aborted) return;
       if (!known.table.length && !pictures && notes.length < 20 && !guess) {
         anyway = true;
         throw new Error(`The room sizes of this listing could not be found${known.facts ? `. All that was found: ${known.facts}` : ''}. Open the listing, then add a screenshot of its room table, or paste it, with a few photos. Without them the house would only be a guess.`);
       }
       bar.step(known.table.length ? `Laying out ${known.table.length} listed rooms` : 'Laying out the rooms', given.furnish ? 0.72 : 0.96, 75);
-      let raw = await sample.json(housePrompt({ link, notes, pictures, web: false, facts: known.facts, table: known.table }), { ...ask, onText: seen(9000) });
+      let raw = await sample.json(housePrompt({ link, notes, pictures, web: false, facts: known.facts, table: known.table, views }), { ...ask, onText: seen(9000) });
       if (run.signal.aborted) return;
       raw = raw?.storeys ? raw : raw?.data ?? raw;
       const house = houseFrom(raw, known);
       house.seen = pictures;
+      if (views.length) house.views = views;
       let bare = 0;
       if (given.furnish) {
         const all = house.levels.length;
@@ -152,6 +220,7 @@ export function initHouse(store, app) {
       const flights = house.levels.reduce((s, l) => s + l.furniture.filter((f) => f.model === 'stairs').length, 0);
       ready = { house };
       note = `${house.report.name}: ${n} ${n === 1 ? 'room' : 'rooms'} on ${house.levels.length} ${house.levels.length === 1 ? 'storey' : 'storeys'}${flights ? `, ${flights} ${flights === 1 ? 'staircase' : 'staircases'}` : ''}. ${house.report.rows ? `${house.report.set} of the ${house.report.rows} listed room sizes are used.` : FROM[house.report.sizes]}${bare ? ` ${bare === 1 ? 'One storey' : `${bare} storeys`} could not be furnished.` : ''}`;
+      if (unread) note += ` ${unread} of the ${total} pictures could not be read.`;
     } catch (e) {
       if (run.signal.aborted) return;
       run.abort();

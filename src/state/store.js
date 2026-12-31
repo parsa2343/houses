@@ -22,6 +22,8 @@ export function createDefaultState() {
     tool: 'select', // 'select' | 'wall' | 'door' | 'window' | 'calibrate' | 'spawn' | 'pan'
     doorStyle: 'single', // 'single' | 'double' | 'closet'
     selected: null, // { type: 'wall'|'door'|'window'|'furniture', id: string } | null
+    levels: [], // [{ id, name, walls, ... }] lowest first; empty for a home on one floor
+    level: 0, // the one in view
     walls: [],
     doors: [],
     windows: [],
@@ -94,6 +96,18 @@ function normaliseItem(f) {
   return item;
 }
 
+/** What belongs to one storey. The storey in view lives in the state itself, the others in state.levels. */
+const PER_LEVEL = ['walls', 'doors', 'windows', 'furniture', 'roomMeta', 'spawn'];
+const pickLevel = (l) => Object.fromEntries(PER_LEVEL.map((k) => [k, l[k]]));
+const NO_PICTURE = { image: null, name: '', widthPx: 0, heightPx: 0, opacity: 0.55, visible: true };
+
+function centreOf(walls) {
+  if (!walls.length) return { x: 0, y: 0, angle: 0 };
+  const xs = walls.flatMap((w) => [w.x1, w.x2]);
+  const ys = walls.flatMap((w) => [w.y1, w.y2]);
+  return { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2, angle: 0 };
+}
+
 export class Store {
   constructor() {
     this.state = createDefaultState();
@@ -101,6 +115,50 @@ export class Store {
     this.history = [];
     this.future = [];
     this.maxHistory = 60;
+    this.pictures = new Map(); // storey id -> the plan picture under it
+  }
+
+  // ------------------------------------------------------------- storeys, lowest first
+
+  /** Every storey with its contents as they are now. */
+  floors() {
+    const live = pickLevel(this.state);
+    if (!this.state.levels.length) return [{ id: 'home', name: 'Ground floor', ...live }];
+    return this.state.levels.map((l, i) => (i === this.state.level ? { ...l, ...live } : l));
+  }
+
+  /** Puts another storey in view. */
+  showLevel(i, floors = this.floors()) {
+    if (!floors[i]) return;
+    const { levels, level, blueprint, settings } = this.state;
+    this.pictures.set(levels[level]?.id || 'home', { blueprint, ppm: settings.pixelsPerMeter });
+    const pic = this.pictures.get(floors[i].id);
+    this.state.blueprint = pic?.blueprint || { ...NO_PICTURE };
+    if (pic) settings.pixelsPerMeter = pic.ppm;
+    Object.assign(this.state, { levels: floors, level: i, ...pickLevel(floors[i]), focusRoom: null, selected: null });
+    this.emit('level');
+  }
+
+  /** Adds a storey above or below the one in view and shows it. */
+  addLevel(where, data) {
+    this.pushHistory();
+    const floors = this.floors();
+    const at = this.state.level + (where === 'above' ? 1 : 0);
+    floors.splice(at, 0, { id: genId('level'), name: data.name, ...this.readLevel(data) });
+    if (where !== 'above') this.state.level++;
+    this.state.levels = floors;
+    this.showLevel(at, floors);
+  }
+
+  removeLevel() {
+    const floors = this.floors();
+    if (floors.length < 2) return;
+    this.pushHistory();
+    const { level } = this.state;
+    const next = Math.max(0, level - 1);
+    const [gone] = floors.splice(level, 1);
+    this.showLevel(next, floors);
+    this.pictures.delete(gone.id);
   }
 
   subscribe(fn) {
@@ -123,6 +181,8 @@ export class Store {
       roomMeta: this.state.roomMeta,
       spawn: this.state.spawn,
       settings: this.state.settings,
+      level: this.state.level,
+      levels: this.state.levels.map((l, i) => (i === this.state.level ? { id: l.id, name: l.name } : l)),
     });
   }
 
@@ -144,23 +204,30 @@ export class Store {
     if (!(s?.type === 'furniture' && this.getFurniture(s.id))) this.state.selected = null;
   }
 
+  /** Undo may lead back to another storey; its plan picture comes along. */
+  restore(json) {
+    const was = this.state.levels[this.state.level]?.id || 'home';
+    this.pictures.set(was, { blueprint: this.state.blueprint, ppm: this.state.settings.pixelsPerMeter });
+    const { units } = this.state.settings;
+    const next = JSON.parse(json);
+    Object.assign(this.state, next, { settings: { ...next.settings, units } });
+    const id = this.state.levels[this.state.level]?.id || 'home';
+    if (id !== was) this.state.blueprint = this.pictures.get(id)?.blueprint || { ...NO_PICTURE };
+    this.keepSelected();
+    this.emit('geometry');
+  }
+
   undo() {
     if (this.history.length === 0) return false;
     this.future.push(this.snapshot());
-    const prev = JSON.parse(this.history.pop());
-    Object.assign(this.state, prev, { settings: { ...prev.settings, units: this.state.settings.units } });
-    this.keepSelected();
-    this.emit('geometry');
+    this.restore(this.history.pop());
     return true;
   }
 
   redo() {
     if (this.future.length === 0) return false;
     this.history.push(this.snapshot());
-    const next = JSON.parse(this.future.pop());
-    Object.assign(this.state, next, { settings: { ...next.settings, units: this.state.settings.units } });
-    this.keepSelected();
-    this.emit('geometry');
+    this.restore(this.future.pop());
     return true;
   }
 
@@ -369,52 +436,42 @@ export class Store {
     return true;
   }
 
-  loadPlanData(data, { keepBlueprint = false } = {}) {
-    this.pushHistory();
-    this.state.walls = (data.walls || []).map((w) => ({
-      id: w.id || genId('w'),
-      x1: w.x1,
-      y1: w.y1,
-      x2: w.x2,
-      y2: w.y2,
-      thickness: w.thickness ?? this.state.settings.wallThickness,
-      height: w.height ?? this.state.settings.wallHeight,
-      photoUrl: w.photoUrl || null,
-      color: w.color || null,
+  /** One storey as the app keeps it, from saved or generated data. */
+  readLevel(data) {
+    const { settings } = this.state;
+    const walls = (data.walls || []).map((w) => ({
+      id: w.id || genId('w'), x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2,
+      thickness: w.thickness ?? settings.wallThickness, height: w.height ?? settings.wallHeight,
+      photoUrl: w.photoUrl || null, color: w.color || null,
       paint: Array.isArray(w.paint) ? w.paint.filter((p) => p && typeof p.color === 'string').map((p) => ({ ...p })) : [],
     }));
-    const validWallIds = new Set(this.state.walls.map((w) => w.id));
-    this.state.doors = (data.doors || [])
-      .filter((d) => validWallIds.has(d.wallId))
-      .map((d) => ({
-        id: d.id || genId('d'),
-        wallId: d.wallId,
-        t: d.t,
-        width: d.width ?? 0.92,
-        height: d.height ?? 2.1,
-        style: d.style || 'single',
-        swingDir: d.swingDir ?? 1,
-        hingeSide: d.hingeSide ?? 'start',
-      }));
-    this.state.windows = (data.windows || [])
-      .filter((w) => validWallIds.has(w.wallId))
-      .map((w) => ({
-        id: w.id || genId('win'),
-        wallId: w.wallId,
-        t: w.t,
-        width: w.width ?? 1.4,
-        height: w.height ?? 1.35,
-        sillHeight: w.sillHeight ?? 0.9,
-      }));
+    const known = new Set(walls.map((w) => w.id));
+    return {
+      walls,
+      doors: (data.doors || []).filter((d) => known.has(d.wallId)).map((d) => ({
+        id: d.id || genId('d'), wallId: d.wallId, t: d.t, width: d.width ?? 0.92, height: d.height ?? 2.1,
+        style: d.style || 'single', swingDir: d.swingDir ?? 1, hingeSide: d.hingeSide ?? 'start',
+      })),
+      windows: (data.windows || []).filter((w) => known.has(w.wallId)).map((w) => ({
+        id: w.id || genId('win'), wallId: w.wallId, t: w.t, width: w.width ?? 1.4, height: w.height ?? 1.35, sillHeight: w.sillHeight ?? 0.9,
+      })),
+      furniture: (data.furniture || []).map((f) => normaliseItem({ ...f, id: f.id || genId('furn') })),
+      roomMeta: (data.roomMeta || []).map((m) => ({ ...m })),
+      spawn: data.spawn ? { ...data.spawn } : centreOf(walls),
+    };
+  }
+
+  loadPlanData(data, { keepBlueprint = false } = {}) {
+    this.pushHistory();
     loadAssets(data.assets);
-    this.state.furniture = (data.furniture || []).map((f) => normaliseItem({ ...f, id: f.id || genId('furn') }));
-    this.state.roomMeta = (data.roomMeta || []).map((m) => ({ ...m }));
+    if (data.levels?.length) {
+      const level = Math.max(0, Math.min(data.levels.length - 1, data.level || 0));
+      this.state.levels = data.levels.map((l, i) => ({ id: l.id || genId('level'), name: String(l.name || `Floor ${i + 1}`).slice(0, 40), ...this.readLevel(i === level && data.walls ? data : l) }));
+      this.state.level = level;
+    } else if (!keepBlueprint) { this.state.levels = []; this.state.level = 0; } // a plan picture fills only the storey in view
+    if (!keepBlueprint) this.pictures.clear();
+    Object.assign(this.state, data.levels?.length ? pickLevel(this.state.levels[this.state.level]) : this.readLevel(data));
     this.state.focusRoom = data.focusRoom ?? null;
-    if (data.spawn) {
-      this.state.spawn = { ...data.spawn };
-    } else {
-      this.autoCenterSpawn();
-    }
     if (data.settings) {
       this.state.settings = { ...this.state.settings, ...data.settings };
     }
@@ -432,27 +489,10 @@ export class Store {
     this.emit('planLoaded');
   }
 
-  autoCenterSpawn() {
-    if (this.state.walls.length === 0) {
-      this.state.spawn = { x: 0, y: 0, angle: 0 };
-      return;
-    }
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const w of this.state.walls) {
-      minX = Math.min(minX, w.x1, w.x2);
-      maxX = Math.max(maxX, w.x1, w.x2);
-      minY = Math.min(minY, w.y1, w.y2);
-      maxY = Math.max(maxY, w.y1, w.y2);
-    }
-    this.state.spawn = {
-      x: (minX + maxX) / 2,
-      y: (minY + maxY) / 2,
-      angle: 0,
-    };
-  }
-
   clearWalls() {
     this.pushHistory();
+    this.state.levels = [];
+    this.state.level = 0;
     this.state.walls = [];
     this.state.doors = [];
     this.state.windows = [];
@@ -487,11 +527,13 @@ export class Store {
     return JSON.stringify(
       {
         version: 3,
+        level: this.state.level,
+        levels: this.state.levels.map((l, i) => (i === this.state.level ? { id: l.id, name: l.name } : l)),
         walls: this.state.walls,
         doors: this.state.doors,
         windows: this.state.windows,
         furniture: this.state.furniture,
-        assets: assetsFor(this.state.furniture),
+        assets: assetsFor(this.floors().flatMap((l) => l.furniture)),
         roomMeta: this.state.roomMeta,
         focusRoom: this.state.focusRoom,
         spawn: this.state.spawn,

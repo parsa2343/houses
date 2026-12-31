@@ -417,7 +417,7 @@ button.angle[aria-expanded='true'] { background: var(--accent); color: #fff; }
 @media (max-width: 560px) { .topbar .brand { display: none; } }
 
 /* ---------- rooms from photos */
-#photos-dialog { width: min(680px, calc(100vw - 24px)); }
+#photos-dialog, #house-dialog { width: min(680px, calc(100vw - 24px)); }
 .photo-room { display: grid; gap: 10px; padding: 12px; background: var(--sunk); border-radius: var(--r); }
 .photo-room .row { display: flex; gap: 8px; align-items: center; }
 .photo-room .row input { flex: 1; min-width: 0; }
@@ -444,3 +444,14 @@ button.angle[aria-expanded='true'] { background: var(--accent); color: #fff; }
 .lens[hidden] { display: none; }
 .progress-line { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #14573f 40%, #cfe2d8 40%) 0 0 / 200% 100%; animation: progress-line 1.4s linear infinite; }
 @keyframes progress-line { from { background-position: 200% 0; } to { background-position: 0 0; } }
+
+/* Storeys, the highest on top */
+#floors { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); z-index: 3; display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--lift); padding: 4px; border-radius: 10px; max-width: 132px; }
+#floors[hidden] { display: none; }
+#floors button { min-height: 40px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.floor-row { display: flex; gap: 8px; }
+.floor-row input { flex: 1; min-width: 0; }
+@media (max-width: 760px) {
+  #floors { right: 8px; top: 124px; transform: none; max-width: 104px; font-size: 13px; }
+  #workspace:has(#panel.open) #floors { display: none; }
+}

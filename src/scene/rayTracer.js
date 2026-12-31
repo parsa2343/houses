@@ -21,7 +21,7 @@ const level = () => (quality.best ? 2 : 1);
 const SECONDS = { base: 8, lamp: 2.5 }; // most time the clean version of a layer may take
 const MAX_LIGHTS = 16;
 const VERSION = 2; // raise when the tracing changes, so light stored by an older version is not used
-const KEPT = 2; // layouts kept at hand, so a door opened and closed again costs nothing
+const KEPT = 5; // layouts kept at hand, so a door opened and closed again costs nothing
 const NAMES = 26; // most layers a layout may have
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const vec4s = () => Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4());
@@ -246,7 +246,7 @@ export class RayTracer {
     let tris = 0;
     root.updateMatrixWorld(true);
     root.traverseVisible((o) => {
-      if (!o.isMesh) return;
+      if (!o.isMesh || o.isInstancedMesh) return; // thin bars cast no light worth tracing
       const m = Array.isArray(o.material) ? o.material[0] : o.material;
       if (m.transparent || m.userData.lamp) return;
       meshes.push([o, m]);

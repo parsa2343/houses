@@ -12,7 +12,7 @@ const ALIASES = {
   ottoman: 'footstool', 'office-chair': 'desk chair', vanity: 'sink basin', 'cube-shelf': 'kallax shelves', picture: 'poster frame painting', rug: 'carpet', stool: 'bar stool',
 };
 const WORDS = { Sofas: 'sofa couch', Chairs: 'chair seat', Tables: 'table', Storage: 'storage cabinet', Beds: 'bed', 'Lights and screens': 'lamp light', Rugs: 'rug carpet', Decor: 'decor' };
-const ORDER = ['Sofas', 'Chairs', 'Tables', 'Storage', 'Beds', 'Rugs', 'Lights and screens', 'Decor', 'Kitchen', 'Bath'];
+const ORDER = ['Sofas', 'Chairs', 'Tables', 'Storage', 'Beds', 'Rugs', 'Lights and screens', 'Decor', 'Kitchen', 'Bath', 'Stairs'];
 const label = (g) => (g === 'Lights and screens' && from === 'shops' ? 'Lamps' : g);
 const has = (text, q) => q.split(/\s+/).every((w) => text.toLowerCase().includes(w));
 let from = PRODUCTS.length ? 'shops' : 'basic';

@@ -1,5 +1,5 @@
 import './style.css';
-import { store } from './state/store.js';
+import { genId, store } from './state/store.js';
 import { BlueprintEditor } from './editor/blueprintEditor.js';
 import { Walkthrough3D, mountOf } from './scene/walkthrough3D.js';
 import { loadPhotos } from './scene/photos.js';
@@ -17,6 +17,9 @@ import { degrees, initTurnHandle, turnControls } from './ui/rotate.js';
 import { initSheet } from './ui/sheet.js';
 import { initDragIn } from './ui/dragIn.js';
 import { initCustom } from './ui/custom.js';
+import { initHouse } from './ui/house.js';
+import { SLAB } from './furniture/stairs.js';
+import { outerShell, placeStairs, stairsOf, takenBy } from './geometry/storeys.js';
 import { initWalkControls } from './ui/walkControls.js';
 import { loadAutosave, readPref, saveFile, writeAutosave, writePref } from './platform.js';
 import { quality } from './utils/quality.js';
@@ -50,6 +53,7 @@ const viewer = new Walkthrough3D($('viewport-3d'), store, {
   onDoorPrompt: (i) => walk?.door(i),
   onAnchor: (a) => placeSelBar(a),
   onRooms: () => renderRoomPicker(),
+  onLevel: (step) => store.showLevel(state.level + step),
   onModelError: (item, e) => toast(`${item.name} could not be shown. ${e.message}`),
 });
 walk = initWalkControls(store, viewer);
@@ -59,7 +63,8 @@ let shell = '';
 const shellKey = () => {
   const { units, evening, pixelsPerMeter, ...s } = state.settings;
   const { thumbs, ...rp } = state.roomPhotos;
-  return JSON.stringify([state.walls, state.doors, state.windows, state.roomMeta.map(({ name, light, ...m }) => m), s, rp]);
+  const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);
+  return JSON.stringify([state.level, steps(state.levels[state.level - 1]), state.levels[state.level + 1] ? steps(state) : 0, state.walls, state.doors, state.windows, state.roomMeta.map(({ name, light, ...m }) => m), s, rp]);
 };
 function sync() {
   if (state.mode === '2d') { editor.render(); return; }
@@ -153,6 +158,29 @@ const app = {
     $('swap-note').hidden = false;
     $('swap-note').replaceChildren(`Choose what replaces ${f.name}. `, h('button', { type: 'button', class: 'btn small', onclick: endSwap }, 'Cancel'));
   },
+  /** Ceiling height of the storey in view. */
+  height: () => Math.max(0, ...state.walls.map((w) => w.height || 0)) || state.settings.wallHeight,
+  house: () => house.open(),
+  addFloor(where) {
+    const floors = store.floors();
+    const here = floors[state.level];
+    if (!here.walls.length) { toast('Draw the walls of this storey first.'); return; }
+    const walls = outerShell(here, genId);
+    const NAMES = ['Ground floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor'];
+    const name = where === 'below' ? 'Basement' : NAMES[NAMES.indexOf(here.name) + 1] || (/base/i.test(here.name) ? 'Ground floor' : `Floor ${floors.length + 1}`);
+    const fresh = { name, walls, doors: [], windows: [], furniture: [], roomMeta: [], spawn: { ...here.spawn } };
+    const [low, high] = where === 'above' ? [here, fresh] : [fresh, here];
+    const below = where === 'above' && floors[state.level - 1];
+    const rise = app.height() + SLAB;
+    const old = where === 'above' && stairsOf(here)[0]; // stairs already waiting for a storey to lead to
+    const item = old ? null : placeStairs(low, high, rise, null, below ? stairsOf(below).flatMap((f) => takenBy(f, 'top')) : []);
+    const was = here.name;
+    store.addLevel(where, item && low === fresh ? { ...fresh, furniture: [item] } : fresh);
+    if (item && low === here) { state.levels[state.level - 1].furniture = [...state.levels[state.level - 1].furniture, item]; store.emit('geometry'); }
+    if (old) old.height = rise;
+    toast(item || old ? `${name} added, with stairs ${where === 'above' ? 'up from' : 'up to'} the ${was.toLowerCase()}. Draw its rooms in the Floor plan view.` : `${name} added. No free place for stairs was found: move furniture aside and add a Staircase from Furniture.`, 7000);
+  },
+  removeFloor() { const n = state.levels[state.level]?.name; store.removeLevel(); toast(`${n} removed. Undo brings it back.`); },
   roomPhotos: () => roomPhotos.open(),
   openRooms(data) { app.loadPlan(data); plan.render(); if (state.mode === '2d') setView('room'); },
   async newRoom() {
@@ -204,7 +232,8 @@ function add(item, how = 'wall') {
       if (on) { at = { x: on.x, y: on.y, rotation: on.rotation, fits: true }; item.elevation = on.height; } else { at = placeInRoom({ ...item, elevation: 0 }, room, state, how); item.elevation = 0; }
     } else at = placeInRoom(item, room, state, how);
   }
-  if (mount === 'ceiling') item.elevation = Math.max(0, state.settings.wallHeight - item.height);
+  if (mount === 'ceiling') item.elevation = Math.max(0, app.height() - item.height);
+  if (item.model === 'stairs') item.height = app.height() + SLAB;
   store.addFurniture({ ...item, x: at.x, y: at.y, rotation: at.rotation });
   openPanel(isNarrow() ? null : 'objects');
   toast(at.fits ? isNarrow() ? 'Added. Drag it into place.' : `${item.name} added. Drag it into place.` : `${item.name} does not fit in the free space here. Move or remove something first.`);
@@ -216,7 +245,8 @@ const draggable = initDragIn({
   started() { if (isNarrow()) $('panel').classList.add('aside'); },
   enter(item, place) {
     endSwap();
-    if (mountOf(item) === 'ceiling') item.elevation = Math.max(0, state.settings.wallHeight - item.height);
+    if (mountOf(item) === 'ceiling') item.elevation = Math.max(0, app.height() - item.height);
+    if (item.model === 'stairs') item.height = app.height() + SLAB;
     if (mountOf(item) === 'small') item.elevation = 0;
     const at = (roomsOf(state).find((r) => r.id === state.focusRoom) || roomsOf(state)[0])?.center || { x: 0, y: 0 };
     const before = store.history.length;
@@ -254,6 +284,7 @@ const custom = initCustom(store, { add });
 const inspector = initInspector(store, app);
 const plan = initPlanPanel(store, app);
 const roomPhotos = initRoomPhotos(store, app);
+const house = initHouse(store, app);
 
 // ------------------------------------------------------------------ dialogs
 
@@ -312,6 +343,11 @@ $('stage').addEventListener('drop', (e) => { e.preventDefault(); drags = 0; drop
 
 // ------------------------------------------------------------------ room view controls
 
+function renderFloors() {
+  const { levels, level } = state;
+  $('floors').hidden = levels.length < 2;
+  $('floors').replaceChildren(...levels.map((l, i) => h('button', { type: 'button', 'aria-pressed': String(i === level), title: l.name, onclick: () => { if (i !== state.level) store.showLevel(i); } }, l.name)).reverse());
+}
 function renderRoomPicker() {
   const rooms = roomsOf(state);
   const names = roomNames(rooms, state);
@@ -413,6 +449,7 @@ function refresh(reason) {
   inspector.render(reason);
   if (reason === 'move') return;
   renderSelBar();
+  renderFloors();
   if (state.mode === '2d') renderRoomPicker();
   $('btn-undo').disabled = !store.history.length;
   $('btn-redo').disabled = !store.future.length;

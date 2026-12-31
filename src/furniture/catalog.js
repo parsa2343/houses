@@ -5,6 +5,7 @@
 
 import { PLANTS, plant } from './plants.js';
 import { box, cyl, tube } from './parts.js';
+import { stairs } from './stairs.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const range = (n) => Array.from({ length: n }, (_, i) => i);
@@ -877,6 +878,8 @@ export const CATALOG = [
   M('arc-lamp', 'Lights and screens', 'Arc lamp', [150, 34, 200], floorLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), metal: S('metal', BRASS, 'Metal'), base: S('marble', '#efece7', 'Base'), legs: S('wood', OAK, 'Legs') }, { set: { style: 'arc' } }),
   M('table-lamp', 'Lights and screens', 'Table lamp', [34, 34, 52], tableLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), base: S('ceramic', '#8d9a8f', 'Base') }, { cat: 'small', elev: 55 }),
   M('pendant', 'Lights and screens', 'Pendant light', [50, 50, 90], pendant, { shade: S('rattan', '#c9a670', 'Shade'), bulb: S('light', '#fff0d2', 'Bulb'), metal: S('metal', BLACK, 'Cord') }, { cat: 'ceiling', place: 'centre', options: { style: { label: 'Style', values: { woven: 'Woven', dome: 'Dome', globe: 'Globe' } } }, set: { style: 'woven' } }),
+
+  M('stairs', 'Stairs', 'Staircase', [95, 390, 310], stairs, { tread: S('wood', OAK, 'Steps'), riser: S('painted', WHITE, 'Risers'), post: S('metal', BLACK, 'Balusters'), rail: S('wood', OAK, 'Handrail') }, { cat: 'stairs', options: { shape: { label: 'Shape', values: { straight: 'Straight', l: 'Quarter turn', u: 'Half turn' } }, turn: { label: 'Turns to the', values: { left: 'Left', right: 'Right' } }, rail: { label: 'Handrail', values: { left: 'Left side', right: 'Right side', both: 'Both sides', none: 'None' } } }, set: { shape: 'straight', turn: 'left', rail: 'left' } }),
 
   M('rug', 'Decor', 'Area rug', [240, 170, 1.2], rug, { main: S('rug', '#cfc3ae', 'Pile'), border: S('rug', '#8a7a66', 'Border') }, { cat: 'rug', place: 'centre', options: { border: YES('Border'), shape: { label: 'Shape', values: { rect: 'Rectangle', round: 'Round' } } }, set: { border: 'yes', shape: 'rect' } }),
   M('plant', 'Decor', 'Potted plant', [75, 75, 160], plant, { leaf: S('leaf', '#4c6b41', 'Leaves'), stem: S('foliage', '#6f8a4c', 'Leaf stalks'), trunk: S('bark', '#7a6248', 'Stem'), pot: S('ceramic', '#d8d2c6', 'Pot'), soil: S('soil', '#4a392c', 'Soil') }, { options: { kind: { label: 'Plant', values: PLANTS } }, set: { kind: 'fiddle' } }),

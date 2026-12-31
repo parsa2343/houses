@@ -18,13 +18,15 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { windowGlass, buildHouse3D, roomMeta } from './houseBuilder.js';
 import { buildFurniture, placeFurniture, furnitureColliders } from './furnitureBuilder.js';
 import { repaintSurfaces, setLampLevel, slotMaterial } from './materials.js';
-import { isIndoors, keepIndoors, pointInPolygon, roomAt, roomNames, sidesOf } from '../geometry/rooms.js';
+import { isIndoors, pointInPolygon, roomAt, roomNames, sidesOf } from '../geometry/rooms.js';
 import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
 import { WARMTH, isLamp, isLit, lampColor, warmthOf } from '../furniture/warmth.js';
 import { loadLight, saveLight } from '../platform.js';
 import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
 import { pointOnWall } from '../geometry/faces.js';
+import { stairsOf } from '../geometry/storeys.js';
+import { heightAt } from '../furniture/stairs.js';
 import { quality } from '../utils/quality.js';
 
 const STUB = 0.1;
@@ -42,6 +44,7 @@ export class Walkthrough3D {
     this.onPointerLockChange = callbacks.onPointerLockChange || (() => {});
     this.onDoorPrompt = callbacks.onDoorPrompt || (() => {});
     this.onRooms = callbacks.onRooms || (() => {});
+    this.onLevel = callbacks.onLevel || (() => {});
     this.onAnchor = callbacks.onAnchor || (() => {});
     this.onModelError = callbacks.onModelError || (() => {});
 
@@ -75,6 +78,8 @@ export class Walkthrough3D {
     this.yaw = 0;
     this.pitch = 0;
     this.eyeHeight = 1.65;
+    this.feet = 0; // height you stand at, above the floor of this storey
+    this.lift = 0; // the same, eased for the camera
     this.playerRadius = 0.24;
     this.keys = new Set();
     this.joystickInput = { x: 0, y: 0 };
@@ -316,6 +321,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     for (const { obj } of this.furnitureObjects.values()) put(obj, true);
     for (const f of this.houseRoot.getObjectByName('Floor').children) put(f, true);
     if (this.ceilingGroup) put(this.ceilingGroup, true);
+    if (this.wells) { put(this.wells.above, true); put(this.wells.below, true); }
     const ok = this.tracer.build(this.houseRoot, this.rooms);
     for (const [o, v, k, y] of was.reverse()) { o.visible = v; o.scale.y = k; o.position.y = y; }
     this.houseRoot.updateMatrixWorld(true);
@@ -894,6 +900,11 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const built = buildHouse3D(this.store.state, { furniture: false });
     this.houseRoot = built.root;
     this.ceilingGroup = built.ceilingGroup;
+    this.wells = built.wells;
+    this.stood = null;
+    const { levels = [], level = 0 } = this.store.state;
+    this.stairsDown = stairsOf(levels[level - 1]);
+    this.hasAbove = Boolean(levels[level + 1]);
     this.wallColliders = built.colliders;
     this.doorControllers = built.doorControllers;
     for (const d of this.doorControllers) if (doorsOpen.get(d.id)) { d.isOpen = true; d.targetOpen = 1; }
@@ -1045,6 +1056,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       obj.visible = !room || (f && pointInPolygon(f.x, f.y, room.outer));
     }
     if (this.ceilingGroup) this.ceilingGroup.visible = walk && this.store.state.settings.showCeiling;
+    if (this.wells) { this.wells.above.visible = walk; this.wells.below.visible = walk || !room || this.stairsDown.some((s) => pointInPolygon(s.x, s.y, room.outer)); }
     if (this.exterior) this.exterior.visible = walk;
     this.cullRooms();
     this.changed();
@@ -1133,6 +1145,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   }
 
   applyCameraMode(mode, resetPosition = false, animate = false) {
+    // One camera serves both views, so where you stood is kept for when you walk again
+    if (this.walking && mode === 'orbit') this.stood = { x: this.camera.position.x, z: this.camera.position.z, feet: this.feet, yaw: this.yaw, pitch: this.pitch };
     this.pace = this.freshPace();
     this.setFov();
     this.updateVisibility();
@@ -1140,6 +1154,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     if (mode === 'orbit') {
       if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
       this.orbit.enabled = true;
+      this.walking = false;
+      this.arrive = null;
       this.frame('corner', animate);
       this.onDoorPrompt(null);
     } else {
@@ -1148,19 +1164,54 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       this.updateCutaway(true);
       const r = this.focus;
       const { x, y } = this.store.state.spawn;
-      if (r && !pointInPolygon(x, y, r.poly)) this.enterRoom(r);
-      else if (r) this.resetToSpawn();
-      else if (resetPosition || !this.walked) this.resetToSpawn();
-      this.walked = true;
+      const back = this.arrive || (!r && !resetPosition ? (this.walking ? { x: this.camera.position.x, z: this.camera.position.z, feet: this.feet, yaw: this.yaw, pitch: this.pitch } : this.stood) : null);
+      this.arrive = null;
+      if (back) this.standAt(back);
+      else if (r && !pointInPolygon(x, y, r.poly)) this.enterRoom(r);
+      else this.resetToSpawn();
+      this.stayInside();
+      this.walking = true;
     }
     this.applyDaylight();
     this.here = undefined;
     this.invalidate();
   }
 
+  standAt({ x, z, feet = 0, yaw, pitch }) {
+    this.setFov();
+    this.feet = this.lift = feet;
+    this.camera.position.set(x, feet + this.eyeHeight, z);
+    this.yaw = yaw;
+    this.pitch = pitch;
+    this.updateFirstPersonCameraRotation();
+  }
+
+  /** Whatever led here, nobody starts outside, in a wall or in a cupboard: they are moved into the nearest free room. */
+  stayInside() {
+    if (!this.rooms.length) return;
+    const { x, z } = this.camera.position;
+    if (this.onStairs(x, z)) return;
+    const q = this.resolveCollisions(x, z);
+    if (this.rooms.some((r) => pointInPolygon(x, z, r.poly)) && Math.hypot(q.x - x, q.z - z) < 0.01) return;
+    if (this.rooms.some((r) => pointInPolygon(q.x, q.z, r.poly)) && Math.hypot(q.x - x, q.z - z) < 0.5) {
+      const again = this.resolveCollisions(q.x, q.z);
+      if (Math.hypot(again.x - q.x, again.z - q.z) < 0.02) { this.standAt({ ...q, yaw: this.yaw, pitch: this.pitch }); return; }
+    }
+    this.enterRoom(roomAt(this.rooms, x, z) || [...this.rooms].sort((a, b) => b.area - a.area)[0]);
+  }
+
+  /** Height of the ground at a point: the floor, or stairs up from here or down to the storey below. Null off the stairs. */
+  onStairs(x, z) {
+    for (const s of this.stairsDown || []) { const h = heightAt(s, x, z); if (h !== null) return { h: h - s.height, s, down: true }; }
+    for (const s of stairsOf(this.store.state)) { const h = heightAt(s, x, z); if (h !== null) return { h: this.hasAbove || h < 1 ? h : 99, s }; }
+    return null;
+  }
+
   /** Stand near one end of a room, looking down its length. */
   enterRoom(r) {
-    const blocked = (x, y) => { const q = this.resolveCollisions(x, y); return Math.hypot(q.x - x, q.z - y) > 0.01 || !pointInPolygon(x, y, r.poly); };
+    this.setFov();
+    this.feet = this.lift = 0;
+    const blocked = (x, y) => { if (this.onStairs(x, y)) return true; const q = this.resolveCollisions(x, y); return Math.hypot(q.x - x, q.z - y) > 0.01 || !pointInPolygon(x, y, r.poly); };
     const long = r.width >= r.depth;
     let best = { x: r.center.x, y: r.center.y, s: -1 };
     for (let x = r.bounds.minX + 0.35; x < r.bounds.maxX; x += 0.2) for (let y = r.bounds.minY + 0.35; y < r.bounds.maxY; y += 0.2) {
@@ -1178,6 +1229,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const { spawn } = this.store.state;
     this.setFov();
     if (this.rooms.length && !isIndoors(this.rooms, spawn.x, spawn.y)) { this.enterRoom([...this.rooms].sort((a, b) => b.area - a.area)[0]); return; }
+    this.feet = this.lift = 0;
     this.camera.position.set(spawn.x, this.eyeHeight, spawn.y);
     // 2D angle 0 = +X, Three.js yaw 0 = -Z, so convert cleanly:
     this.yaw = -(spawn.angle || 0) - Math.PI / 2;
@@ -1413,6 +1465,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   updateFirstPerson(dt) {
     this.updateFirstPersonCameraRotation();
+    if (this.arrive) return; // the next storey is on its way
 
     // Movement vector in XZ plane (keyboard + mobile virtual joystick)
     let forward = this.joystickInput.y;
@@ -1443,12 +1496,37 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
       // Resolve collisions against solid walls + closed doors
       const resolved = this.resolveCollisions(nextX, nextZ);
-      const at = keepIndoors(this.rooms, this.camera.position, resolved);
+      const at = this.step(this.camera.position, resolved);
       this.camera.position.x = at.x;
       this.camera.position.z = at.z;
+      const on = this.onStairs(at.x, at.z);
+      this.feet = on ? on.h : 0;
+      // The storeys change places as your eyes pass the floor between them
+      const going = on && !on.down && this.feet > on.s.height - 1.5 ? 1 : on?.down && this.feet < -1.7 ? -1 : 0;
+      if (going) {
+        const feet = this.feet - going * on.s.height;
+        this.arrive = { x: at.x, z: at.z, feet, yaw: this.yaw, pitch: this.pitch };
+        this.onLevel(going);
+        return;
+      }
     }
 
-    this.camera.position.y = this.eyeHeight;
+    const gap = this.feet - this.lift;
+    this.lift = Math.abs(gap) < 0.002 ? this.feet : this.lift + gap * Math.min(1, dt * 14);
+    this.camera.position.y = this.lift + this.eyeHeight;
+  }
+
+  /** The full step if there is floor or a stair within reach of a foot, else a slide along one axis, else none. */
+  step(from, to) {
+    const here = this.onStairs(from.x, from.z);
+    const feet = here ? here.h : 0;
+    const free = !here && !isIndoors(this.rooms, from.x, from.z); // no closed room to stay in
+    for (const q of [to, { x: to.x, z: from.z }, { x: from.x, z: to.z }]) {
+      const on = this.onStairs(q.x, q.z);
+      if (Math.abs((on ? on.h : 0) - feet) > 0.45) continue;
+      if (on || free || !this.rooms.length || isIndoors(this.rooms, q.x, q.z)) return q;
+    }
+    return { x: from.x, z: from.z };
   }
 
   resolveCollisions(px, pz) {

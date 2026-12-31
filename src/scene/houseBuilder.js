@@ -6,7 +6,10 @@
 
 import * as THREE from 'three';
 import { paintOf } from '../geometry/faces.js';
-import { buildFurnitureGroup } from './furnitureBuilder.js';
+import { stairsOf } from '../geometry/storeys.js';
+import { SLAB, endsOf, openingOf } from '../furniture/stairs.js';
+import { itemSlots } from '../furniture/catalog.js';
+import { buildFurniture, buildFurnitureGroup, placeFurniture } from './furnitureBuilder.js';
 import { floorMaterial, wallMaterial, slotMaterial, imageTexture } from './materials.js';
 import { shaftsOnGlass } from './lightShader.js';
 import { metricUV } from './partMesh.js';
@@ -57,8 +60,9 @@ function cornerExtension(wall, atEnd, walls) {
   return Math.max(0, ext - 0.004); // with the 2 mm overlap, stops just inside the face it meets, or its edge shows as a dashed line
 }
 
-function flatGeometry(poly, y, faceDown = false) {
+function flatGeometry(poly, y, faceDown = false, holes = []) {
   const shape = new THREE.Shape(poly.map((p) => new THREE.Vector2(p.x, p.y)));
+  shape.holes = holes.map((q) => new THREE.Path(q.map((p) => new THREE.Vector2(p.x, p.y))));
   const g = new THREE.ShapeGeometry(shape); // UVs are x, y in metres
   g.rotateX(Math.PI / 2);
   g.translate(0, y, 0);
@@ -208,19 +212,28 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
     solid(cursor, len);
   }
 
+  // Stairs up from here open the ceiling, stairs up from the storey below open the floor
+  const levels = state.levels || [];
+  const down = stairsOf(levels[(state.level || 0) - 1]);
+  const up = levels[(state.level || 0) + 1] ? stairsOf(state) : [];
+  const holeIn = (r, s) => { const pts = openingOf(s).map((e) => e.a); return pts.every((p) => pointInPolygon(p.x, p.y, r.outer)) ? pts : null; };
+  const holesFor = (r, list) => list.map((s) => holeIn(r, s)).filter(Boolean);
+  const wells = buildWells({ up, down, rooms, walls, ceilingAt: maxWallH, mats });
+  root.add(wells.above, wells.below);
+
   // Floors and ceilings follow the rooms; a plan with no closed room falls back to its bounding box
   if (Number.isFinite(minX)) {
     const areas = rooms.length ? rooms : [{ id: null, outer: [{ x: minX, y: minZ }, { x: maxX, y: minZ }, { x: maxX, y: maxZ }, { x: minX, y: maxZ }] }];
     for (const r of areas) {
       const meta = r.id && roomMeta(state, r);
       const mat = meta?.floorStyle || meta?.floorColor ? floorMaterial(meta.floorStyle || settings.floorStyle, meta.floorColor) : mats.floorMat;
-      const floor = new THREE.Mesh(flatGeometry(r.outer, 0), mat);
+      const floor = new THREE.Mesh(flatGeometry(r.outer, 0, false, holesFor(r, down)), mat);
       floor.name = 'Floor';
       floor.receiveShadow = true;
       floor.userData.entity = { type: 'floor', id: r.id || 'floor' };
       floor.userData.roomId = r.id;
       floorGroup.add(floor);
-      const ceiling = new THREE.Mesh(flatGeometry(r.outer, maxWallH, true), mats.ceilingMat);
+      const ceiling = new THREE.Mesh(flatGeometry(r.outer, maxWallH, true, holesFor(r, up)), mats.ceilingMat);
       ceiling.name = 'Ceiling';
       ceiling.castShadow = true;
       ceilingGroup.add(ceiling);
@@ -240,7 +253,81 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
     ? { minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, maxWallH }
     : { minX: -4, maxX: 4, minZ: -4, maxZ: 4, cx: 0, cz: 0, maxWallH: 2.8 };
 
-  return { root, ceilingGroup, furnitureGroup, colliders, doorControllers, bounds, rooms };
+  return { root, wells, ceilingGroup, furnitureGroup, colliders, doorControllers, bounds, rooms };
+}
+
+/**
+ * What shows through a stair opening. The other storey is not drawn, so the opening leads into a plain
+ * landing with the stairs in it, which gives way to the real storey as you pass through.
+ */
+function buildWells({ up, down, rooms, walls, ceilingAt, mats }) {
+  const above = new THREE.Group();
+  const below = new THREE.Group();
+  above.name = 'WellAbove';
+  below.name = 'WellBelow';
+  if (!up.length && !down.length) return { above, below };
+  const plaster = wallMaterial('plaster', '#efece5').clone();
+  Object.assign(plaster, { side: THREE.DoubleSide, emissive: new THREE.Color('#efece5'), emissiveIntensity: 0.22 });
+  const boards = mats.floorMat.clone();
+  Object.assign(boards, { side: THREE.DoubleSide, emissive: new THREE.Color('#6d543c'), emissiveIntensity: 0.18 });
+  const add = (group, geo, mat) => { const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; group.add(m); return m; };
+  const upright = (group, a, b, y0, y1, mat = plaster) => {
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l < 0.01) return;
+    const m = add(group, metricUV(new THREE.PlaneGeometry(l, y1 - y0), 0), mat);
+    m.position.set((a.x + b.x) / 2, (y0 + y1) / 2, (a.y + b.y) / 2);
+    m.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x);
+  };
+  const room = (group, pts, toward, y0, y1, open) => {
+    // Box round the opening, with space to walk on where the stairs end
+    const reach = [...pts, ...toward];
+    const [x0, x1] = [Math.min(...reach.map((p) => p.x)) - 0.02, Math.max(...reach.map((p) => p.x)) + 0.02];
+    const [z0, z1] = [Math.min(...reach.map((p) => p.y)) - 0.02, Math.max(...reach.map((p) => p.y)) + 0.02];
+    const c = [{ x: x0, y: z0 }, { x: x1, y: z0 }, { x: x1, y: z1 }, { x: x0, y: z1 }];
+    c.forEach((a, i) => upright(group, a, c[(i + 1) % 4], y0, y1));
+    add(group, flatGeometry(c, y0, false, open === 'floor' ? [pts] : []), boards);
+    if (open === 'floor') add(group, flatGeometry(c, y1, true), plaster);
+  };
+  const landing = (s, key) => { const { [key]: p } = endsOf(s, 1.9); const { [key]: q } = endsOf(s, 0); const [dx, dy] = [(p.x - q.x) / 1.9, (p.y - q.y) / 1.9]; return [{ x: p.x - dy * 0.55, y: p.y + dx * 0.55 }, { x: p.x + dy * 0.55, y: p.y - dx * 0.55 }]; };
+  for (const s of up) {
+    const edges = openingOf(s);
+    const pts = edges.map((e) => e.a);
+    const floor = Math.max(ceilingAt + 0.05, s.height);
+    for (const e of edges) upright(above, e.a, e.b, ceilingAt, floor);
+    room(above, pts, landing(s, 'top'), floor, floor + 2.4, 'floor');
+  }
+  for (const s of down) {
+    const edges = openingOf(s);
+    const pts = edges.map((e) => e.a);
+    if (!rooms.some((r) => pts.every((p) => pointInPolygon(p.x, p.y, r.outer)))) continue;
+    for (const e of edges) upright(below, e.a, e.b, -SLAB, 0);
+    room(below, pts, landing(s, 'bottom'), -s.height, -SLAB, 'ceiling');
+    const body = buildFurniture(s);
+    placeFurniture(body, s);
+    body.position.y -= s.height;
+    below.add(body);
+    // A guard rail wherever the opening is not against a wall, except where you step off
+    const nearWall = (e) => { const m = { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 }; return walls.some((w) => { const l = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1; const u = ((m.x - w.x1) * (w.x2 - w.x1) + (m.y - w.y1) * (w.y2 - w.y1)) / l; const d = Math.abs((m.x - w.x1) * (w.y2 - w.y1) - (m.y - w.y1) * (w.x2 - w.x1)) / l; return u > 0 && u < l && d < (w.thickness || 0.18) / 2 + 0.2; }); };
+    const slots = itemSlots(s);
+    const [metal, wood] = [slotMaterial(slots.post), slotMaterial(slots.rail)];
+    for (const e of edges) {
+      if (e.exit || nearWall(e)) continue;
+      const l = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
+      if (l < 0.15) continue;
+      const angle = -Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x);
+      const n = Math.max(2, Math.round(l / 0.12));
+      const bars = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.008, 0.008, 0.92, 8), metal, n + 1);
+      const at = new THREE.Matrix4();
+      for (let i = 0; i <= n; i++) bars.setMatrixAt(i, at.makeTranslation(e.a.x + ((e.b.x - e.a.x) * i) / n, 0.46, e.a.y + ((e.b.y - e.a.y) * i) / n));
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(l + 0.04, 0.045, 0.06), wood);
+      rail.position.set((e.a.x + e.b.x) / 2, 0.94, (e.a.y + e.b.y) / 2);
+      rail.rotation.y = angle;
+      bars.castShadow = rail.castShadow = rail.receiveShadow = true;
+      bars.userData.thin = true;
+      below.add(bars, rail);
+    }
+  }
+  return { above, below };
 }
 
 function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom, yTop, thick, mats, winId) {
@@ -390,7 +477,7 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
     interactMeshes.push(handleFront, handleBack, spindle);
   };
 
-  if (style === 'closet') {
+  if (style === 'passage') { /* a frame with nothing in it */ } else if (style === 'closet') {
     // Sliding bypass closet doors: top metal track + 2 overlapping offset panels with recessed pulls
     const closetMat = mats.doorLeafMat;
     const track = new THREE.Mesh(new THREE.BoxGeometry(innerW, 0.035, 0.095), mats.frameMat);
@@ -493,9 +580,9 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
     id: doorData.id,
     style,
     interactMeshes,
-    isOpen: false,
-    currentOpen: 0,
-    targetOpen: 0,
+    isOpen: style === 'passage',
+    currentOpen: style === 'passage' ? 1 : 0,
+    targetOpen: style === 'passage' ? 1 : 0,
     applyProgress,
     collider,
     worldCenter: new THREE.Vector3(wall.x1 + ux * uMid, 1.15, wall.y1 + uz * uMid),

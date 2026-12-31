@@ -16,6 +16,9 @@ import { placeLabels } from '../src/cv/planLabels.js';
 import { farWall, plainRoom, planFrom, readRoom } from '../src/cv/roomFromPhotos.js';
 import { paintFace, paintOf, pointOnWall, wallFaces } from '../src/geometry/faces.js';
 import { productItem } from '../src/furniture/products.js';
+import { furnish, houseFrom, readLink } from '../src/cv/houseFromListing.js';
+import { endsOf, heightAt, isStairs } from '../src/furniture/stairs.js';
+import { Store } from '../src/state/store.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 
 const near = (a, b, tol = 1e-4, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} expected ${b}, got ${a}`);
@@ -286,4 +289,47 @@ test('one side of a wall takes paint, as far as the room it faces', () => {
   assert.deepEqual(mid.paint.map((p) => p.color), ['#445566']);
   paintFace(mid, rooms, left, null);
   assert.equal(mid.paint.length, 0);
+});
+
+test('a listing answer becomes storeys with shared walls, reachable rooms and stairs that fit', () => {
+  const room = (name, x, y, w, d, more = {}) => ({ name, x, y, w, d, ...more });
+  const house = houseFrom({
+    name: 'House', sizes: 'listing', entry: 'Ground floor', sources: ['https://example.com/1', 'javascript:alert(1)'],
+    storeys: [
+      { name: 'Basement', height: 220, rooms: [room('Family room', 0, 0, 900, 500), room('Laundry', 0, 500, 400, 300), room('Hall', 400, 500, 500, 300)], stairs: { x: 620, y: 260, climb: 'up', shape: 'straight', w: 95, d: 390 } },
+      { name: 'Ground floor', height: 244, rooms: [room('Living room', 0, 0, 452, 500, { wallColor: '#ddeeff', floor: 'oak' }), room('Kitchen', 460, 0, 440, 500), room('Hall', 0, 500, 900, 300)], doors: [{ between: ['Living room', 'Kitchen'], style: 'open' }, { between: ['Hall', 'outside'], x: 300, y: 800, width: 91 }], windows: [{ room: 'Living room', side: 'left', x: 0, y: 250, width: 180, height: 130, sill: 80 }], stairs: { x: 700, y: 650, climb: 'left', shape: 'u', w: 210, d: 290 } },
+      { name: 'Second floor', height: 244, rooms: [room('Bedroom', 0, 0, 450, 480), room('Bathroom', 450, 0, 450, 480), room('Landing', 0, 480, 900, 320)] },
+    ],
+  });
+  assert.equal(house.levels.length, 3);
+  assert.equal(house.level, 1);
+  assert.deepEqual(house.report.sources, ['https://example.com/1']);
+  const store = new Store();
+  store.loadPlanData(house);
+  const floors = store.floors();
+  floors.forEach((l, i) => {
+    const rooms = detectRooms(l.walls);
+    assert.equal(rooms.length, 3, `${l.name} rooms`);
+    assert.equal(l.furniture.filter(isStairs).length, i < 2 ? 1 : 0, `${l.name} stairs`);
+    assert.ok(l.doors.length >= 2, `${l.name} doors`);
+    assert.ok(rooms.some((r) => pointInPolygon(l.spawn.x, l.spawn.y, r.poly)), `${l.name} start`);
+  });
+  const s = floors[1].furniture.find(isStairs);
+  const { bottom, top } = endsOf(s);
+  near(heightAt(s, s.x, s.y) ?? s.height / 2, s.height / 2, s.height / 2);
+  assert.ok(detectRooms(floors[1].walls).some((r) => pointInPolygon(bottom.x, bottom.y, r.poly)));
+  assert.ok(detectRooms(floors[2].walls).some((r) => pointInPolygon(top.x, top.y, r.poly)));
+  assert.equal(furnish(house, 1, { furniture: [{ model: 'sofa', x: -300, y: -200, rot: 0 }, { model: 'sofa', x: 9000, y: 0 }] }), 1);
+  // Saved, opened again and undone, every storey comes back
+  store.showLevel(2);
+  const again = new Store();
+  again.loadPlanData(JSON.parse(store.exportProjectJSON()));
+  assert.equal(again.state.level, 2);
+  assert.deepEqual(again.floors().map((l) => l.walls.length), floors.map((l) => l.walls.length));
+  again.removeLevel();
+  assert.equal(again.state.levels.length, 2);
+  again.undo();
+  assert.equal(again.state.levels.length, 3);
+  assert.deepEqual(readLink('https://www.centris.ca/en/houses~for-sale~laval/21909149?utm=x'), { url: 'https://www.centris.ca/en/houses~for-sale~laval/21909149', number: '21909149' });
+  assert.equal(readLink('hello'), null);
 });

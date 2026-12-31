@@ -4,6 +4,7 @@ import { nameRooms } from '../cv/planLabels.js';
 import { analyzeRoomPhotos, resizeImageToDataUrl } from '../cv/photoAnalyzer.js';
 import { SAMPLE_PLANS } from '../data/samplePlans.js';
 import { quality } from '../utils/quality.js';
+import { SLAB } from '../furniture/stairs.js';
 import { FLOORS } from '../scene/materials.js';
 import { defaultFactor, fmt, parseLength } from '../utils/units.js';
 import { $, field, h, loadImage, readFile, select, toast, unitSwitch } from './dom.js';
@@ -60,12 +61,23 @@ export function initPlanPanel(store, app) {
     } catch (e) { console.warn('Labels were not read:', e.message); }
   }
 
+  function floorsSection() {
+    const floors = store.floors();
+    const { level } = s();
+    const many = floors.length > 1;
+    return h('section', { class: 'sec' }, h('h3', {}, 'Storeys'),
+      many && h('div', { class: 'floor-row' }, h('input', { type: 'text', 'aria-label': 'Name of this storey', value: floors[level].name, onchange: (e) => { const v = e.target.value.trim().slice(0, 40); if (v) { s().levels[level].name = v; store.emit('level'); } } }),
+        btn('Remove', () => { app.removeFloor(); }, 'small')),
+      h('p', { class: 'note' }, many ? 'This is the storey in view. Stairs join it to the one above.' : 'Add a storey with the same outer walls and stairs to reach it.'),
+      h('div', { class: 'actions' }, btn('Add storey above', () => app.addFloor('above')), btn('Add storey below', () => app.addFloor('below'))));
+  }
+
   function render() {
     const { settings: st, blueprint: bp, cv, roomPhotos: rp } = s();
     const setting = (patch) => { store.pushHistory(); Object.assign(st, patch); store.emit('geometry'); };
     root.replaceChildren(...[
       h('section', { class: 'sec' }, h('h3', {}, 'Start from'),
-        h('div', { class: 'actions' }, pick('Upload a floor plan', (f) => loadPlan(f[0]), false, 'primary'), btn('Use room photos', () => app.roomPhotos()), btn('Empty room', () => app.newRoom())),
+        h('div', { class: 'actions' }, pick('Upload a floor plan', (f) => loadPlan(f[0]), false, 'primary'), btn('Design a house', () => app.house()), btn('Use room photos', () => app.roomPhotos()), btn('Empty room', () => app.newRoom())),
         field('Sample homes', h('select', { onchange: (e) => { const p = SAMPLE_PLANS[e.target.value]; if (p) app.loadPlan(p); } }, h('option', { value: '' }, 'Choose…'), Object.entries(SAMPLE_PLANS).map(([k, p]) => h('option', { value: k }, p.label))))),
       bp.image && h('section', { class: 'sec' }, h('h3', {}, 'Plan picture'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: bp.visible, onchange: (e) => { bp.visible = e.target.checked; app.drawPlan(); } }), `Show ${bp.name}`),
@@ -73,14 +85,16 @@ export function initPlanPanel(store, app) {
         slider('Wall darkness', 40, 230, 1, cv.threshold, String, (v) => { cv.threshold = v; }),
         slider('Shortest wall', 0.25, 2, 0.05, cv.minWallMeters, (v) => fmt(v, st.units), (v) => { cv.minWallMeters = v; }),
         h('div', { class: 'actions' }, btn('Find walls again', () => detect(false)), btn('Set scale', () => { app.setMode('2d'); app.setTool('calibrate'); }))),
+      floorsSection(),
       h('section', { class: 'sec' }, h('h3', {}, 'Building'),
         h('div', { class: 'sec-head' }, h('span', { class: 'note' }, 'Measurements in'), unitSwitch(st.units, app.setUnits)),
-        field('Wall height', h('input', { type: 'text', value: fmt(st.wallHeight, st.units), onchange: (e) => {
+        field('Wall height', h('input', { type: 'text', value: fmt(app.height(), st.units), onchange: (e) => {
           const v = parseLength(e.target.value, defaultFactor(st.units));
           if (!(v >= 1.8 && v <= 6)) { toast(`Wall height can be ${fmt(1.8, st.units)} to ${fmt(6, st.units)}.`); render(); return; }
           store.pushHistory();
           st.wallHeight = v;
           for (const w of s().walls) w.height = v;
+          for (const f of s().furniture) if (f.model === 'stairs') f.height = v + SLAB;
           store.emit('geometry');
         } })),
         field('Wall finish', select({ plaster: 'Matte plaster', 'warm-stone': 'Warm stone', concrete: 'Concrete', brick: 'Brick' }, st.wallStyle, (v) => setting({ wallStyle: v, wallColor: null }))),

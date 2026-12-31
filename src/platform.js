@@ -54,7 +54,7 @@ const tx = async (mode, fn) => {
 export const readPref = async (k) => { try { return await tx('readonly', (s) => s.get(`pref|${k}`)); } catch { return undefined; } };
 export const writePref = async (k, v) => { try { await tx('readwrite', (s) => s.put(v, `pref|${k}`)); } catch { /* no storage: the choice lasts until the page closes */ } };
 export const loadAutosave = async () => { try { return await tx('readonly', (s) => s.get('project')); } catch { return null; } };
-const LAYOUTS = 3; // layouts whose light is kept on this device, newest last
+const LAYOUTS = 9; // layouts whose light is kept on this device, newest last
 const lightRange = (layout) => IDBKeyRange.bound(`light|${layout}|`, `light|${layout}|\uffff`);
 export const loadLight = async (layout) => { try { return await tx('readonly', (s) => s.getAll(lightRange(layout))); } catch { return []; } };
 let saving = Promise.resolve();

@@ -143,7 +143,7 @@ export function buildFurnitureGroup(list = [], onReady) {
 
 /** Rugs and anything hung above head height do not stop you walking. */
 export function furnitureColliders(item) {
-  if (isFlat(item) || (item.elevation || 0) > 1.4 || item.category === 'ceiling') return [];
+  if (isFlat(item) || (item.elevation || 0) > 1.4 || item.category === 'ceiling' || item.model === 'stairs') return []; // stairs are climbed, see walkthrough3D
   const c = corners(item);
   return c.map((a, i) => { const b = c[(i + 1) % 4]; return { x1: a.x, z1: a.y, x2: b.x, z2: b.y, halfThick: 0.03 }; });
 }

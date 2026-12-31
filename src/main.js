@@ -2,6 +2,7 @@ import './style.css';
 import { store } from './state/store.js';
 import { BlueprintEditor } from './editor/blueprintEditor.js';
 import { Walkthrough3D, mountOf } from './scene/walkthrough3D.js';
+import { loadPhotos } from './scene/photos.js';
 import { exportBlenderPython, exportGLB, exportOBJ } from './export/exporters.js';
 import { SAMPLE_PLANS } from './data/samplePlans.js';
 import { placeInRoom } from './geometry/fit.js';
@@ -15,6 +16,7 @@ import { initCustom } from './ui/custom.js';
 import { initWalkControls } from './ui/walkControls.js';
 import { loadAutosave, saveFile, writeAutosave } from './platform.js';
 
+await loadPhotos();
 const { state } = store;
 
 // ------------------------------------------------------------------ views

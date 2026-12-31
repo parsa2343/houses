@@ -53,7 +53,7 @@ function cornerExtension(wall, atEnd, walls) {
       ext = Math.max(ext, Math.min(1.2, Math.tan(turn / 2)) * ((w.thickness || 0.18) / 2));
     }
   }
-  return ext;
+  return Math.max(0, ext - 0.004); // with the 2 mm overlap, stops just inside the face it meets, or its edge shows as a dashed line
 }
 
 function flatGeometry(poly, y, faceDown = false) {
@@ -146,7 +146,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
       geo.addGroup(12, 24, 0);
       geo.addGroup(0, 12, 1);
       let cap = capMats.get(mat);
-      if (!cap) { cap = mat.clone(); Object.assign(cap, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 60 }); capMats.set(mat, cap); }
+      if (!cap) { cap = mat.clone(); cap.defines = { ...mat.defines }; Object.assign(cap, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 60 }); capMats.set(mat, cap); }
       const mesh = new THREE.Mesh(geo, [mat, cap]);
       mesh.name = kind;
       mesh.position.set(wall.x1 + ux * uMid, yMid, wall.y1 + uz * uMid);
@@ -295,6 +295,25 @@ function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom,
   return winGroup;
 }
 
+/** Bevelled strips along the given lines, on both faces of a door: sloped sides catch the light softly. */
+function ridges(lines, z) {
+  const pos = [];
+  const [half, rise] = [0.015, 0.007];
+  for (const side of [1, -1]) for (const [x0, y0, x1, y1] of lines) {
+    const l = Math.hypot(x1 - x0, y1 - y0);
+    const [dx, dy] = [((x1 - x0) / l) * half, ((y1 - y0) / l) * half];
+    for (const s of [1, -1]) {
+      const edge = [[x0 - dx - dy * s, y0 - dy + dx * s, z], [x1 + dx - dy * s, y1 + dy + dx * s, z], [x1 + dx, y1 + dy, z + rise], [x0 - dx, y0 - dy, z + rise]];
+      for (const k of s * side > 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3]) pos.push(edge[k][0], edge[k][1], edge[k][2] * side);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.computeVertexNormals();
+  return g;
+}
+
 function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thick, doorData, mats) {
   const width = u2 - u1;
   const height = yTop;
@@ -336,16 +355,15 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
     interactMeshes.push(leaf);
     // Two recessed panels on each face
     const px = Math.min(0.12, leafW * 0.17);
+    const lines = [];
     for (const [y0, y1] of [[0.16, leafH * 0.4], [leafH * 0.47, leafH - 0.13]]) {
-      for (const side of [-1, 1]) {
-        for (const [w, h, ox, oy] of [[leafW - px * 2, 0.014, 0, y0], [leafW - px * 2, 0.014, 0, y1], [0.014, y1 - y0, -(leafW / 2 - px), (y0 + y1) / 2], [0.014, y1 - y0, leafW / 2 - px, (y0 + y1) / 2]]) {
-          const bead = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.008), mat);
-          bead.position.set((leafW / 2) * leafDir + ox, oy, side * (leafThick / 2 + 0.003));
-          bead.receiveShadow = true;
-          parent.add(bead);
-        }
-      }
+      const x = leafW / 2 - px;
+      lines.push([-x, y0, x, y0], [-x, y1, x, y1], [-x, y0, -x, y1], [x, y0, x, y1]);
     }
+    const trim = new THREE.Mesh(ridges(lines, leafThick / 2), mat);
+    trim.position.x = (leafW / 2) * leafDir;
+    trim.receiveShadow = true;
+    parent.add(trim);
 
     const handleOffsetX = Math.max(0.08, leafW - 0.1) * leafDir;
     const handleGeo = new THREE.BoxGeometry(0.1, 0.024, 0.024);

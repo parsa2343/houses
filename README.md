@@ -8,7 +8,7 @@ A room planner that runs entirely in the browser. Draw or upload a floor plan, f
 - **Furniture library**: 51 parametric pieces. Change size, design options, material and colour; the model is rebuilt at exactly the size you type (cm or inches).
 - **Add from any shop**: import the maker's `.glb` (true size is read from the file), or have Claude model a piece from a product link or photo. On claude.ai this happens in the page; on GitHub Pages you copy the request into a Claude chat and paste the answer back.
 - **Floor plan**: draw walls (`W`), doors (`D`) and windows (`N`), or upload a picture and let the app find the walls. Set the scale from one known length (`C`). Rooms are measured between wall faces.
-- **Walk**: first person with `WASD` and mouse, or a joystick on touch screens. `E` opens doors. The main entrance stays shut, so you stay in the home. Stand still and the light is ray traced: daylight from the windows, lamps with soft shadows and light bounced off the walls. Sunbeams come through the panes.
+- **Walk**: first person with `WASD` and mouse, or a joystick on touch screens. `E` opens doors. The main entrance stays shut, so you stay in the home. Daylight, lamps with soft shadows and light bounced off the walls are ray traced once per layout and stay put while you walk. Each lamp has its own warmth, 1000 K to 5000 K. Sunbeams come through the panes.
 - **Save**: project file, picture, `.glb`, `.obj` (zipped) and a Blender script for the shell. Work is also kept in the browser.
 
 Shortcuts: `R` turns the selected piece, arrow keys nudge it 1 cm (Shift: 10 cm), `Ctrl+D` duplicates, hold `Alt` while dragging to turn snapping off.
@@ -29,3 +29,11 @@ This repository includes `.github/workflows/deploy.yml`.
 1. Push to `main`.
 2. In your GitHub repository, open **Settings → Pages** and set **Source** to **GitHub Actions**.
 3. The workflow automatically builds `dist/` and publishes your site to GitHub Pages.
+
+## Texture credits
+
+All photographs are public domain (CC0 1.0).
+
+- Wood: Wood027 by [ambientCG](https://ambientcg.com)
+- Brick (large_red_bricks) and leather (brown_leather): Rob Tuytel, [Poly Haven](https://polyhaven.com)
+- Velvet (velour_velvet) and wool (poly_wool_herringbone): colormass and Rico Cilliers, Poly Haven

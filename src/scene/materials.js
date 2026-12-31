@@ -4,6 +4,7 @@
  */
 
 import * as THREE from 'three';
+import { lampColor } from '../furniture/warmth.js';
 import { canPaint, paintSurface } from './shaderPaint.js';
 
 const SIZE = 512;
@@ -137,7 +138,7 @@ function paint(kind) {
 
 /** metres covered by one tile, bump strength */
 const META = {
-  wood: [0.9, 0.4], linen: [0.16, 1.6], cotton: [0.12, 0.7], rug: [0.24, 4], boucle: [0.28, 3.5], velvet: [0.35, 0.5], leather: [0.32, 0.8],
+  wood: [1.1, 0.4], linen: [0.32, 1.6], cotton: [0.2, 0.7], rug: [0.6, 4], boucle: [0.28, 3.5], velvet: [0.35, 0.5], leather: [0.32, 0.8],
   marble: [1.4, 0], stone: [0.7, 0.3], concrete: [2.4, 0.5], rattan: [0.12, 1.6], metal: [0.5, 0], plaster: [1.2, 0.3], foliage: [0.12, 0],
   planks: [2.56, 0.8], herringbone: [1.6, 0.8], tile: [1.2, 1.2], brick: [0.88, 4],
 };
@@ -148,11 +149,21 @@ function tex(kind) {
   return textures.get(kind);
 }
 
-function wrapped(canvas, m, srgb) {
+/** How the shader hides the repeat of each surface (see TILES in lightShader.js). */
+const LOOSE = new Set(['linen', 'cotton', 'rug', 'boucle', 'velvet', 'leather', 'marble', 'stone', 'concrete', 'plaster']);
+function hideRepeat(m, kind) {
+  if (!m.map && !m.normalMap) return m;
+  if (LOOSE.has(kind)) m.defines.TILE_FREE = 1;
+  else if (kind === 'planks') m.defines.TILE_ROWS = 16;
+  else if (kind === 'tile') m.defines.TILE_CELLS = 2;
+  return m;
+}
+
+function wrapped(canvas, m, srgb, sharp = 1) {
   const t = new THREE.CanvasTexture(canvas);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(1 / m, 1 / m);
-  t.anisotropy = 8;
+  t.anisotropy = sharp; // sharpness at a slant, which only floors need much of
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -164,11 +175,11 @@ function detailed(kind) {
   if (!canPaint(kind)) return null;
   const m = META[kind][0];
   const small = window.matchMedia('(pointer: coarse)').matches ? 2 : 1;
-  const size = (kind === 'planks' || kind === 'herringbone' ? 2048 : 1024) / small;
+  const size = (['planks', 'herringbone', 'wood'].includes(kind) ? 2048 : 1024) / small;
   const map = paintSurface(kind, 'map', size, m);
   if (!map) return null;
   return {
-    map: wrapped(map, m, true),
+    map: kind === 'plaster' ? null : wrapped(map, m, true, kind === 'planks' || kind === 'herringbone' || kind === 'tile' ? 4 : 2), // plaster is all relief
     normalMap: kind === 'marble' ? null : wrapped(paintSurface(kind, 'normal', size, m), m),
     roughnessMap: SHINY.has(kind) ? wrapped(paintSurface(kind, 'rough', size / 2, m), m) : null,
   };
@@ -183,7 +194,8 @@ function drawn(kind) {
 const surface = (kind, extra) => {
   const t = tex(kind);
   if (!t) return extra;
-  const out = { map: t.map, ...extra };
+  const out = { ...extra };
+  if (t.map) out.map = t.map;
   if (t.bumpMap) Object.assign(out, { bumpMap: t.bumpMap, bumpScale: t.bumpScale });
   if (t.normalMap) out.normalMap = t.normalMap;
   // The gloss map stores half values, so grout can be rougher than the tile around it
@@ -224,7 +236,7 @@ const cache = new Map();
 /** A shared material for a slot. Colours are used as given, with no hidden tint. */
 export function slotMaterial(slot) {
   const { kind, color, image } = slot;
-  const key = `${kind}|${color}|${image ? image.length + image.slice(-40) : ''}`;
+  const key = `${kind}|${color}|${slot.warmth || ''}|${image ? image.length + image.slice(-40) : ''}`;
   if (cache.has(key)) return cache.get(key);
   const col = new THREE.Color(color || '#bbbbbb');
   const std = (p) => new THREE.MeshStandardMaterial({ color: col, ...p });
@@ -249,12 +261,13 @@ export function slotMaterial(slot) {
     case 'mirror': m = std({ roughness: 0.02, metalness: 1 }); break;
     case 'rattan': m = std(surface(kind, { roughness: 0.75 })); break;
     case 'foliage': m = std(surface(kind, { roughness: 0.6, side: THREE.DoubleSide })); break;
-    case 'light': m = std({ roughness: 0.8, emissive: col, emissiveIntensity: 0.35, side: THREE.DoubleSide }); m.userData.lamp = true; break;
+    case 'light': m = std({ roughness: 0.8, emissive: col, emissiveIntensity: 0.35, side: THREE.DoubleSide }); m.userData.lamp = true; if (slot.warmth) m.emissive.setRGB(...lampColor(slot.warmth)); break;
     case 'screen': m = phys({ roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04 }); break;
     case 'art': m = std({ color: 0xffffff, roughness: 0.9 }); if (typeof document !== 'undefined') m.map = image ? imageTexture(image) : abstractArt(color); m.userData.fitUV = true; break;
     default: m = std({ roughness: 0.7 });
   }
-  if (image && kind !== 'art') { m.map = imageTexture(image, 0.5); m.color.set(0xffffff); }
+  hideRepeat(m, kind);
+  if (image && kind !== 'art') { for (const k of ['TILE_FREE', 'TILE_ROWS', 'TILE_CELLS']) delete m.defines[k]; m.map = imageTexture(image, 0.5); m.color.set(0xffffff); }
   m.userData.shared = true;
   cache.set(key, m);
   return m;
@@ -280,6 +293,7 @@ export function floorMaterial(style, color) {
   const key = `floor|${style}|${color}`;
   if (!cache.has(key)) {
     const m = new THREE.MeshStandardMaterial(surface(f.kind, { color: new THREE.Color(color || f.color), roughness: f.roughness }));
+    hideRepeat(m, f.kind);
     m.userData.shared = true;
     cache.set(key, m);
   }
@@ -292,6 +306,7 @@ export function wallMaterial(style, color) {
     const kind = { brick: 'brick', concrete: 'concrete' }[style] || 'plaster';
     const dflt = { brick: '#ffffff', concrete: '#c4c2bd', 'warm-stone': '#e3d9c9' }[style] || '#f4f1eb';
     const m = new THREE.MeshStandardMaterial(surface(kind, { color: new THREE.Color(color || dflt), roughness: 0.92 }));
+    hideRepeat(m, kind);
     m.userData.shared = true;
     cache.set(key, m);
   }

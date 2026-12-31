@@ -1,4 +1,5 @@
 /** Details panel: the selected piece, wall or opening; otherwise the room in view, or the list of rooms. */
+import { LAMPS, WARMTH, warmthOf } from '../furniture/warmth.js';
 import { MATERIALS } from '../furniture/parts.js';
 import { MODELS, itemSlots, sizeForOption, usedSlots } from '../furniture/catalog.js';
 import { FLOORS } from '../scene/materials.js';
@@ -106,6 +107,15 @@ export function initInspector(store, app) {
         Object.assign(item, sizeForOption(item, key, v));
         commit();
       })))));
+    }
+
+    if (LAMPS.has(item.model)) {
+      const shown = h('output', {}, `${warmthOf(item)} K`);
+      out.push(section('Light', h('label', { class: 'field' }, h('span', { class: 'warmth-head' }, 'Warmth', shown),
+        h('input', { type: 'range', class: 'warmth', min: WARMTH.min, max: WARMTH.max, step: 100, value: warmthOf(item), 'aria-label': 'Warmth in kelvin',
+          oninput: (e) => { shown.textContent = `${e.target.value} K`; },
+          onchange: (e) => { store.pushHistory(); item.options = { ...item.options, warmth: Number(e.target.value) }; commit(); } })),
+      !store.state.settings.evening && h('p', { class: 'note' }, 'Turn on Evening to see the lamp light the room.')));
     }
 
     if (!item.glb) {

@@ -3,6 +3,8 @@
  * Large surfaces get fine detail in milliseconds, and the result exports like any other picture.
  */
 
+export const photos = new Map(); // name -> image, filled by photos.js
+
 const NOISE = `#version 300 es
 precision highp float;
 precision highp int;
@@ -29,6 +31,9 @@ const SURFACES = NOISE + `
 uniform int kind;
 uniform int mode;
 uniform float metres;
+uniform sampler2D photo;
+uniform sampler2D relief;
+uniform float hasPhoto;
 // x runs with the grain; both in metres. per = repeat in metres, or 0 for a free-standing board
 void grain(vec2 m, vec2 per, float seed, out float tone, out float h) {
   vec2 o = vec2(seed * 91.0, seed * 57.0);
@@ -46,11 +51,19 @@ void grain(vec2 m, vec2 per, float seed, out float tone, out float h) {
   h = -pore * 0.00009 - fibre * 0.00005;
 }
 vec3 woodTint(float t) { return mix(vec3(1.05, 1.045, 1.035), vec3(0.62, 0.49, 0.38), clamp(t, 0.0, 1.0)); }
+// A cut of the photographed board, 1.1 m across, its contrast raised for lighter woods
+float cut(vec2 l) { return pow(texture(photo, l / 1.1).r / 0.588, 1.5); }
 void boardAt(vec2 l, vec2 size, vec2 id, out vec3 tint, out float h, out float rough) {
   float s = h1(id + 3.0), t, g;
   if (h1(id + 11.0) > 0.5) l.x = size.x - l.x;
   grain(l, vec2(0.0), s, t, g);
   tint = woodTint(t * 0.8 + 0.02) * (0.86 + 0.2 * h1(id + 23.0));
+  if (hasPhoto > 0.5) {
+    float c = cut(l + vec2(h1(id + 41.0), h1(id + 43.0)) * 7.0);
+    t = clamp(1.0 - c * 0.6, 0.0, 1.0);
+    g = c * 0.00016;
+    tint = pow(vec3(c), vec3(0.75, 1.0, 1.3)) * 0.92 * (0.80 + 0.30 * h1(id + 23.0));
+  }
   tint *= mix(vec3(1.0), vec3(1.03, 0.98, 0.92), h1(id + 31.0));
   vec2 e = min(l, size - l);
   float d = min(e.x, e.y);
@@ -65,6 +78,7 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
   if (kind == 0) { // wood
     float t; grain(m, vec2(metres), 0.0, t, h);
     tint = woodTint(t); rough = 0.92 + t * 0.3;
+    if (hasPhoto > 0.5) { float c = cut(m); tint = pow(vec3(c), vec3(0.75, 1.0, 1.3)) * 0.88; h = c * 0.00014; rough = 1.25 - c * 0.28; }
   } else if (kind == 1) { // planks
     float rows = 16.0, wide = metres / rows, row = floor(uv.y * rows);
     float x = fract(uv.x - h1(vec2(row, 5.0)));
@@ -121,7 +135,7 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
     tint = mix(vec3(0.80, 0.77, 0.72) * (0.86 + 0.24 * n), br, in_);
     h = in_ * 0.006 + n * 0.0022 + sp * 0.0004;
   } else if (kind <= 11) { // woven: linen, cotton, rug
-    float n = kind == 9 ? 80.0 : kind == 10 ? 128.0 : 44.0;
+    float n = kind == 9 ? 160.0 : kind == 10 ? 200.0 : 44.0;
     vec2 wob = (vec2(fbm(uv * 10.0, vec2(10.0), 3), fbm(uv * 10.0 + 0.5, vec2(10.0), 3)) - 0.5) * (kind == 9 ? 1.1 : 0.5);
     vec2 g = uv * n + wob, c = floor(g), f = g - c - 0.5; c = mod(c, n);
     bool warpUp = mod(c.x + c.y, 2.0) < 0.5;
@@ -149,6 +163,12 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
 void main() {
   vec2 uv = gl_FragCoord.xy / res;
   vec3 t; float h, r;
+  if (hasPhoto > 0.5 && kind >= 8) { // photographed as it is: cloth, leather, brick
+    vec3 c = texture(photo, uv).rgb;
+    if (mode == 1) { vec3 n = texture(relief, uv).xyz * 2.0 - 1.0; outColor = vec4(normalize(vec3(n.xy * (kind == 11 ? 3.5 : 2.0), n.z)) * 0.5 + 0.5, 1.0); return; }
+    if (mode == 2) { outColor = vec4(1.0, clamp(0.72 - 0.4 * c.r, 0.0, 1.0), 0.0, 1.0); return; }
+    outColor = vec4(kind == 8 ? c : clamp(pow(c / 0.588, vec3(kind == 13 ? 3.0 : kind == 11 ? 2.6 : 1.3)) * 0.84, 0.0, 1.0), 1.0); return;
+  }
   surface(uv, t, h, r);
   if (mode == 0) { outColor = vec4(clamp(t, 0.0, 1.0), 1.0); return; }
   if (mode == 2) { outColor = vec4(1.0, clamp(r * 0.5, 0.0, 1.0), 0.0, 1.0); return; }
@@ -220,7 +240,7 @@ function start() {
   if (!gl) return null;
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  return { canvas, gl, programs: new Map() };
+  return { canvas, gl, programs: new Map(), uploads: new Map() };
 }
 
 function program(source) {
@@ -261,7 +281,7 @@ function draw(source, w, h, set) {
   return out;
 }
 
-const KINDS = ['wood', 'planks', 'herringbone', 'plaster', 'tile', 'marble', 'concrete', 'stone', 'brick', 'linen', 'cotton', 'rug', 'leather'];
+const KINDS = ['wood', 'planks', 'herringbone', 'plaster', 'tile', 'marble', 'concrete', 'stone', 'brick', 'linen', 'cotton', 'rug', 'leather', 'velvet'];
 export const canPaint = (kind) => KINDS.includes(kind);
 
 /** layer: 'map' (tint), 'normal' or 'rough' (green channel, 0.5 = the material's own roughness). */
@@ -269,7 +289,31 @@ export const paintSurface = (kind, layer, size, metres) => draw(SURFACES, size, 
   gl.uniform1i(at('kind'), KINDS.indexOf(kind));
   gl.uniform1i(at('mode'), { map: 0, normal: 1, rough: 2 }[layer]);
   gl.uniform1f(at('metres'), metres);
+  const [main, relief] = PHOTO[kind] || [];
+  gl.uniform1i(at('photo'), 0);
+  gl.uniform1i(at('relief'), 1);
+  gl.uniform1f(at('hasPhoto'), bindPhoto(0, main) && bindPhoto(1, relief || main) ? 1 : 0);
 });
+
+const PHOTO = { wood: ['wood'], planks: ['wood'], herringbone: ['wood'], brick: ['brick', 'brickN'], rug: ['wool', 'woolN'], leather: ['leather', 'leatherN'], velvet: ['velvet', 'velvetN'] };
+
+function bindPhoto(unit, name) {
+  const { gl, uploads } = kit;
+  const img = photos.get(name);
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  if (!img) { gl.bindTexture(gl.TEXTURE_2D, null); return false; }
+  if (!uploads.has(name)) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB8, gl.RGB, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    uploads.set(name, t);
+  }
+  gl.bindTexture(gl.TEXTURE_2D, uploads.get(name));
+  return true;
+}
 
 export const paintSky = (sun, dusk, width) => draw(SKY, width, width / 2, (gl, at) => {
   gl.uniform3f(at('sun'), sun.x, sun.y, sun.z);

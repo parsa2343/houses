@@ -1,17 +1,21 @@
 /**
- * Ray-traced light for a view that has stopped moving. From each visible point it follows real rays
- * through the room: daylight from the window panes, lamps with soft shadows, and light bounced off
- * coloured surfaces. Samples add up over about a second, are smoothed along surfaces, and the materials
- * pick the result up through lightShader.js.
+ * Ray-traced light, worked out once per layout. From every point it follows real rays through the home:
+ * daylight from the window panes, lamps with soft shadows, and light bounced off coloured surfaces.
+ *  - Walls, floors and ceilings get a fine map of it, about 2 cm a point, so shadows stay sharp at any
+ *    distance and stay put while you walk.
+ *  - Furniture reads it from probes in the air, plus a volume of where things stand for contact shadows.
+ * lightShader.js uses the result. Nothing is traced while you move.
  */
 
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { MeshBVH, MeshBVHUniformStruct, FloatVertexAttributeTexture, BVHShaderGLSL, CENTER } from 'three-mesh-bvh';
-import { light } from './lightShader.js';
+import { light, MAX_ROOMS } from './lightShader.js';
+import { isIndoors, pointInPolygon } from '../geometry/rooms.js';
 
-const SAMPLES = 72;
-const MAX_LIGHTS = 8;
+const PROBE_SAMPLES = [40, 192];
+const MAP_SAMPLES = [32, 192];
+const MAX_LIGHTS = 16;
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const vec4s = () => Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4());
 
@@ -57,7 +61,8 @@ uniform int windowCount, lampCount;
 uniform vec4 winAt[${MAX_LIGHTS}]; // centre, half width
 uniform vec4 winDir[${MAX_LIGHTS}]; // inward normal (x, z), half height
 uniform vec4 lampAt[${MAX_LIGHTS}]; // place, power
-uniform vec3 skyLight, lampTint, sunTint, sunDir, bounce;
+uniform vec3 lampHue[${MAX_LIGHTS}];
+uniform vec3 skyLight, sunTint, sunDir, bounce;
 uint seed;
 float rnd() { seed = seed * 747796405u + 2891336453u; uint w = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u; w = (w >> 22u) ^ w; return float(w) / 4294967296.0; }
 // Evenly spread over the samples of a pixel, shifted at random between pixels
@@ -81,6 +86,7 @@ vec3 direct(vec3 p, vec3 nn, vec2 u, float pick) {
       w = lampAt[i - windowCount].w * max(dot(v, nn) / sqrt(d2) + 0.05, 0.0) / (d2 + 0.03);
     }
     if (w <= 0.0) continue;
+    w = sqrt(w); // gives weaker lights a fair share, as the strongest may be hidden
     total += w;
     if (pick * total < w) { id = i; got = w; pick = pick * total / w; } else pick = (pick * total - w) / (total - w);
   }
@@ -100,7 +106,7 @@ vec3 direct(vec3 p, vec3 nn, vec2 u, float pick) {
   float d2 = dot(v, v), l = sqrt(d2); v /= l;
   float g = max(dot(v, nn), 0.0) * lamp.w / (d2 + 0.03);
   if (g <= 0.0 || !clear(p, v, l)) return vec3(0.0);
-  return lampTint * g * boost;
+  return lampHue[id - windowCount] * g * boost;
 }
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
@@ -114,74 +120,78 @@ void main() {
   float r = sqrt(u.x), a = 6.2831853 * u.y;
   vec3 t = normalize(abs(nn.y) < 0.9 ? cross(nn, vec3(0, 1, 0)) : cross(nn, vec3(1, 0, 0))), b = cross(nn, t);
   vec3 dir = normalize(t * r * cos(a) + b * r * sin(a) + nn * sqrt(max(0.0, 1.0 - u.x)));
-  uvec4 f; vec3 fn, bc; float side, d = 0.0;
+  uvec4 f; vec3 fn, bc; float side, d = 0.0, inside = 1.0;
   if (bvhIntersectFirstHit(bvh, p, dir, f, fn, bc, side, d)) {
+    if (side < 0.0) inside = 0.0;
     vec3 q = p + dir * d + fn * 0.004;
     vec3 got = direct(q, fn, spread(vec2(0.8566749, 0.7338919)), fract(rnd() + n * 0.4142136)) + bounce;
     float s = dot(fn, sunDir);
     if (s > 0.0 && dot(sunTint, vec3(1.0)) > 0.01 && clear(q, sunDir, 60.0)) got += sunTint * s;
     e += min(got, vec3(9.0)) * texelFetch1D(paint, f.x).rgb;
   }
-  vec3 old = texelFetch(before, px, 0).rgb;
-  gl_FragColor = vec4(mix(old, e, 1.0 / (n + 1.0)), 1.0);
+  // The share of rays that met a front face; a probe stuck inside furniture sees mostly backs
+  vec4 old = texelFetch(before, px, 0);
+  gl_FragColor = mix(old, vec4(e, inside), 1.0 / (n + 1.0));
 }`;
 
+/** Evens out the grain along each surface, and fills points buried in furniture from their neighbours. */
 const SMOOTH = /* glsl */`
 precision highp float;
 uniform sampler2D source, place, facing;
 uniform int hop;
+uniform float noise;
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy), top = textureSize(source, 0) - 1;
-  vec4 at = texelFetch(place, px, 0);
-  vec3 c = texelFetch(source, px, 0).rgb, nn = texelFetch(facing, px, 0).xyz;
-  if (at.w < 0.5) { gl_FragColor = vec4(c, 1.0); return; }
-  float lum = dot(c, vec3(0.33)); vec4 sum = vec4(0.0);
+  vec4 at = texelFetch(place, px, 0), c = texelFetch(source, px, 0);
+  if (at.w < 0.5) { gl_FragColor = vec4(0.0); return; }
+  vec3 nn = texelFetch(facing, px, 0).xyz;
+  bool open = c.a > 0.6;
+  if (open && hop > 4) { gl_FragColor = vec4(c.rgb, 1.0); return; }
+  // Compared with the average just around it, so a single stray point does not stand
+  float lum = 0.0, k = 0.0; vec4 sum = vec4(0.0);
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec2 q = clamp(px + ivec2(x, y), ivec2(0), top);
+    vec4 s = texelFetch(source, q, 0);
+    if (s.a > 0.6 && dot(nn, texelFetch(facing, q, 0).xyz) > 0.99) { lum += dot(s.rgb, vec3(0.33)); k += 1.0; }
+  }
+  lum /= max(k, 1.0);
   for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
     ivec2 q = clamp(px + ivec2(x, y) * hop, ivec2(0), top);
-    vec4 g = texelFetch(place, q, 0);
-    if (g.w < 0.5) continue;
-    vec3 s = texelFetch(source, q, 0).rgb;
-    float w = exp(-float(x * x + y * y) * 0.35 - abs(dot(g.xyz - at.xyz, nn)) * 60.0 - abs(dot(s, vec3(0.33)) - lum) / (0.06 + lum * 0.45));
-    w *= pow(max(dot(nn, texelFetch(facing, q, 0).xyz), 0.0), 24.0);
-    sum += vec4(s, 1.0) * w;
+    vec4 g = texelFetch(place, q, 0), s = texelFetch(source, q, 0);
+    if (g.w < 0.5 || s.a < 0.6 || dot(nn, texelFetch(facing, q, 0).xyz) < 0.99 || abs(dot(g.xyz - at.xyz, nn)) > 0.004) continue;
+    float w = exp(-float(x * x + y * y) * 0.35);
+    if (open) w *= exp(-abs(dot(s.rgb, vec3(0.33)) - lum) / (0.02 + lum * noise));
+    sum += vec4(s.rgb, 1.0) * w;
   }
-  gl_FragColor = vec4(sum.w > 0.0 ? sum.rgb / sum.w : c, 1.0);
+  gl_FragColor = sum.w > 0.0 ? vec4(sum.rgb / sum.w, 1.0) : vec4(c.rgb, 0.0);
 }`;
 
 export class RayTracer {
   constructor(renderer) {
     this.renderer = renderer;
     this.usable = renderer.extensions.has('EXT_color_buffer_float');
-    this.n = 0;
-    this.strips = 1;
-    this.strip = 0;
+    this.budget = 4000;
+    this.spent = this.traced = 0;
     this.stale = true;
     this.ready = false;
-    this.last = 0;
+    this.bake = this.map = null;
+    this.fine = window.matchMedia('(pointer: fine)').matches;
+    this.points = this.fine ? 1.1e6 : 2.6e5; // most points in the light map
   }
 
   setup() {
-    const target = (type, count = 1) => new THREE.WebGLRenderTarget(4, 4, { type, count, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: count > 1, generateMipmaps: false });
-    this.view = target(THREE.FloatType, 2);
-    this.sums = [target(THREE.FloatType), target(THREE.FloatType)];
-    this.soft = [target(THREE.HalfFloatType), target(THREE.HalfFloatType)];
     this.bvh = new MeshBVHUniformStruct();
     this.paint = new FloatVertexAttributeTexture();
-    this.shape = new THREE.ShaderMaterial({
-      glslVersion: THREE.GLSL3, side: THREE.DoubleSide,
-      vertexShader: 'out vec3 vAt; out vec3 vN; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vAt = w.xyz; vN = transpose(inverse(mat3(modelMatrix))) * normal; gl_Position = projectionMatrix * viewMatrix * w; }',
-      fragmentShader: 'precision highp float; layout(location = 0) out vec4 a; layout(location = 1) out vec4 b; in vec3 vAt; in vec3 vN; void main() { a = vec4(vAt, 1.0); b = vec4(normalize(vN) * (gl_FrontFacing ? 1.0 : -1.0), 1.0); }',
-    });
     const u = (v) => ({ value: v });
     this.trace = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: TRACE, depthTest: false, depthWrite: false,
       uniforms: {
-        bvh: u(this.bvh), paint: u(this.paint), place: u(this.view.textures[0]), facing: u(this.view.textures[1]), before: u(null), n: u(0),
+        bvh: u(this.bvh), paint: u(this.paint), place: u(null), facing: u(null), before: u(null), n: u(0),
         windowCount: u(0), winAt: u(vec4s()), winDir: u(vec4s()), lampCount: u(0), lampAt: u(vec4s()),
-        skyLight: u(new THREE.Color()), lampTint: u(new THREE.Color()), sunTint: u(new THREE.Color()), sunDir: u(new THREE.Vector3(0, 1, 0)), bounce: u(new THREE.Color()),
+        skyLight: u(new THREE.Color()), lampHue: u(Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector3(1, 1, 1))), sunTint: u(new THREE.Color()), sunDir: u(new THREE.Vector3(0, 1, 0)), bounce: u(new THREE.Color()),
       },
     });
-    this.smooth = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: SMOOTH, depthTest: false, depthWrite: false, uniforms: { source: u(null), place: u(this.view.textures[0]), facing: u(this.view.textures[1]), hop: u(1) } });
+    this.smooth = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: SMOOTH, depthTest: false, depthWrite: false, uniforms: { source: u(null), place: u(null), facing: u(null), hop: u(1), noise: u(0.2) } });
     this.quad = new FullScreenQuad(this.trace);
     // Compiled in the background, so the first trace does not freeze the page
     const scene = new THREE.Scene();
@@ -189,8 +199,8 @@ export class RayTracer {
     this.renderer.compileAsync(scene, new THREE.OrthographicCamera()).then(() => { this.ready = true; }, () => { this.usable = false; });
   }
 
-  /** Collects everything solid and visible into one structure that rays can search. */
-  build(root) {
+  /** Collects everything solid and visible into one structure that rays can search. Doors come last. */
+  build(root, rooms) {
     const meshes = [];
     let verts = 0;
     let tris = 0;
@@ -204,6 +214,9 @@ export class RayTracer {
       tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
     });
     if (!tris || tris > 1.5e6) return false;
+    const moves = ([o]) => { for (let c = o; c; c = c.parent) if (c.name === 'Doors') return 1; return 0; };
+    meshes.sort((a, b) => moves(a) - moves(b));
+    let still = 0;
     const pos = new Float32Array(verts * 3);
     const col = new Float32Array(verts * 3);
     const idx = new Uint32Array(tris * 3);
@@ -222,19 +235,133 @@ export class RayTracer {
         col[j] = c.r; col[j + 1] = c.g; col[j + 2] = c.b;
       }
       const count = ix ? ix.count : p.count;
+      if (!moves([o])) still += count;
       for (let i = 0; i < count; i++) idx[k++] = v + (ix ? ix.getX(i) : i);
       v += p.count;
     }
+    this.layCharts(meshes, rooms);
+    this.fillSolid(pos, idx);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
+    // The unmoving part doubles as a depth-only shape that hides what stands behind it
+    const shell = new THREE.BufferGeometry();
+    shell.setAttribute('position', g.attributes.position);
+    shell.setIndex(new THREE.BufferAttribute(idx.slice(0, still), 1));
+    this.shell = shell;
     this.bvh.updateFrom(new MeshBVH(g, { strategy: CENTER, maxLeafTris: 4, maxDepth: 44 }));
     this.paint.updateFrom(new THREE.BufferAttribute(col, 3));
     return true;
   }
 
-  /** windows: [{x, y, z, nx, ny, w, h}] with outward normals; lamps: [{x, y, z, power}] */
-  setLights({ windows, lamps, sky, lamp, sun, sunDir, bounce }) {
+  /**
+   * Gives every flat wall, floor and ceiling face its place in the light map. Faces in one plane share
+   * one chart, so no seam shows where wall pieces meet.
+   */
+  layCharts(meshes, rooms) {
+    const charts = new Map();
+    const v = new THREE.Vector3();
+    const n = new THREE.Vector3();
+    const turn = new THREE.Matrix3();
+    const uses = [];
+    for (const [o] of meshes) {
+      const group = /^(DoorLeaf|ClosetPanel)/.test(o.name || o.parent.name) ? 'Walls' : o.parent?.name;
+      if (!['Walls', 'Floor', 'Ceiling'].includes(group) || o.name === 'Baseboard') continue;
+      const { position, normal } = o.geometry.attributes;
+      turn.getNormalMatrix(o.matrixWorld);
+      const size = group === 'Walls' ? 4 : position.count; // a box has four corners a side
+      for (let f = 0; f < position.count; f += size) {
+        n.fromBufferAttribute(normal, f).applyMatrix3(turn).normalize();
+        if (group === 'Walls' && Math.abs(n.y) > 0.5) continue;
+        const pts = [];
+        const mid = new THREE.Vector3();
+        for (let i = f; i < f + size; i++) { v.fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld); pts.push(v.clone()); mid.addScaledVector(v, 1 / size); }
+        if (group === 'Walls' && !isIndoors(rooms, mid.x + n.x * 0.12, mid.z + n.z * 0.12)) continue;
+        const key = [...n.toArray().map((q) => Math.round(q * 200)), Math.round(mid.dot(n) * 200)].join();
+        const right = Math.abs(n.y) > 0.5 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0).cross(n).normalize();
+        const up = Math.abs(n.y) > 0.5 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+        if (!charts.has(key)) charts.set(key, { n: n.clone(), right, up, at: mid.dot(n), u0: 1e9, u1: -1e9, v0: 1e9, v1: -1e9 });
+        const c = charts.get(key);
+        const spots = pts.map((q) => [q.dot(c.right), q.dot(c.up)]);
+        for (const [a, b] of spots) { c.u0 = Math.min(c.u0, a); c.u1 = Math.max(c.u1, a); c.v0 = Math.min(c.v0, b); c.v1 = Math.max(c.v1, b); }
+        uses.push({ g: o.geometry, f, c, spots });
+      }
+    }
+    const list = [...charts.values()].filter((c) => c.u1 - c.u0 > 0.05 && c.v1 - c.v0 > 0.05);
+    this.charts = null;
+    if (!list.length) return;
+    const W = this.fine ? 2048 : 1024;
+    const area = list.reduce((a, c) => a + (c.u1 - c.u0) * (c.v1 - c.v0), 0);
+    let gap = Math.max(this.fine ? 0.02 : 0.04, Math.sqrt(area / this.points), ...list.map((c) => (c.u1 - c.u0) / (W - 2)));
+    list.sort((a, b) => (b.v1 - b.v0) - (a.v1 - a.v0));
+    let H;
+    for (;;) {
+      let x = 0, y = 0, row = 0;
+      for (const c of list) {
+        c.w = Math.min(W, Math.max(2, Math.ceil((c.u1 - c.u0) / gap) + 1));
+        c.h = Math.max(2, Math.ceil((c.v1 - c.v0) / gap) + 1);
+        if (x + c.w > W) { x = 0; y += row; row = 0; }
+        c.x = x; c.y = y; x += c.w; row = Math.max(row, c.h);
+      }
+      H = y + row;
+      if (H <= W) break;
+      gap *= 1.15;
+    }
+    const ready = new Set();
+    for (const { g, f, c, spots } of uses) {
+      if (!ready.has(g)) { g.setAttribute('lm', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3)); ready.add(g); }
+      if (!c.w) continue;
+      spots.forEach(([a, b], i) => g.attributes.lm.setXYZ(f + i, (c.x + 0.5 + ((a - c.u0) / (c.u1 - c.u0)) * (c.w - 1)) / W, (c.y + 0.5 + ((b - c.v0) / (c.v1 - c.v0)) * (c.h - 1)) / H, 1));
+    }
+    this.charts = { list, W, H };
+    light.flatOn.value = 0; // the old map no longer fits these places
+  }
+
+  /** Marks which small cells of space hold something, for contact shadows on furniture. */
+  fillSolid(pos, idx) {
+    const box = new THREE.Box3();
+    const p = new THREE.Vector3();
+    for (let i = 0; i < pos.length; i += 3) box.expandByPoint(p.set(pos[i], pos[i + 1], pos[i + 2]));
+    box.expandByScalar(0.1);
+    const span = box.getSize(new THREE.Vector3());
+    const cell = Math.max(this.fine ? 0.05 : 0.075, Math.cbrt((span.x * span.y * span.z) / (this.fine ? 4e6 : 1e6)));
+    const [nx, ny, nz] = span.toArray().map((q) => Math.ceil(q / cell));
+    const out = new Uint8Array(nx * ny * nz);
+    const { x: lx, y: ly, z: lz } = box.min;
+    const step = cell * 0.7;
+    for (let t = 0; t < idx.length; t += 3) {
+      const [a, b, c] = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3];
+      const e1 = [pos[b] - pos[a], pos[b + 1] - pos[a + 1], pos[b + 2] - pos[a + 2]];
+      const e2 = [pos[c] - pos[a], pos[c + 1] - pos[a + 1], pos[c + 2] - pos[a + 2]];
+      const n1 = Math.ceil(Math.hypot(...e1) / step);
+      const n2 = Math.ceil(Math.hypot(...e2) / step);
+      for (let i = 0; i <= n1; i++) {
+        const u = n1 ? i / n1 : 0;
+        const m = Math.ceil(n2 * (1 - u));
+        for (let j = 0; j <= m; j++) {
+          const w = m ? (j / m) * (1 - u) : 0;
+          const x = Math.floor((pos[a] + e1[0] * u + e2[0] * w - lx) / cell);
+          const y = Math.floor((pos[a + 1] + e1[1] * u + e2[1] * w - ly) / cell);
+          const z = Math.floor((pos[a + 2] + e1[2] * u + e2[2] * w - lz) / cell);
+          out[(z * ny + y) * nx + x] = 255;
+        }
+      }
+    }
+    const t = new THREE.Data3DTexture(out, nx, ny, nz);
+    t.format = THREE.RedFormat;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.magFilter = THREE.LinearFilter;
+    t.generateMipmaps = true;
+    t.unpackAlignment = 1;
+    t.needsUpdate = true;
+    light.solid.value?.dispose();
+    light.solid.value = t;
+    light.solidLow.value.copy(box.min);
+    light.solidSpan.value.set(nx * cell, ny * cell, nz * cell);
+  }
+
+  /** windows: [{x, y, z, nx, ny, w, h}] with outward normals; lamps: [{x, y, z, power, color}] */
+  setLights({ windows, lamps, sky, sun, sunDir, bounce }) {
     const u = this.trace.uniforms;
     u.windowCount.value = Math.min(windows.length, MAX_LIGHTS);
     windows.slice(0, MAX_LIGHTS).forEach((w, i) => {
@@ -242,60 +369,230 @@ export class RayTracer {
       u.winDir.value[i].set(-w.nx, -w.ny, w.h / 2, 0);
     });
     u.lampCount.value = Math.min(lamps.length, MAX_LIGHTS);
-    lamps.slice(0, MAX_LIGHTS).forEach((l, i) => u.lampAt.value[i].set(l.x, l.y, l.z, l.power));
+    lamps.slice(0, MAX_LIGHTS).forEach((l, i) => { u.lampAt.value[i].set(l.x, l.y, l.z, l.power); u.lampHue.value[i].set(...l.color); });
     u.skyLight.value.copy(sky);
-    u.lampTint.value.copy(lamp);
     u.sunTint.value.copy(sun);
     u.sunDir.value.copy(sunDir);
     u.bounce.value.copy(bounce);
   }
 
-  /** Records what each pixel sees, and starts counting samples again. */
-  begin(scene, camera, w, h) {
-    const k = Math.min(1, 640 / w);
-    const [W, H] = [Math.max(8, Math.round(w * k)), Math.max(8, Math.round(h * k))];
-    for (const t of [this.view, ...this.sums, ...this.soft]) t.setSize(W, H);
-    const r = this.renderer;
-    const hidden = [];
-    scene.traverseVisible((o) => { if (o.isMesh && (Array.isArray(o.material) ? o.material[0] : o.material).transparent) hidden.push(o); });
-    for (const o of hidden) o.visible = false;
-    const back = scene.background;
-    scene.background = null;
-    scene.overrideMaterial = this.shape;
-    const [color, alpha] = [r.getClearColor(new THREE.Color()), r.getClearAlpha()];
-    r.setClearColor(0, 0);
-    r.setRenderTarget(this.view);
-    r.clear();
-    r.render(scene, camera);
-    r.setRenderTarget(null);
-    r.setClearColor(color, alpha);
-    scene.overrideMaterial = null;
-    scene.background = back;
-    for (const o of hidden) o.visible = true;
-    this.matrix = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    this.n = 0;
-    this.strip = 0;
-    this.last = 0;
+  /** Readies a grid of points to trace: where each is, and which way it faces. */
+  job(W, H, place, facing) {
+    const data = (a) => { const t = new THREE.DataTexture(a, W, H, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
+    const target = (type, filter) => new THREE.WebGLRenderTarget(W, H, { type, minFilter: filter, magFilter: filter, depthBuffer: false });
+    return { W, H, place: data(place), facing: data(facing), sums: [0, 1].map(() => target(THREE.FloatType, THREE.NearestFilter)), target, n: 0, row: 0, samples: 0 };
   }
 
-  /** Adds samples for one frame, fewer rows at a time on slow machines. Returns true when finished. */
-  step(now) {
-    if (this.last) {
-      const gap = now - this.last;
-      if (gap > 45 && gap < 2000 && this.strips < 12) this.strips = Math.min(12, this.strips * 2);
-      else if (gap < 18 && this.strips > 1 && this.strip === 0) this.strips--;
-    }
-    this.last = now;
-    const [src, dst] = this.sums;
+  /** Starts over: a quick version of all the light first, then the clean one. */
+  start(rooms, height) {
+    this.startBake(rooms, height);
+    if (this.charts) this.startMap();
+    this.stages = [0, 1].flatMap((k) => [...(this.map ? [[this.map, MAP_SAMPLES[k]]] : []), [this.bake, PROBE_SAMPLES[k]], ['show', k === 1]]);
+  }
+
+  /** Traces a slice. Returns null while busy, or {last} when there is new light to show. */
+  advance(pixels) {
+    const [job, goal] = this.stages[0];
     const u = this.trace.uniforms;
-    u.before.value = src.texture;
-    u.n.value = this.n;
-    const h = dst.height;
-    const y0 = Math.floor((h * this.strip) / this.strips);
-    const y1 = Math.floor((h * (this.strip + 1)) / this.strips);
-    this.pass(this.trace, dst, y0, Math.max(1, y1 - y0));
-    if (++this.strip >= this.strips) { this.strip = 0; this.n++; this.sums.reverse(); }
-    return this.n >= SAMPLES;
+    job.samples = goal;
+    u.place.value = job.place;
+    u.facing.value = job.facing;
+    if (this.traceSome(job, pixels)) this.stages.shift();
+    if (this.stages[0][0] !== 'show') return null;
+    const last = this.stages.shift()[1];
+    // The clean pass gets about 15 seconds, whatever the graphics chip manages in that time
+    if (!last && this.map && this.spent) {
+      const reach = Math.round((this.traced / this.spent) * 15000 / (this.map.W * this.map.H));
+      for (const s of this.stages) if (s[0] === this.map) s[1] = Math.min(s[1], Math.max(MAP_SAMPLES[0] + 16, reach));
+    }
+    return { last };
+  }
+
+  startMap() {
+    const { list, W, H } = this.charts;
+    const place = new Float32Array(W * H * 4);
+    const facing = new Float32Array(W * H * 4);
+    const p = new THREE.Vector3();
+    for (const c of list) for (let j = 0; j < c.h; j++) for (let i = 0; i < c.w; i++) {
+      const edge = 0.004;
+      const a = Math.max(c.u0 + edge, Math.min(c.u1 - edge, c.u0 + ((c.u1 - c.u0) * i) / (c.w - 1)));
+      const b = Math.max(c.v0 + edge, Math.min(c.v1 - edge, c.v0 + ((c.v1 - c.v0) * j) / (c.h - 1)));
+      p.copy(c.n).multiplyScalar(c.at).addScaledVector(c.right, a).addScaledVector(c.up, b);
+      const o = ((c.y + j) * W + c.x + i) * 4;
+      place[o] = p.x; place[o + 1] = p.y; place[o + 2] = p.z; place[o + 3] = 1;
+      facing[o] = c.n.x; facing[o + 1] = c.n.y; facing[o + 2] = c.n.z;
+    }
+    this.map = this.job(W, H, place, facing);
+  }
+
+  /** Smooths the map so far and hands it to the materials. */
+  showMap() {
+    const m = this.map;
+    if (!m) return;
+    const soft = [0, 1].map(() => m.target(THREE.HalfFloatType, THREE.LinearFilter));
+    const u = this.smooth.uniforms;
+    u.place.value = m.place;
+    u.facing.value = m.facing;
+    u.noise.value = 0.06 + 1.6 / Math.sqrt(m.n);
+    let from = m.sums[0];
+    for (const hop of [1, 2, 4, 8, 16]) {
+      u.source.value = from.texture;
+      u.hop.value = hop;
+      const to = from === soft[0] ? soft[1] : soft[0];
+      this.pass(this.smooth, to);
+      from = to;
+    }
+    soft.find((t) => t !== from).dispose();
+    this.shown?.dispose();
+    this.shown = from;
+    light.flatLight.value = from.texture;
+    light.flatOn.value = 1;
+  }
+
+  /** Lays probes through the rooms, about 35 cm apart, each looking in six directions. */
+  startBake(rooms, height) {
+    const list = [...rooms].sort((a, b) => a.area - b.area).slice(0, MAX_ROOMS).map((r) => {
+      const inset = 0.09;
+      const low = [r.bounds.minX + inset, inset, r.bounds.minY + inset];
+      const span = [r.bounds.maxX - r.bounds.minX, height, r.bounds.maxY - r.bounds.minY].map((v) => Math.max(0.05, v - inset * 2));
+      const gap = Math.max(0.35, Math.cbrt((span[0] * span[1] * span[2]) / 9000));
+      return { r, low, span, cells: span.map((v) => Math.max(2, Math.round(v / gap) + 1)) };
+    });
+    let nx = 0;
+    for (const q of list) { q.x0 = nx; nx += q.cells[0]; }
+    const ny = Math.max(...list.map((q) => q.cells[1]));
+    const nz = Math.max(...list.map((q) => q.cells[2]));
+    const total = nx * ny * nz * 6;
+    const W = Math.min(1024, Math.ceil(Math.sqrt(total)));
+    const H = Math.ceil(total / W);
+    const place = new Float32Array(W * H * 4);
+    const facing = new Float32Array(W * H * 4);
+    const good = new Uint8Array(total);
+    for (const q of list) for (let z = 0; z < q.cells[2]; z++) for (let y = 0; y < q.cells[1]; y++) for (let x = 0; x < q.cells[0]; x++) {
+      const at = [x, y, z].map((c, k) => q.low[k] + (q.span[k] * c) / (q.cells[k] - 1));
+      const inRoom = pointInPolygon(at[0], at[2], q.r.poly);
+      for (let d = 0; d < 6; d++) {
+        const i = (z * ny * 6 + d * ny + y) * nx + q.x0 + x;
+        if (!inRoom) continue;
+        good[i] = 1;
+        place.set([...at, 1], i * 4);
+        facing[i * 4 + (d >> 1)] = d & 1 ? -1 : 1;
+        facing[i * 4 + 3] = 1;
+      }
+    }
+    this.dropBake();
+    this.bake = Object.assign(this.job(W, H, place, facing), { list, nx, ny, nz, good });
+  }
+
+  dropBake() {
+    for (const job of [this.bake, this.map]) if (job) for (const t of [job.place, job.facing, ...job.sums]) t.dispose();
+    this.bake = this.map = null;
+  }
+
+  /**
+   * Tracing goes out in slices of pixels, and a new slice waits until the graphics card has finished the
+   * last one, so it never piles up and freezes the page. Slices grow while they fit in a frame.
+   * Returns the size of the next slice, or 0 while the last is still being worked on.
+   */
+  slice(now) {
+    const gl = this.renderer.getContext();
+    if (this.fence) {
+      if (gl.getSyncParameter(this.fence, gl.SYNC_STATUS) !== gl.SIGNALED && now - this.sentAt < 4000) return 0;
+      gl.deleteSync(this.fence);
+      this.fence = null;
+      const took = now - this.sentAt;
+      this.traced += this.budget;
+      this.spent += took;
+      if (took < 26) this.budget = Math.min(600000, this.budget * 1.5);
+      else if (took > 45) this.budget = Math.max(1500, this.budget * 0.5);
+      // Under about 60,000 rays' worth a second it would take minutes: leave the simple light in place
+      if (this.spent > 2500 && this.traced / this.spent < 60) this.usable = false;
+      if (this.spent > 5000) { this.spent /= 2; this.traced /= 2; }
+    }
+    return this.usable ? this.budget : 0;
+  }
+
+  sent(now) {
+    const gl = this.renderer.getContext();
+    this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    this.sentAt = now;
+  }
+
+  /** Traces some pixels of `job` ({sums, n, row, samples}); whole samples add up in turn. */
+  traceSome(job, pixels) {
+    const u = this.trace.uniforms;
+    while (pixels > 0 && job.n < job.samples) {
+      const { width, height } = job.sums[1];
+      const rows = Math.min(height - job.row, Math.max(1, Math.round(pixels / width)));
+      u.before.value = job.sums[0].texture;
+      u.n.value = job.n;
+      this.pass(this.trace, job.sums[1], job.row, rows);
+      pixels -= rows * width;
+      job.row += rows;
+      if (job.row >= height) { job.row = 0; job.n++; job.sums.reverse(); }
+    }
+    return job.n >= job.samples;
+  }
+
+  /** Puts the light traced so far in place. */
+  async show() {
+    const b = this.bake;
+    const raw = new Float32Array(b.W * b.H * 4);
+    await this.renderer.readRenderTargetPixelsAsync(b.sums[0], 0, 0, b.W, b.H, raw);
+    if (this.bake !== b) return false; // something changed meanwhile
+    const { nx, ny, nz } = b;
+    const out = new Uint16Array(nx * ny * 6 * nz * 4);
+    const half = THREE.DataUtils.toHalfFloat;
+    for (const q of b.list) {
+      const [cx, cy, cz] = q.cells;
+      const count = cx * cy * cz;
+      const at = (i, d) => { const x = i % cx, y = Math.floor(i / cx) % cy, z = Math.floor(i / (cx * cy)); return (z * ny * 6 + d * ny + y) * nx + q.x0 + x; };
+      const value = new Float32Array(count * 18);
+      let known = new Uint8Array(count);
+      for (let i = 0; i < count; i++) {
+        let open = 0;
+        for (let d = 0; d < 6; d++) open += raw[at(i, d) * 4 + 3] / 6;
+        known[i] = b.good[at(i, 0)] && open > 0.7 ? 1 : 0;
+        for (let d = 0; d < 6; d++) for (let c = 0; c < 3; c++) value[i * 18 + d * 3 + c] = raw[at(i, d) * 4 + c];
+      }
+      // Probes inside a wall or a cupboard borrow from their neighbours, a ring at a time
+      for (let round = 0; round < 40; round++) {
+        const next = known.slice();
+        let missing = 0;
+        for (let i = 0; i < count; i++) {
+          if (known[i]) continue;
+          const x = i % cx, y = Math.floor(i / cx) % cy, z = Math.floor(i / (cx * cy));
+          const near = [[x > 0, -1], [x < cx - 1, 1], [y > 0, -cx], [y < cy - 1, cx], [z > 0, -cx * cy], [z < cz - 1, cx * cy]].filter(([ok, s]) => ok && known[i + s]);
+          if (!near.length) { missing++; continue; }
+          for (let k = 0; k < 18; k++) { let sum = 0; for (const [, s] of near) sum += value[(i + s) * 18 + k]; value[i * 18 + k] = sum / near.length; }
+          next[i] = 1;
+        }
+        known = next;
+        if (!missing) break;
+      }
+      for (let i = 0; i < count; i++) for (let d = 0; d < 6; d++) {
+        const o = at(i, d) * 4;
+        for (let c = 0; c < 3; c++) out[o + c] = half(Math.min(60, value[i * 18 + d * 3 + c]));
+        out[o + 3] = half(1);
+      }
+    }
+    const t = new THREE.Data3DTexture(out, nx, ny * 6, nz);
+    t.format = THREE.RGBAFormat;
+    t.type = THREE.HalfFloatType;
+    t.minFilter = t.magFilter = THREE.LinearFilter;
+    t.unpackAlignment = 1;
+    t.needsUpdate = true;
+    light.roomLight.value?.dispose();
+    light.roomLight.value = t;
+    light.roomCount.value = b.list.length;
+    b.list.forEach((q, i) => {
+      light.roomLow.value[i].set(...q.low, q.x0);
+      light.roomSpan.value[i].set(...q.span, 0);
+      light.roomCells.value[i].set(...q.cells, 0);
+    });
+    this.showMap();
+    return true;
   }
 
   pass(material, target, y = 0, h = target.height) {
@@ -306,20 +603,5 @@ export class RayTracer {
     r.setRenderTarget(target);
     this.quad.render(r);
     r.setRenderTarget(null);
-  }
-
-  /** Smooths the samples so far and hands them to the materials. */
-  publish() {
-    let from = this.sums[0];
-    for (const hop of [1, 2, 4]) {
-      const to = from === this.soft[0] ? this.soft[1] : this.soft[0];
-      this.smooth.uniforms.source.value = from.texture;
-      this.smooth.uniforms.hop.value = hop;
-      this.pass(this.smooth, to);
-      from = to;
-    }
-    light.rtLight.value = from.texture;
-    light.rtPlace.value = this.view.textures[0];
-    light.rtView.value.copy(this.matrix);
   }
 }

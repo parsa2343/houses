@@ -11,6 +11,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { buildPartGeometry } from './partMesh.js';
 import { slotMaterial } from './materials.js';
 import { itemParts, itemSlots } from '../furniture/catalog.js';
+import { LAMPS, warmthOf } from '../furniture/warmth.js';
 import { getAsset } from '../state/assets.js';
 import { corners, isFlat } from '../geometry/fit.js';
 
@@ -102,7 +103,8 @@ export function buildFurniture(item, onReady) {
   }
   const slots = itemSlots(item);
   for (const [slot, geo] of geometryFor(item)) {
-    const s = slots[slot] || { kind: 'painted', color: '#b8b0a4' };
+    const s = { ...(slots[slot] || { kind: 'painted', color: '#b8b0a4' }) };
+    if (s.kind === 'light' && LAMPS.has(item.model)) s.warmth = warmthOf(item);
     const mat = slotMaterial(item.textureUrl && slot === Object.keys(slots)[0] ? { ...s, image: item.textureUrl } : s);
     const mesh = new THREE.Mesh(mat.userData.fitUV ? fitUV(geo) : geo, mat);
     mesh.name = slot;

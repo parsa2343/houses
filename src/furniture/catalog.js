@@ -733,6 +733,36 @@ function floorLamp(w, d, h, o) {
   else P.push(cyl('metal', 0, 0, 0.02, h - sh * 0.4, 0.018), { s: 'cyl', m: 'metal', p: [0, 0.011, 0], d: [Math.min(0.28, w), 0.022, Math.min(0.28, d)], r: 0.006 });
   return P;
 }
+/** A wall that stops at hand height, with a board on top; with `glass`, a cupboard with frosted doors in its front. */
+const halfWall = (w, d, h, o, glass) => {
+  const cap = 0.035;
+  const P = [box('top', -w / 2, w / 2, h - cap, h, -d / 2, d / 2, { r: 0.006 })];
+  [w, d] = [w - 0.03, d - 0.03];
+  if (!glass) return [...P, box('main', -w / 2, w / 2, 0, h - cap, -d / 2, d / 2), box('top', -w / 2 - 0.006, w / 2 + 0.006, 0, 0.09, -d / 2 - 0.006, d / 2 + 0.006)];
+  const n = Math.max(1, Math.round(w / 0.55));
+  P.push(...carcass(w, d, 0, h - cap, { front: d / 2 - 0.022 }));
+  for (const i of [1, 2]) P.push(box('main', -w / 2 + 0.02, w / 2 - 0.02, (h * i) / 3, (h * i) / 3 + 0.02, -d / 2 + 0.01, d / 2 - 0.04));
+  for (let i = 0; i < n; i++) {
+    const [a, b, z, e] = [-w / 2 + (w * i) / n + 0.003, -w / 2 + (w * (i + 1)) / n - 0.003, d / 2, 0.055];
+    const [y0, y1] = [0.05, h - cap - 0.015];
+    P.push(box('main', a, a + e, y0, y1, z - 0.02, z), box('main', b - e, b, y0, y1, z - 0.02, z), box('main', a, b, y0, y0 + e, z - 0.02, z), box('main', a, b, y1 - e, y1, z - 0.02, z), box('pane', a + e, b - e, y0 + e, y1 - e, z - 0.013, z - 0.008));
+  }
+  P.push(box('main', -w / 2, w / 2, 0, 0.05, d / 2 - 0.03, d / 2 - 0.012));
+  return P;
+};
+const evCharger = (w, d, h) => [
+  box('main', -w * 0.32, w * 0.32, h * 0.62, h, -d / 2, d / 2 - 0.005, { r: 0.03 }), box('light', -0.02, 0.02, h * 0.9, h * 0.91, d / 2 - 0.006, d / 2),
+  ...[0, 1, 2].map((i) => tube('dark', Array.from({ length: 17 }, (_, k) => { const a = (k / 16) * 6.283; return [Math.cos(a) * (w / 2 - 0.012 - i * 0.012), h * 0.33 + Math.sin(a) * (h * 0.33 - 0.012 - i * 0.014), -d / 2 + 0.03 + i * 0.024]; }), 0.012)),
+];
+const pipeRun = (w, d, h) => [tube('main', [[-w / 2, h / 2, 0], [0, h / 2, 0], [w / 2, h / 2, 0]], Math.min(d, h) / 2), ...[-0.35, 0, 0.35].map((t) => box('metal', t * w - 0.012, t * w + 0.012, 0, h, -d / 2, d / 2))];
+const waterHeater = (w, d, h) => [
+  cyl('main', 0, 0, 0.05, h - 0.12, w, { dz: d, r: 0.03 }), cyl('dark', 0, 0, 0, 0.05, w * 0.9, { dz: d * 0.9 }), cyl('dark', 0, 0, h - 0.12, h - 0.1, w * 0.96, { dz: d * 0.96 }),
+  cyl('pipe', -w * 0.22, 0, h - 0.1, h, 0.03), cyl('pipe', w * 0.22, 0, h - 0.1, h, 0.03), box('dark', -0.06, 0.06, h * 0.25, h * 0.36, d / 2 - 0.02, d / 2),
+];
+const sconce = (w, d, h) => [
+  box('metal', -w * 0.3, w * 0.3, h * 0.2, h * 0.8, -d / 2, -d / 2 + 0.015, { r: 0.003 }), box('metal', -w / 2, w / 2, 0.004, h - 0.004, -d / 2 + 0.015, d / 2, { r: 0.004 }),
+  box('bulb', -w / 2 + 0.012, w / 2 - 0.012, h - 0.004, h, -d / 2 + 0.025, d / 2 - 0.012), box('bulb', -w / 2 + 0.012, w / 2 - 0.012, 0, 0.004, -d / 2 + 0.025, d / 2 - 0.012),
+];
 const tableLamp = (w, d, h) => [
   { s: 'lathe', m: 'base', p: [0, 0, 0], pts: [[0, 0], [w * 0.2, 0], [w * 0.27, h * 0.08], [w * 0.29, h * 0.2], [w * 0.2, h * 0.38], [w * 0.07, h * 0.47], [w * 0.06, h * 0.52], [0, h * 0.52]] },
   { s: 'lathe', m: 'shade', p: [0, h * 0.54, 0], sz: d / w, smooth: false, pts: shadePts(w / 2, w * 0.37, h * 0.46) }, { s: 'sph', m: 'bulb', p: [0, h * 0.7, 0], d: [0.06, 0.08, 0.06] },
@@ -905,6 +935,9 @@ export const CATALOG = [
   M('mixer', 'Kitchen', 'Stand mixer', [22, 36, 36], fx.mixer, { main: S('gloss', '#a5342f', 'Body'), metal: S('metal', '#c9cccd', 'Bowl') }, { cat: 'small', elev: 91 }),
   M('dryer', 'Kitchen', 'Dryer', [60, 62, 85], fx.laundry, { main: S('gloss', '#f4f4f2', 'Body'), dark: S('gloss', '#24272b', 'Door glass'), handle: S('metal', '#a9adb0', 'Trim') }),
   M('laundry-tower', 'Kitchen', 'Stacked washer and dryer', [69, 78, 190], fx.laundry, { main: S('gloss', '#f4f4f2', 'Body'), dark: S('gloss', '#24272b', 'Door glass'), handle: S('metal', '#a9adb0', 'Trim') }, { set: { stack: 'yes' } }),
+  M('ev-charger', 'Decor', 'Car charger', [30, 14, 85], evCharger, { main: S('plastic', '#2b2d2f', 'Body'), dark: S('plastic', '#17181a', 'Cable'), light: S('light', '#7fe0a0', 'Lamp') }, { cat: 'wall', elev: 70 }),
+  M('pipe', 'Decor', 'Pipe run', [200, 8, 8], pipeRun, { main: S('plastic', '#1d1e20', 'Pipe'), metal: S('metal', '#8f9294', 'Clips') }, { cat: 'wall', elev: 215 }),
+  M('water-heater', 'Kitchen', 'Water heater', [52, 52, 150], waterHeater, { main: S('painted', '#e6e7e6', 'Tank'), dark: S('plastic', '#3a3d40', 'Base and controls'), pipe: S('metal', '#b0764a', 'Pipes') }),
   M('laundry-sink', 'Kitchen', 'Laundry sink', [61, 58, 86], fx.laundrySink, { main: S('plastic', '#f3f3f0', 'Basin'), metal: S('metal', STEEL, 'Legs and tap') }),
 
   M('toilet', 'Bath', 'Toilet', [38, 68, 78], toilet, { main: S('ceramic', '#fafaf8', 'Ceramic'), metal: S('metal', STEEL, 'Button'), lid: S('ceramic', '#fafaf8', 'Lid'), water: S('glass', '#c4dde2', 'Water') }),
@@ -937,9 +970,12 @@ export const CATALOG = [
   M('floor-lamp', 'Lights and screens', 'Floor lamp', [42, 42, 155], floorLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), metal: S('metal', BRASS, 'Metal'), base: S('marble', '#efece7', 'Base'), legs: S('wood', OAK, 'Legs') }, { options: { style: { label: 'Style', values: { classic: 'Classic', tripod: 'Tripod', arc: 'Arc' } } }, set: { style: 'classic' } }),
   M('arc-lamp', 'Lights and screens', 'Arc lamp', [150, 34, 200], floorLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), metal: S('metal', BRASS, 'Metal'), base: S('marble', '#efece7', 'Base'), legs: S('wood', OAK, 'Legs') }, { set: { style: 'arc' } }),
   M('table-lamp', 'Lights and screens', 'Table lamp', [34, 34, 52], tableLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), base: S('ceramic', '#8d9a8f', 'Base') }, { cat: 'small', elev: 55 }),
+  M('wall-sconce', 'Lights and screens', 'Wall light, up and down', [20, 9, 11], sconce, { metal: S('metal', BLACK, 'Body'), bulb: S('light', '#ffe9c8', 'Light') }, { cat: 'wall', elev: 165 }),
   M('pendant', 'Lights and screens', 'Pendant light', [50, 50, 90], pendant, { shade: S('rattan', '#c9a670', 'Shade'), bulb: S('light', '#fff0d2', 'Bulb'), metal: S('metal', BLACK, 'Cord') }, { cat: 'ceiling', place: 'centre', options: { style: { label: 'Style', values: { woven: 'Woven', dome: 'Dome', globe: 'Globe', sputnik: 'Rods with bulbs' } } }, set: { style: 'woven' } }),
 
-  M('stairs', 'Stairs', 'Staircase', [95, 390, 310], stairs, { tread: S('wood', OAK, 'Steps'), riser: S('painted', WHITE, 'Risers'), post: S('metal', BLACK, 'Balusters'), rail: S('wood', OAK, 'Handrail') }, { cat: 'stairs', options: { shape: { label: 'Shape', values: { straight: 'Straight', l: 'Quarter turn', u: 'Half turn' } }, turn: { label: 'Turns to the', values: { left: 'Left', right: 'Right' } }, rail: { label: 'Handrail', values: { left: 'Left side', right: 'Right side', both: 'Both sides', none: 'None' } } }, set: { shape: 'straight', turn: 'left', rail: 'left' } }),
+  M('half-wall', 'Stairs', 'Half wall', [120, 12, 105], (w, d, h, o) => halfWall(w, d, h, o, false), { main: S('painted', WHITE, 'Wall'), top: S('painted', WHITE, 'Top board') }),
+  M('half-wall-cabinet', 'Stairs', 'Half wall with glass cabinet', [110, 32, 102], (w, d, h, o) => halfWall(w, d, h, o, true), { main: S('painted', WHITE, 'Body'), top: S('painted', WHITE, 'Top board'), pane: S('gloss', '#c9d0cd', 'Frosted glass') }),
+  M('stairs', 'Stairs', 'Staircase', [95, 390, 310], stairs, { tread: S('wood', OAK, 'Steps'), riser: S('painted', WHITE, 'Risers'), post: S('metal', BLACK, 'Balusters'), rail: S('wood', OAK, 'Handrail') }, { cat: 'stairs', options: { shape: { label: 'Shape', values: { straight: 'Straight', l: 'Quarter turn', u: 'Half turn' } }, under: { label: 'Underneath', values: { open: 'Open steps', closed: 'Boarded slope' } }, corner: { label: 'In the corner', values: { flat: 'Landing', winder: 'Wedge steps' } }, turn: { label: 'Turns to the', values: { left: 'Left', right: 'Right' } }, rail: { label: 'Handrail', values: { left: 'Left side', right: 'Right side', both: 'Both sides', none: 'None' } } }, set: { shape: 'straight', turn: 'left', rail: 'left' } }),
 
   M('rug', 'Decor', 'Area rug', [240, 170, 1.2], rug, { main: S('rug', '#cfc3ae', 'Pile'), border: S('rug', '#8a7a66', 'Border') }, { cat: 'rug', place: 'centre', options: { border: YES('Border'), shape: { label: 'Shape', values: { rect: 'Rectangle', round: 'Round' } } }, set: { border: 'yes', shape: 'rect' } }),
   M('plant', 'Decor', 'Potted plant', [75, 75, 160], plant, { leaf: S('leaf', '#4c6b41', 'Leaves'), stem: S('foliage', '#6f8a4c', 'Leaf stalks'), trunk: S('bark', '#7a6248', 'Stem'), pot: S('ceramic', '#d8d2c6', 'Pot'), soil: S('soil', '#4a392c', 'Soil') }, { options: { kind: { label: 'Plant', values: PLANTS } }, set: { kind: 'fiddle' } }),

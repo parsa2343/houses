@@ -225,23 +225,25 @@ export function initInspector(store, app) {
 
   function door(d) {
     return [head(h('h2', {}, 'Door'), back()),
-      section('Size', field('Type', select({ single: 'Single hinged', double: 'Double hinged', closet: 'Sliding closet', french: 'Glass door', patio: 'Sliding glass door', passage: 'Open doorway', open: 'No wall at all' }, d.style || 'single', (v) => {
+      section('Size', field('Type', select({ single: 'Single hinged', double: 'Double hinged', closet: 'Sliding closet', french: 'Glass door', patio: 'Sliding glass door', garage: 'Garage door', passage: 'Open doorway', open: 'No wall at all' }, d.style || 'single', (v) => {
         store.pushHistory();
         const was = d.style;
         d.style = v;
         if (v === 'open') { const w = store.state.walls.find((q) => q.id === d.wallId); Object.assign(d, { t: 0.5, width: store.getWallLength(w), height: w.height }); } else if (was === 'open') Object.assign(d, { width: v === 'passage' ? Math.min(2.4, d.width - 0.2) : 0.92, height: 2.05 });
         if (v === 'patio' && d.width < 1.4) d.width = 1.8;
+        if (v === 'garage' && d.width < 2) d.width = 2.44;
         if (v === 'double' && d.width < 1.2) d.width = 1.6; else if (v === 'closet' && d.width < 1.1) d.width = 1.5; else if ((v === 'single' || v === 'french') && d.width > 1.25) d.width = 0.92;
         commit();
       })), d.style !== 'open' && h('div', { class: 'duo' }, length('Width', () => d.width, (v) => { d.width = v; }, 0.5, 2.8), length('Height', () => d.height, (v) => { d.height = v; }, 1.7, 3))),
       app.leadsOut(d.id) && section('Outside this door', h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(d.balcony), onchange: (e) => { store.pushHistory(); d.balcony = e.target.checked ? { width: Math.max(2.4, d.width + 0.6), depth: 1.4 } : null; commit(); } }), app.leadsOut(d.id) === 'above' ? 'Balcony' : 'Terrace or landing'),
         d.balcony && h('div', { class: 'duo' }, length('Width', () => d.balcony.width, (v) => { d.balcony = { ...d.balcony, width: v }; }, 1, 10), length('Depth', () => d.balcony.depth, (v) => { d.balcony = { ...d.balcony, depth: v }; }, 0.8, 5)),
         app.leadsOut(d.id) === 'garden' && store.state.settings.raise > 0.1 && field('Steps', select({ auto: 'Where they fit', front: 'Straight out', left: 'To the left', right: 'To the right' }, d.steps || 'auto', (v) => { store.pushHistory(); d.steps = v === 'auto' ? null : v; commit(); }))),
-      section(null, actions(app.canSwing(d.id) && btn(app.isDoorOpen(d.id) ? 'Close door' : 'Open door', (e) => { e.currentTarget.textContent = app.swingDoor(d.id) ? 'Close door' : 'Open door'; }), !['closet', 'passage', 'patio', 'open'].includes(d.style) && btn('Flip swing', () => { store.pushHistory(); d.swingDir = -(d.swingDir || 1); commit(); }), !['closet', 'passage', 'patio', 'open'].includes(d.style) && btn('Flip hinge', () => { store.pushHistory(); d.hingeSide = d.hingeSide === 'end' ? 'start' : 'end'; commit(); }), btn('Remove', () => app.remove(), 'danger')))];
+      section(null, actions(app.canSwing(d.id) && btn(app.isDoorOpen(d.id) ? 'Close door' : 'Open door', (e) => { e.currentTarget.textContent = app.swingDoor(d.id) ? 'Close door' : 'Open door'; }), !['closet', 'passage', 'patio', 'garage', 'open'].includes(d.style) && btn('Flip swing', () => { store.pushHistory(); d.swingDir = -(d.swingDir || 1); commit(); }), !['closet', 'passage', 'patio', 'garage', 'open'].includes(d.style) && btn('Flip hinge', () => { store.pushHistory(); d.hingeSide = d.hingeSide === 'end' ? 'start' : 'end'; commit(); }), btn('Remove', () => app.remove(), 'danger')))];
   }
 
   function win(w) {
     return [head(h('h2', {}, 'Window'), back()),
+      section('Shape', field('Shape', select({ rect: 'Rectangle', octagon: 'Octagon' }, w.shape || 'rect', (v) => { store.pushHistory(); if (v === 'octagon') w.shape = v; else delete w.shape; commit(); }))),
       section('Size', h('div', { class: 'trio' }, length('Width', () => w.width, (v) => { w.width = v; }, 0.3, 5), length('Height', () => w.height, (v) => { w.height = v; }, 0.3, 3), length('Sill height', () => w.sillHeight, (v) => { w.sillHeight = v; }, 0.05, 2.2))),
       section(null, actions(btn('Remove', () => app.remove(), 'danger')))];
   }

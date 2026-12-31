@@ -28,7 +28,7 @@ import { fmt, fmtDims } from '../utils/units.js';
 import { pointOnWall } from '../geometry/faces.js';
 import { buildOutside, hasOutside, outsideEvening } from './outside.js';
 import { stairsOf } from '../geometry/storeys.js';
-import { endsOf, heightAt, SLAB } from '../furniture/stairs.js';
+import { endsOf, heightAt, isStairs, tucked, beneath, SLAB } from '../furniture/stairs.js';
 import { quality } from '../utils/quality.js';
 
 const STUB = 0.1;
@@ -700,7 +700,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   cullRooms() {
     this.sight = [];
     if (!this.walkMode) return;
-    const only = (seen) => { for (const [id, { obj }] of this.furnitureObjects) { const f = this.store.getFurniture(id); const r = seen && f && roomAt(this.rooms, f.x, f.y); obj.visible = !r || seen.has(r.id); } };
+    // Stairs run through more than one room
+    const roomsOf = (f) => [f, ...(isStairs(f) ? Object.values(endsOf(f)) : [])].map((p) => roomAt(this.rooms, p.x, p.y)).filter(Boolean);
+    const only = (seen) => { for (const [id, { obj }] of this.furnitureObjects) { const f = this.store.getFurniture(id); const on = seen && f ? roomsOf(f) : []; obj.visible = !on.length || on.some((r) => seen.has(r.id)); } };
     const here = roomAt(this.rooms, this.camera.position.x, this.camera.position.z);
     const seen = this.roomsFrom(here);
     only(seen);
@@ -709,8 +711,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const s = this.storeys[index + k];
       for (const q of s?.houseRoot ? list : []) {
         const p = endsOf(q)[here_];
-        const room = roomAt(this.rooms, q.x, q.y) || roomAt(this.rooms, p.x, p.y);
-        if (seen && room && !seen.has(room.id)) continue;
+        const on = [q, p].map((o) => roomAt(this.rooms, o.x, o.y)).filter(Boolean);
+        if (seen && on.length && !on.some((r) => seen.has(r.id))) continue;
         const { x, y } = endsOf(q)[there];
         this.within(s, () => { const r = roomAt(this.rooms, x, y); only(this.roomsFrom(r)); this.sight.push({ s, room: r?.id }); });
         break;
@@ -1539,8 +1541,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     // Where one flight lies above another, the one nearest to your feet
     let best = null;
     const near = (q) => { if (!best || Math.abs(q.h - this.feet) < Math.abs(best.h - this.feet)) best = q; };
-    for (const s of this.stairsDown || []) { const h = heightAt(s, x, z); if (h !== null) near({ h: h - s.height, s, down: true }); }
-    for (const s of stairsOf(this.store.state)) { const h = heightAt(s, x, z); if (h !== null) near({ h: this.hasAbove || h < 1 ? h : 99, s }); }
+    for (const s of this.stairsDown || []) { const h = heightAt(s, x, z); if (h !== null && !(this.feet > -1.2 && tucked(s, x, z))) near({ h: h - s.height, s, down: true }); }
+    for (const s of stairsOf(this.store.state)) { const h = heightAt(s, x, z); if (h !== null && !(this.feet < 0.9 && beneath(s, x, z))) near({ h: this.hasAbove || h < 1 ? h : 99, s }); }
     return best;
   }
 

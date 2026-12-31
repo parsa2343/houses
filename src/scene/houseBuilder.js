@@ -255,13 +255,13 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
         addBox(start, end, 0, op.bottom, bodyMat, thick, 'SillWall');
         addBox(start, end, 0, 0.09, mats.baseboardMat, thick + 0.024, 'Baseboard');
         collide(start, end);
-        const g = buildWindowAssembly(windowsGroup, wall, ux, uz, angleY, start, end, op.bottom, op.top, thick, mats, op.data.id);
+        const g = buildWindowAssembly(windowsGroup, wall, ux, uz, angleY, start, end, op.bottom, op.top, thick, mats, op.data);
         if (g) g.userData.cut = cut;
       } else {
         const mid = (start + end) / 2;
         const sides = sidesOf(rooms, wall.x1 + ux * mid, wall.y1 + uz * mid, -uz, ux, thick / 2 + 0.2).map((r) => r?.id ?? null);
         const front = sides.filter(Boolean).length === 1 && hasOutside(state);
-        const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, op.data, front && !['french', 'patio'].includes(op.data.style) ? { ...mats, doorLeafMat: slotMaterial({ kind: 'painted', color: settings.look?.doorColor || '#2f3d38' }) } : mats);
+        const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, { ...op.data, inside: sides[0] ? 1 : -1 }, front && !['french', 'patio', 'garage'].includes(op.data.style) ? { ...mats, doorLeafMat: slotMaterial({ kind: 'painted', color: settings.look?.doorColor || '#2f3d38' }) } : mats);
         ctrl.root.userData.cut = cut;
         // A door with the outdoors on one side is an entrance: it opens only where there is an outside
         ctrl.sides = sides;
@@ -287,7 +287,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
     return (m ? [[pts[0], pts[1], m, pts[5]], [pts[4], m, pts[2], pts[3]]] : [pts]).map((q) => clip(r.outer, q)).filter((q) => q.length > 2);
   };
   const holesFor = (r, list) => list.flatMap((s) => holesIn(r, s));
-  const wells = buildWells({ up, down, rooms, walls, ceilingAt: maxWallH, mats });
+  const wells = buildWells({ state, up, down, rooms, walls, ceilingAt: maxWallH, mats });
   root.add(wells.above, wells.below);
 
   // Floors and ceilings follow the rooms; a plan with no closed room falls back to its bounding box
@@ -356,7 +356,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
  * What shows through a stair opening: the edge of the floor and a guard rail. Where the other storey is not drawn
  * (and for the light), it leads into a plain landing with the stairs in it.
  */
-function buildWells({ up, down, rooms, walls, ceilingAt, mats }) {
+function buildWells({ state, up, down, rooms, walls, ceilingAt, mats }) {
   const above = new THREE.Group();
   const below = new THREE.Group();
   above.name = 'WellAbove';
@@ -409,13 +409,19 @@ function buildWells({ up, down, rooms, walls, ceilingAt, mats }) {
     lower.add(body);
     // A guard rail wherever the opening is not against a wall, except where you step off
     const nearWall = (e) => { const m = { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 }; return walls.some((w) => { const l = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1; const u = ((m.x - w.x1) * (w.x2 - w.x1) + (m.y - w.y1) * (w.y2 - w.y1)) / l; const d = Math.abs((m.x - w.x1) * (w.y2 - w.y1) - (m.y - w.y1) * (w.x2 - w.x1)) / l; return u > 0 && u < l && d < (w.thickness || 0.18) / 2 + 0.2; }); };
+    const low = (state.furniture || []).filter((f) => /^half-wall/.test(f.model));
+    const guarded = (e) => {
+      const m = { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 };
+      const within = (f, by) => { const [c, q] = [Math.cos(f.rotation || 0), Math.sin(f.rotation || 0)]; const [dx, dy] = [m.x - f.x, m.y - f.y]; return Math.abs(dx * c + dy * q) < f.width / 2 + by && Math.abs(-dx * q + dy * c) < f.depth / 2 + by; };
+      return low.some((f) => within(f, 0.22)) || up.some((f) => within(f, -0.1)); // a half wall stands there, or the next flight does
+    };
     const slots = itemSlots(s);
     const [metal, wood] = [slotMaterial(slots.post), slotMaterial(slots.rail)];
     // Under stairs that go up from here, the way to their first step stays open
     const over = up.find((q) => Math.hypot(q.x - s.x, q.y - s.y) < 0.3);
     const first = over && endsOf(over, 0).bottom;
     for (const e of edges) {
-      if (e.exit || nearWall(e) || (first && Math.hypot((e.a.x + e.b.x) / 2 - first.x, (e.a.y + e.b.y) / 2 - first.y) < 0.2)) continue;
+      if (e.exit || nearWall(e) || guarded(e) || (first && Math.hypot((e.a.x + e.b.x) / 2 - first.x, (e.a.y + e.b.y) / 2 - first.y) < 0.2)) continue;
       const l = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
       if (l < 0.15) continue;
       const angle = -Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x);
@@ -434,7 +440,7 @@ function buildWells({ up, down, rooms, walls, ceilingAt, mats }) {
   return { above, below };
 }
 
-function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom, yTop, thick, mats, winId) {
+function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom, yTop, thick, mats, { id: winId, shape }) {
   const width = u2 - u1;
   const height = yTop - yBottom;
   if (width < 0.1 || height < 0.1) return null;
@@ -479,6 +485,20 @@ function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom,
     winGroup.add(mullion);
   }
   if (mats.casing) casing(winGroup, width, -height / 2, height / 2, thick, mats.baseboardMat, true);
+
+  // An octagon: its corners are closed by boards as thick as the wall
+  if (shape === 'octagon') {
+    const [a, b] = [width / 2, height / 2];
+    const k = Math.min(a, b) * 0.586;
+    for (const [sx, sy] of [[1, 1], [-1, 1], [-1, -1], [1, -1]]) {
+      const tri = [[sx * a, sy * b], [sx * (a - k), sy * b], [sx * a, sy * (b - k)]].map((q) => new THREE.Vector2(...q));
+      const g = new THREE.ExtrudeGeometry(new THREE.Shape(tri), { depth: thick + 0.05, bevelEnabled: false });
+      g.translate(0, 0, -(thick + 0.05) / 2);
+      const m = new THREE.Mesh(g, mats.frameMat);
+      m.castShadow = m.receiveShadow = true;
+      winGroup.add(m);
+    }
+  }
 
   // Glass pane
   const glass = new THREE.Mesh(
@@ -563,6 +583,7 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
   const width = u2 - u1;
   const height = yTop;
   const style = doorData.style || 'single';
+  const wallHeight = wall.height || 2.44;
 
   const doorRoot = new THREE.Group();
   doorRoot.name = `Door_${style}_${doorData.id}`;
@@ -660,6 +681,38 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
     interactMeshes.push(pull);
     doorRoot.add(slide);
     applyProgress = (p) => { slide.position.x = -(innerW - w - 0.04) * p; };
+  } else if (style === 'garage') {
+    // Four sections that roll up under the ceiling
+    const n = 4;
+    const door = new THREE.Group();
+    for (let i = 0; i < n; i++) {
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(innerW, leafH / n - 0.006, 0.045), mats.doorLeafMat);
+      leaf.position.y = (leafH * (i + 0.5)) / n + 0.008;
+      const w = innerW / 4;
+      const lines = [0, 1, 2, 3].flatMap((c) => { const [x0, x1, y] = [-innerW / 2 + w * c + 0.07, -innerW / 2 + w * (c + 1) - 0.07, leafH / n / 2 - 0.09]; return [[x0, -y, x1, -y], [x0, y, x1, y], [x0, -y, x0, y], [x1, -y, x1, y]]; });
+      const trim = new THREE.Mesh(ridges(lines, 0.0225), mats.doorLeafMat);
+      trim.position.y = leaf.position.y;
+      leaf.castShadow = leaf.receiveShadow = trim.receiveShadow = true;
+      leaf.userData.doorId = doorData.id;
+      interactMeshes.push(leaf);
+      door.add(leaf, trim);
+    }
+    doorRoot.add(door);
+    // Inside: posts, tracks under the ceiling, and the motor with its rail
+    const k = doorData.inside;
+    const [steel, post] = [slotMaterial({ kind: 'metal', color: '#8f9294' }), slotMaterial({ kind: 'wood', color: '#b98a55' })];
+    const bar = (w, h, d, x, y, z, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, k * z); m.castShadow = true; doorRoot.add(m); };
+    const [z0, long, hang] = [thick / 2, Math.min(2.6, height + 0.3), Math.min(wallHeight - 0.06, height + 0.08)];
+    for (const s of [-1, 1]) {
+      bar(0.09, height + 0.06, 0.04, s * (width / 2 + 0.045), (height + 0.06) / 2, z0 + 0.02, post);
+      bar(0.03, height - 0.1, 0.05, s * (width / 2 + 0.03), height / 2, z0 + 0.07, steel);
+      bar(0.03, 0.05, long, s * (width / 2 + 0.03), hang, z0 + long / 2 + 0.06, steel);
+    }
+    bar(width + 0.18, 0.09, 0.04, 0, height + 0.045, z0 + 0.02, post);
+    bar(0.05, 0.05, long, 0, wallHeight - 0.1, z0 + long / 2, steel);
+    bar(0.3, 0.15, 0.36, 0, wallHeight - 0.12, z0 + long + 0.15, slotMaterial({ kind: 'plastic', color: '#a8342c' }));
+    for (const s of [-1, 1]) bar(0.12, 0.13, 0.3, s * 0.2, wallHeight - 0.12, z0 + long + 0.15, slotMaterial({ kind: 'light', color: '#fff1d6', warmth: 3500 }));
+    applyProgress = (p) => { door.scale.y = 1 - 0.93 * p; door.position.y = leafH * 0.93 * p; };
   } else if (style === 'closet') {
     // Sliding bypass closet doors: top metal track + 2 overlapping offset panels with recessed pulls
     const closetMat = mats.doorLeafMat;

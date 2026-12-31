@@ -6,13 +6,26 @@
 import { box, cyl, tube } from './parts.js';
 
 export const SLAB = 0.3; // floor to ceiling thickness between two storeys
+const WEDGE = 0.26; // what a step in a corner counts for, along the way you walk
 export const isStairs = (i) => i.model === 'stairs';
 
-/** Runs from bottom to top: { x0, x1, z0, z1, h0, h1, go }, go = the way up: 'back' | 'front' | 'left' | 'right' | null for a landing. */
+/** Runs from bottom to top: { x0, x1, z0, z1, h0, h1, go }, go = the way up: 'back' | 'front' | 'left' | 'right' | null for a landing,
+ * which turns with wedge steps round a corner when it has `wind`: { cx, cz, a0, a1, m }. */
 export function runsOf({ width: w, depth: d, height: h, options = {} }) {
   const shape = options.shape || 'straight';
+  const wound = options.corner === 'winder';
   let runs;
-  if (shape === 'u') {
+  if (shape === 'u' && wound) {
+    const f = (w - 0.1) / 2;
+    const at = (n) => (h * n) / (2 * (d - f) + 6 * WEDGE);
+    const [a, b] = [d - f, d - f + 3 * WEDGE];
+    runs = [
+      { x0: 0.05, x1: w / 2, z0: -d / 2 + f, z1: d / 2, h0: 0, h1: at(a), go: 'back' },
+      { x0: 0, x1: w / 2, z0: -d / 2, z1: -d / 2 + f, h0: at(a), h1: at(b), go: null, wind: { cx: 0, cz: -d / 2 + f, a0: 0, a1: Math.PI / 2, m: 1 } },
+      { x0: -w / 2, x1: 0, z0: -d / 2, z1: -d / 2 + f, h0: at(b), h1: at(b + 3 * WEDGE), go: null, wind: { cx: 0, cz: -d / 2 + f, a0: Math.PI / 2, a1: Math.PI, m: 1 } },
+      { x0: -w / 2, x1: -0.05, z0: -d / 2 + f, z1: d / 2, h0: at(b + 3 * WEDGE), h1: h, go: 'front' },
+    ];
+  } else if (shape === 'u') {
     const f = (w - 0.1) / 2;
     runs = [
       { x0: 0.05, x1: w / 2, z0: -d / 2 + f, z1: d / 2, h0: 0, h1: h / 2, go: 'back' },
@@ -21,15 +34,17 @@ export function runsOf({ width: w, depth: d, height: h, options = {} }) {
     ];
   } else if (shape === 'l') {
     const f = Math.min(1.05, Math.min(w, d) * 0.42);
-    const mid = (h * (d - f)) / (d - f + w - f);
+    const turn = wound ? 3 * WEDGE : 0;
+    const mid = (h * (d - f)) / (d - f + w - f + turn);
+    const on = (h * (d - f + turn)) / (d - f + w - f + turn);
     runs = [
       { x0: w / 2 - f, x1: w / 2, z0: -d / 2 + f, z1: d / 2, h0: 0, h1: mid, go: 'back' },
-      { x0: w / 2 - f, x1: w / 2, z0: -d / 2, z1: -d / 2 + f, h0: mid, h1: mid, go: null },
-      { x0: -w / 2, x1: w / 2 - f, z0: -d / 2, z1: -d / 2 + f, h0: mid, h1: h, go: 'left' },
+      { x0: w / 2 - f, x1: w / 2, z0: -d / 2, z1: -d / 2 + f, h0: mid, h1: on, go: null, ...(wound ? { wind: { cx: w / 2 - f, cz: -d / 2 + f, a0: 0, a1: Math.PI / 2, m: 1 } } : {}) },
+      { x0: -w / 2, x1: w / 2 - f, z0: -d / 2, z1: -d / 2 + f, h0: on, h1: h, go: 'left' },
     ];
   } else runs = [{ x0: -w / 2, x1: w / 2, z0: -d / 2, z1: d / 2, h0: 0, h1: h, go: 'back' }];
   if (options.turn !== 'right') return runs;
-  return runs.map((r) => ({ ...r, x0: -r.x1, x1: -r.x0, go: r.go === 'left' ? 'right' : r.go }));
+  return runs.map((r) => ({ ...r, x0: -r.x1, x1: -r.x0, go: r.go === 'left' ? 'right' : r.go, ...(r.wind ? { wind: { ...r.wind, cx: -r.wind.cx, m: -1 } } : {}) }));
 }
 
 const local = (i, x, y) => { const c = Math.cos(i.rotation || 0), s = Math.sin(i.rotation || 0), dx = x - i.x, dy = y - i.y; return [dx * c + dy * s, -dx * s + dy * c]; };
@@ -40,11 +55,27 @@ export function heightAt(item, x, y) {
   const [lx, lz] = local(item, x, y);
   for (const r of runsOf(item)) {
     if (lx < r.x0 || lx > r.x1 || lz < r.z0 || lz > r.z1) continue;
-    const t = r.go === 'back' ? (r.z1 - lz) / (r.z1 - r.z0) : r.go === 'front' ? (lz - r.z0) / (r.z1 - r.z0) : r.go === 'left' ? (r.x1 - lx) / (r.x1 - r.x0) : r.go === 'right' ? (lx - r.x0) / (r.x1 - r.x0) : 0;
+    const t = r.wind ? Math.max(0, Math.min(1, (Math.atan2(r.wind.cz - lz, (lx - r.wind.cx) * r.wind.m) - r.wind.a0) / (r.wind.a1 - r.wind.a0))) : r.go === 'back' ? (r.z1 - lz) / (r.z1 - r.z0) : r.go === 'front' ? (lz - r.z0) / (r.z1 - r.z0) : r.go === 'left' ? (r.x1 - lx) / (r.x1 - r.x0) : r.go === 'right' ? (lx - r.x0) / (r.x1 - r.x0) : 0;
     return r.h0 + (r.h1 - r.h0) * t;
   }
   return null;
 }
+
+/** Room to walk under the last flight, which is boarded underneath as a slope. */
+export function beneath(item, x, y) {
+  const runs = runsOf(item);
+  const r = runs.at(-1);
+  if (item.options?.under !== 'closed' || runs.length < 2 || r.h0 <= 0.3) return false;
+  const [lx, lz] = local(item, x, y);
+  return lx >= r.x0 && lx <= r.x1 && lz >= r.z0 && lz <= r.z1 && heightAt(item, x, y) - SLAB > 1.5;
+}
+
+/** The floor above goes on over the first steps, so that this point is under it. */
+export function tucked(item, x, y) {
+  const lz = local(item, x, y)[1];
+  return tuckOf(item) > 0 && lz > item.depth / 2 - tuckOf(item);
+}
+const tuckOf = ({ options = {}, depth }) => (options.shape === 'l' ? Math.max(0, Math.min(depth / 3, Number(options.tuck) || 0)) : 0);
 
 const STEP = { back: [0, -1], front: [0, 1], left: [-1, 0], right: [1, 0] };
 /** Where you stand before the first step and after the last one. */
@@ -65,7 +96,7 @@ export function openingOf(item) {
   let exit;
   if (options.shape === 'l') {
     const f = Math.min(1.05, Math.min(w, d) * 0.42);
-    pts = [[-W, -D], [W, -D], [W, D], [W - f, D], [W - f, -D + f], [-W, -D + f]];
+    pts = [[-W, -D], [W, -D], [W, D - tuckOf(item)], [W - f, D - tuckOf(item)], [W - f, -D + f], [-W, -D + f]];
     exit = 5;
   } else if (options.shape === 'u') { pts = [[-W, -D], [W, -D], [W, D], [0, D], [-W, D]]; exit = 3; } else { pts = [[-W, -D], [W, -D], [W, D], [-W, D]]; exit = 0; }
   const flip = right && options.shape && options.shape !== 'straight';
@@ -78,6 +109,19 @@ export function stairs(w, d, h, o) {
   const runs = runsOf({ width: w, depth: d, height: h, options: o });
   const rails = [];
   for (const r of runs) {
+    if (r.wind) {
+      const { cx, cz, a0, a1, m } = r.wind;
+      const far = (a) => { const [u, v] = [Math.cos(a), -Math.sin(a)]; const k = (r.z1 - r.z0) / Math.max(Math.abs(u), Math.abs(v)); return [cx + u * k * m, cz + v * k]; };
+      for (let i = 0; i < 3; i++) {
+        const [p, q] = [a0 + ((a1 - a0) * i) / 3, a0 + ((a1 - a0) * (i + 1)) / 3];
+        const mid = [Math.PI / 4, (3 * Math.PI) / 4].find((c) => p < c - 0.01 && q > c + 0.01);
+        const pts = [[cx, cz], far(p), ...(mid ? [far(mid)] : []), far(q)];
+        const top = r.h0 + ((r.h1 - r.h0) * (i + 1)) / 3;
+        const low = Math.max(0, top - (r.h1 - r.h0) / 3 - 0.16);
+        P.push({ s: 'ext', m: 'riser', plane: 'xz', p: [0, (low + top - 0.035) / 2, 0], t: top - 0.035 - low, pts, r: 0 }, { s: 'ext', m: 'tread', plane: 'xz', p: [0, top - 0.0175, 0], t: 0.035, pts, r: 0.003 });
+      }
+      continue;
+    }
     if (!r.go) { P.push(box('riser', r.x0, r.x1, r.h0 - 0.2, r.h0 - 0.035, r.z0, r.z1), box('tread', r.x0, r.x1, r.h0 - 0.035, r.h0, r.z0, r.z1, { r: 0.004 })); continue; }
     const alongZ = r.go === 'back' || r.go === 'front';
     const len = alongZ ? r.z1 - r.z0 : r.x1 - r.x0;
@@ -86,11 +130,23 @@ export function stairs(w, d, h, o) {
     const sign = r.go === 'back' || r.go === 'left' ? -1 : 1;
     const from = alongZ ? (sign < 0 ? r.z1 : r.z0) : sign < 0 ? r.x1 : r.x0;
     const at = (t) => from + sign * len * t;
-    const put = (m, t0, t1, y0, y1, extra) => { const [a, b] = [at(t0), at(t1)].sort((p, q) => p - q); P.push(alongZ ? box(m, r.x0, r.x1, y0, y1, a, b, extra) : box(m, a, b, y0, y1, r.z0, r.z1, extra)); };
+    const boarded = o.under === 'closed' && r === runs.at(-1) && r.h0 > 0.3;
+    const e = boarded ? 0.026 : 0; // the steps end behind the boards
+    const put = (m, t0, t1, y0, y1, extra) => { const [a, b] = [at(t0), at(t1)].sort((p, q) => p - q); P.push(alongZ ? box(m, r.x0 + e, r.x1 - e, y0, y1, a, b, extra) : box(m, a, b, y0, y1, r.z0 + e, r.z1 - e, extra)); };
     for (let i = 0; i < n; i++) {
       const top = r.h0 + (up * (i + 1)) / n;
       put('riser', i / n, (i + 1) / n, Math.max(0, top - up / n - 0.16), top - 0.035);
       put('tread', Math.max(0, i / n - 0.022 / len), (i + 1) / n, top - 0.035, top, { r: 0.006 });
+    }
+    if (boarded) {
+      // Boarded underneath: a slope along the steps, with sides up to the ceiling of the storey below
+      const flat = h - SLAB;
+      const y = (t) => r.h0 + up * t;
+      const side = (pts, c, t) => P.push(alongZ ? { s: 'ext', m: 'riser', plane: 'zy', p: [c, 0, 0], t, pts, r: 0 } : { s: 'ext', m: 'riser', plane: 'xy', p: [0, 0, c], t, pts, r: 0 });
+      const [lo, hi] = alongZ ? [r.x0, r.x1] : [r.z0, r.z1];
+      side([[at(0), y(0) - SLAB], [at(1), y(1) - SLAB], [at(1), y(1) - 0.04], [at(0), y(0) - 0.04]], (lo + hi) / 2, hi - lo);
+      put('riser', 0, 0.05 / len, 0, y(0) - SLAB + 0.03); // and a wall down from its low end
+      if (flat > y(0) - SLAB) for (const c of [lo + 0.012, hi - 0.012]) side([[at(0), y(0) - SLAB], [at(1), y(1) - SLAB], [at(0), flat]], c, 0.024);
     }
     // Which long sides get a handrail: as asked on straight stairs, the inner side where they turn
     const rail = o.rail || 'left';

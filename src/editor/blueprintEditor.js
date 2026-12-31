@@ -1009,7 +1009,7 @@ export class BlueprintEditor {
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
       ctx.setLineDash([]);
-    } else if (style === 'closet' || style === 'patio') {
+    } else if (style === 'closet' || style === 'patio' || style === 'garage') {
       // Overlapping sliding bypass closet doors (two parallel offset panels)
       const pnx = -uy;
       const pny = ux;

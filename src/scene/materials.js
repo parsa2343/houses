@@ -90,6 +90,8 @@ function paint(kind) {
       for (let k = 0; k < 46; k++) { const nx = x + Math.cos(a) * 9; const ny = y + Math.sin(a) * 9; wrap(x, y, 14, (px, py) => { c.strokeStyle = `rgba(92,96,104,${o * (0.4 + r() * 0.6)})`; c.lineWidth = w; c.beginPath(); c.moveTo(px, py); c.lineTo(px + nx - x, py + ny - y); c.stroke(); }); x = (nx + SIZE) % SIZE; y = (ny + SIZE) % SIZE; a += (r() - 0.5) * 0.7; }
     }
     c.filter = 'none';
+  } else if (kind === 'flake') {
+    for (let i = 0; i < 9000; i++) { c.fillStyle = ['#3a3a3c', '#a0937f', '#b9bbbf', '#ffffff'][Math.floor(r() * 4)]; const s = 1 + r() * 3; c.fillRect(r() * SIZE, r() * SIZE, s, s); }
   } else if (kind === 'stone' || kind === 'concrete') {
     speck(c, 16000, 0.12, 2); speck(c, 1200, 0.18, 3); speck(b, 9000, 0.12, 2);
     if (kind === 'concrete') for (let i = 0; i < 70; i++) { const x = r() * SIZE; const y = r() * SIZE; const q = 30 + r() * 110; const l = r() > 0.5 ? 255 : 60; wrap(x, y, q, (px, py) => { const g = c.createRadialGradient(px, py, 0, px, py, q); g.addColorStop(0, grey(l, 0.09)); g.addColorStop(1, grey(l, 0)); c.fillStyle = g; c.fillRect(px - q, py - q, q * 2, q * 2); }); }
@@ -142,7 +144,7 @@ function paint(kind) {
 /** metres covered by one tile, bump strength */
 const META = {
   wood: [1.1, 0.4], linen: [0.32, 1.6], cotton: [0.2, 0.7], rug: [0.6, 4], boucle: [0.3, 3.5], velvet: [0.35, 0.5], leather: [0.32, 0.8],
-  marble: [1.4, 0], stone: [0.7, 0.3], concrete: [2.4, 0.5], rattan: [0.12, 1.6], metal: [0.5, 0], plaster: [1.2, 0.3], foliage: [0.12, 0], leaf: [1, 0], soil: [0.22, 0], bark: [0.3, 0], fine: [0.5, 0],
+  marble: [1.4, 0], stone: [0.7, 0.3], concrete: [2.4, 0.5], flake: [1.1, 0.3], rattan: [0.12, 1.6], metal: [0.5, 0], plaster: [1.2, 0.3], foliage: [0.12, 0], leaf: [1, 0], soil: [0.22, 0], bark: [0.3, 0], fine: [0.5, 0],
   planks: [2.56, 0.8], strip: [2.56, 0.8], herringbone: [1.6, 0.8], tile: [1.2, 1.2], brick: [0.88, 4],
 };
 
@@ -190,7 +192,7 @@ function wrapped(canvas, m, srgb, sharp = 1) {
   return t;
 }
 
-const SHINY = new Set(['planks', 'strip', 'herringbone', 'tile', 'marble', 'concrete', 'wood', 'leather', 'leaf', 'metal', 'fine', 'rattan']);
+const SHINY = new Set(['planks', 'strip', 'herringbone', 'tile', 'marble', 'concrete', 'flake', 'wood', 'leather', 'leaf', 'metal', 'fine', 'rattan']);
 
 /** Large surfaces: fine colour, relief and gloss maps painted on the graphics card. */
 function detailed(kind) {
@@ -318,6 +320,7 @@ export const FLOORS = {
   herringbone: { label: 'Oak herringbone', kind: 'herringbone', color: '#c49b6d', roughness: 0.55 },
   tile: { label: 'Stone tile, 60 cm', kind: 'tile', color: '#dedad2', roughness: 0.35 },
   concrete: { label: 'Polished concrete', kind: 'concrete', color: '#b9b7b1', roughness: 0.4 },
+  flake: { label: 'Speckled garage floor', kind: 'flake', color: '#c9c6be', roughness: 0.45 },
   marble: { label: 'Marble', kind: 'marble', color: '#f0eeea', roughness: 0.2 },
   carpet: { label: 'Carpet', kind: 'rug', color: '#cfc7ba', roughness: 1 },
 };

@@ -59,7 +59,7 @@ const vOverlap = (a, b) => {
 
 /** Floor area a hinged door sweeps, as a coarse polygon fan. */
 export function doorSweep(door, wall) {
-  if (['closet', 'passage', 'patio', 'open'].includes(door.style)) return [];
+  if (['closet', 'passage', 'patio', 'garage', 'open'].includes(door.style)) return [];
   const len = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) || 1;
   const ux = (wall.x2 - wall.x1) / len;
   const uy = (wall.y2 - wall.y1) / len;

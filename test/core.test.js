@@ -368,6 +368,26 @@ test('a balcony and the way its steps go are kept when a house is opened again',
   assert.deepEqual([d.balcony, d.steps], [{ width: 3, depth: 1.5 }, 'left']);
 });
 
+test('angled walls, closets, a stair of its own shape and centimetres come through from a listing', () => {
+  const house = houseFrom({ entry: 'Ground floor', storeys: [
+    { name: 'Basement', height: 230, rooms: [{ name: 'Laundry', x: 0, y: 0, w: 300, d: 800 }, { name: 'Garage', x: 300, y: 0, w: 400, d: 800 }, { name: 'Storage', x: 500, y: 500, w: 200, d: 300 }],
+      doors: [{ between: ['Laundry', 'Garage'], x: 300, y: 137, width: 81, style: 'single' }, { between: ['Garage', 'outside'], x: 400, y: 800, width: 180, style: 'garage' }],
+      corners: [{ room: 'Storage', corner: 'top-left', x: 80, y: 80, door: { width: 76, style: 'single' } }],
+      stairs: { x: 130, y: 500, climb: 'down', shape: 'l', w: 224, d: 285, turn: 'right', winders: true } },
+    { name: 'Ground floor', height: 244, rooms: [{ name: 'Hall', x: 0, y: 0, w: 700, d: 800 }], doors: [{ between: ['Hall', 'outside'], x: 350, y: 800, width: 91, style: 'single' }] },
+  ] });
+  const [base] = house.levels;
+  const cut = base.walls.find((w) => w.id.startsWith('cut'));
+  assert.ok(Math.abs(Math.abs(cut.x2 - cut.x1) - 0.8) < 0.01 && Math.abs(Math.abs(cut.y2 - cut.y1) - 0.8) < 0.01, 'the corner is cut as asked');
+  assert.ok(base.doors.some((d) => d.wallId === cut.id) && base.doors.some((d) => d.style === 'garage'), 'with its door');
+  assert.equal(detectRooms(base.walls).length, 3, 'and every room stays closed');
+  const flight = base.furniture.find((f) => f.model === 'stairs');
+  assert.deepEqual([flight.options.shape, flight.options.corner], ['l', 'winder']);
+  const door = base.doors.find((d) => d.style === 'single' && d.wallId !== cut.id && Math.abs(d.width - 0.81) < 0.01);
+  const w = base.walls.find((q) => q.id === door.wallId);
+  assert.ok(Math.abs(w.y1 + (w.y2 - w.y1) * door.t - (1.37 - 4)) < 0.011, 'a door stands where it was seen');
+});
+
 test('no staircase shuts off a room: every room of a narrow house can be walked to', () => {
   const room = (name, x, y, w, d) => ({ name, x, y, w, d });
   const upper = [room('Linen closet', 224, 0, 319, 157), room('Bedroom', 224, 157, 319, 321), room('Bathroom', 128, 478, 415, 265), room('Master bedroom', 128, 743, 415, 587), room('Walk-in closet 1', 0, 934, 128, 132), room('Walk-in closet 2', 0, 1066, 128, 264), { ...room('Upstairs hall', 0, 0, 224, 478), more: [{ x: 0, y: 478, w: 128, d: 456 }] }];

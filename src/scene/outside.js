@@ -253,7 +253,9 @@ export function blocks(rooms, minus = []) {
   const line = (k) => [...new Set(pts.map((p) => Math.round(p[k] * 100) / 100))].sort((a, b) => a - b).filter((v, i, l) => !i || v - l[i - 1] > 0.04);
   const [xs, ys] = [line('x'), line('y')];
   const whole = { x0: xs[0], x1: xs.at(-1), y0: ys[0], y1: ys.at(-1) };
-  const slanted = all.some((r) => r.outer.some((p, i) => { const q = r.outer[(i + 1) % r.outer.length]; return Math.min(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) > 0.08; }));
+  // An angled wall between two rooms does not show from outside
+  const inner = (p, q) => { const l = Math.hypot(q.x - p.x, q.y - p.y); const [u, v] = [(-(q.y - p.y) / l) * 0.15, ((q.x - p.x) / l) * 0.15]; return [1, -1].every((s) => all.some((r) => pointInPolygon((p.x + q.x) / 2 + u * s, (p.y + q.y) / 2 + v * s, r.outer))); };
+  const slanted = all.some((r) => r.outer.some((p, i) => { const q = r.outer[(i + 1) % r.outer.length]; return Math.min(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) > 0.08 && !inner(p, q); }));
   if (slanted || xs.length > 40 || ys.length > 40) return minus.length ? [] : [whole];
   const [nx, ny] = [xs.length - 1, ys.length - 1];
   const inside = (list, x, y) => list.some((r) => pointInPolygon(x, y, r.outer));
@@ -331,7 +333,7 @@ function atticRoof(lot, a, base, under, finish) {
     const wall = s < 0 ? vlo : vhi;
     const low = a.edge(s) + s * ((a.knee + DARK + SLAB + 0.2) / a.pitch);
     const eave = s < 0 ? Math.max(wall - EAVE, low) : Math.min(wall + EAVE, low);
-    const holes = [...a.skylights.filter((k) => k.s === s).map((k) => [k.a0, k.a1, k.b0, k.b1]), ...a.dormers.filter((d) => d.s === s).map((d) => { const [m, n] = [a.edge(s) + s * 0.08, a.edge(s) - s * (d.deep - 0.02)]; return [d.a, d.b, Math.min(m, n), Math.max(m, n)]; })];
+    const holes = [...a.skylights.filter((k) => k.s === s).map((k) => [k.a0, k.a1, k.b0, k.b1]), ...a.dormers.filter((d) => d.s === s).map((d) => { const [m, n] = [a.edge(s) + s * (0.08 + d.out), a.edge(s) - s * (d.deep - 0.02)]; return [d.a, d.b, Math.min(m, n), Math.max(m, n)]; })];
     for (const [k, drop, up] of [['roof', 0, true], ['trim', 0.08, false]]) {
       const shape = new THREE.Shape([[ua - 0.15, eave], [ub + 0.15, eave], [ub + 0.15, a.middle], [ua - 0.15, a.middle]].map((q) => new THREE.Vector2(...q)));
       shape.holes = holes.map(([m, n, o, q]) => new THREE.Path([[m, o], [n, o], [n, q], [m, q]].map((t) => new THREE.Vector2(...t))));
@@ -362,8 +364,10 @@ function atticRoof(lot, a, base, under, finish) {
     }
     for (const d of a.dormers.filter((q) => q.s === s)) {
       const back = a.edge(s) - s * ((d.top + 0.2 - a.knee) / a.pitch);
-      for (const u of [d.a - 0.02, d.b + 0.02]) tri('trim', [P(u, h(a.edge(s)) - 0.1, a.edge(s) + s * 0.1), P(u, d.top + 0.2, a.edge(s) + s * 0.1), P(u, d.top + 0.2, back)]);
-      const [e, f] = [a.P(d.a, a.edge(s) + s * 0.1), a.P(d.b, back)];
+      const face = a.edge(s) + s * (d.out + 0.1);
+      const g = d.out ? 0.21 : 0.02;
+      for (const u of [d.a - g, d.b + g]) { tri('trim', [P(u, h(face) - 0.1, face), P(u, d.top + 0.2, face), P(u, d.top + 0.2, back)]); }
+      const [e, f] = [a.P(d.a - g, face), a.P(d.b + g, back)];
       const cut = EAVE - 0.14;
       roof(lot, { x0: Math.min(e.x, f.x) + cut, x1: Math.max(e.x, f.x) - cut, y0: Math.min(e.y, f.y) + cut, y1: Math.max(e.y, f.y) - cut }, base + d.top + 0.3, 'hip', finish);
     }

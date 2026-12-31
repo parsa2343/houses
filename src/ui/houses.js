@@ -82,7 +82,7 @@ export function initHouses(store, app) {
   }
   function render() {
     const current = now();
-    const name = h('input', { type: 'text', maxlength: 60, value: current?.name || wish, placeholder: 'For example: Saint-Lambert house', oninput: (e) => { wish = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); (current ? over : fresh)(); } } });
+    const name = h('input', { type: 'text', maxlength: 60, value: current?.name || wish, placeholder: 'For example: Our house', oninput: (e) => { wish = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); (current ? over : fresh)(); } } });
     const fresh = guard(() => save(name.value), 'The house could not be saved.');
     const over = guard(() => save(name.value, current.id), 'The house could not be saved.');
     body.replaceChildren(

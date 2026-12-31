@@ -62,7 +62,7 @@ export function placeStairs(lower, upper, rise, wish = null, taken = [], cost = 
       const hall = /hall|entr|stair|escal|corrid|couloir|foyer|landing|palier|vestib|passage/i.test(names.get(r.id)) ? 0 : 1.6;
       for (let turn = 0; turn < 4; turn++) for (const way of shape === 'straight' ? ['left'] : ['left', 'right']) {
         for (let x = r.bounds.minX + 0.45; x < r.bounds.maxX - 0.4; x += 0.2) for (let y = r.bounds.minY + 0.45; y < r.bounds.maxY - 0.4; y += 0.2) {
-          const item = newItem('stairs', { x, y, width, depth, height: rise, rotation: (turn * Math.PI) / 2, options: { shape, turn: way } });
+          const item = newItem('stairs', { x, y, width, depth, height: rise, rotation: (turn * Math.PI) / 2, options: { ...(wish?.options.shape === shape ? wish.options : {}), shape, turn: way } });
           const c = corners(item);
           const wall = Math.min(...c.map((p) => Math.min(p.x - r.bounds.minX, r.bounds.maxX - p.x, p.y - r.bounds.minY, r.bounds.maxY - p.y)));
           const s = hall + k * 0.5 + Math.max(0, wall) * 2 + (wish ? Math.hypot(x - wish.x, y - wish.y) * 0.8 + (way === wish.options.turn ? 0 : 0.3) + (Math.abs(item.rotation - wish.rotation) < 0.1 ? 0 : 0.4) : 0);

@@ -1,7 +1,8 @@
 /**
  * Sloped ceilings of the top storey. `settings.attic` is { knee, angle, ridge: 'x' | 'y', skylights: [{ x, y }] }: the
  * ceiling starts at the knee height on two opposite walls and rises to the ridge, or to a flat middle part at
- * the height of the walls. A window taller than its low wall gets a dormer.
+ * the height of the walls. A window taller than its low wall gets a dormer; walls that stand out beyond the low
+ * wall round a window make a dormer you can walk into, such as a nook for a desk.
  */
 import { pointInPolygon } from './rooms.js';
 
@@ -13,7 +14,15 @@ export function atticOf({ walls, windows }, i, count, settings) {
   const alongX = set.ridge !== 'y';
   const [u, v] = alongX ? ['x', 'y'] : ['y', 'x'];
   const span = (k) => { const l = walls.flatMap((w) => [w[`${k}1`], w[`${k}2`]]); return [Math.min(...l), Math.max(...l)]; };
-  const [lo, hi] = span(v);
+  // The low walls are the longest lines on either side; what lies beyond them is an alcove
+  const ends = span(v);
+  const mean = (ends[0] + ends[1]) / 2;
+  const lineOf = (s) => {
+    const sums = new Map();
+    for (const w of walls) if (Math.abs(w[`${v}1`] - w[`${v}2`]) < 0.05 && (w[`${v}1`] - mean) * s > 0) { const k = [...sums.keys()].find((q) => Math.abs(q - w[`${v}1`]) < 0.06) ?? w[`${v}1`]; sums.set(k, (sums.get(k) || 0) + Math.abs(w[`${u}1`] - w[`${u}2`])); }
+    return [...sums].sort((p, q) => q[1] - p[1])[0]?.[0] ?? ends[s < 0 ? 0 : 1];
+  };
+  const [lo, hi] = [lineOf(-1), lineOf(1)];
   const [u0, u1] = span(u);
   const knee = Math.max(0.3, set.knee ?? 1.2);
   const pitch = Math.tan((Math.max(15, Math.min(60, set.angle ?? 35)) * Math.PI) / 180);
@@ -27,13 +36,18 @@ export function atticOf({ walls, windows }, i, count, settings) {
   const dormers = windows.map((w) => {
     const wall = walls.find((q) => q.id === w.wallId);
     if (!wall || Math.abs(wall[`${v}1`] - wall[`${v}2`]) > 0.05) return null;
-    const s = Math.abs(wall[`${v}1`] - lo) < 0.3 ? -1 : Math.abs(wall[`${v}1`] - hi) < 0.3 ? 1 : 0;
+    const s = Math.abs(wall[`${v}1`] - lo) < 0.3 ? -1 : Math.abs(wall[`${v}1`] - hi) < 0.3 ? 1 : wall[`${v}1`] < lo ? -1 : wall[`${v}1`] > hi ? 1 : 0;
+    const out = Math.max(0, (wall[`${v}1`] - edge(s || 1)) * (s || 1));
     const top = Math.min(H, (w.sillHeight ?? 0.9) + (w.height || 1.35) + 0.14);
     if (!s || top <= knee + 0.05) return null;
+    if (out > 0.3) {
+      const t = (wall.thickness || 0.2) / 2;
+      return { s, a: Math.min(wall[`${u}1`], wall[`${u}2`]) + t, b: Math.max(wall[`${u}1`], wall[`${u}2`]) - t, top, deep: (top - knee) / pitch, out };
+    }
     const c = wall[`${u}1`] + (wall[`${u}2`] - wall[`${u}1`]) * w.t;
-    return { s, a: Math.max(u0, c - w.width / 2 - 0.16), b: Math.min(u1, c + w.width / 2 + 0.16), top, deep: (top - knee) / pitch };
+    return { s, a: Math.max(u0, c - w.width / 2 - 0.16), b: Math.min(u1, c + w.width / 2 + 0.16), top, deep: (top - knee) / pitch, out: 0 };
   }).filter(Boolean);
-  const inDormer = (a, b) => dormers.find((d) => a > d.a && a < d.b && (b - edge(d.s)) * -d.s < d.deep);
+  const inDormer = (a, b) => dormers.find((d) => { const g = d.out && (b - edge(d.s)) * d.s > -0.12 ? 0.25 : 0; return a > d.a - g && a < d.b + g && (b - edge(d.s)) * -d.s < d.deep; });
   const at = (x, y, cap = H) => { const [a, b] = alongX ? [x, y] : [y, x]; const d = inDormer(a, b); return d ? d.top : Math.min(cap, raw(b)); };
   const rect = (a0, a1, b0, b1) => [P(a0, b0), P(a1, b0), P(a1, b1), P(a0, b1)];
   const skylights = (set.skylights || []).map((q) => {
@@ -55,7 +69,7 @@ export function atticOf({ walls, windows }, i, count, settings) {
     let a = u0 - 0.3;
     for (const d of dormers.filter((q) => q.s === s).sort((p, q) => p.a - q.a)) {
       band(a, d.a, -0.3, reach);
-      parts.push({ pts: rect(d.a, d.b, e + s * 0.3, e - s * (d.deep + o)), y: () => d.top, holes: [] });
+      parts.push({ pts: rect(d.a, d.b, e + s * (0.3 + d.out), e - s * (d.deep + o)), y: () => d.top, holes: [] });
       band(d.a, d.b, d.deep, reach);
       a = d.b;
     }

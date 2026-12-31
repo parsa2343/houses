@@ -129,6 +129,20 @@ void surface(vec2 uv, out vec3 tint, out float h, out float rough) {
     tint = vec3(0.86 + 0.24 * cl + 0.08 * (mid - 0.5) + 0.07 * (sp - 0.5) - hole * 0.28);
     h = -hole * 0.0012 + mid * 0.0004;
     rough = 0.75 + 0.5 * cl;
+#elif KIND == 22 // floor paint with flakes strewn in it
+    vec3 base = vec3(0.93 + 0.08 * (fbm(uv * 6.0, vec2(6.0), 4) - 0.5));
+    for (int i = 0; i < 3; i++) {
+      float n = i == 0 ? 110.0 : i == 1 ? 170.0 : 260.0;
+      vec2 g = uv * n, c = mod(floor(g), n), l = fract(g) - 0.5;
+      float s = h1(c + float(i) * 31.0), t = h1(c + 7.0 + float(i) * 13.0);
+      vec2 o = (vec2(h1(c + 3.0), h1(c + 5.0)) - 0.5) * 0.5;
+      float a = s * 6.283; l = mat2(cos(a), sin(a), -sin(a), cos(a)) * (l - o);
+      float in_ = step(0.42, t) * (1.0 - smoothstep(0.2, 0.27, max(abs(l.x) * (0.8 + s), abs(l.y) * 1.3 + abs(l.x) * 0.4)));
+      base = mix(base, s < 0.22 ? vec3(0.22, 0.22, 0.23) : s < 0.5 ? vec3(0.62, 0.57, 0.5) : s < 0.75 ? vec3(0.72, 0.73, 0.75) : vec3(1.12, 1.11, 1.08), in_ * 0.85);
+      h += in_ * 0.0003;
+    }
+    tint = base;
+    rough = 0.9;
 #elif KIND == 8 // brick, coloured itself
     vec2 g = uv * vec2(4.0, 12.0); g.x += 0.5 * mod(floor(g.y), 2.0);
     vec2 c = floor(g); c.x = mod(c.x, 4.0);
@@ -471,7 +485,7 @@ function draw(source, w, h, set, bands = 1) {
 const sources = new Map();
 const surfaceOf = (kind) => { if (!sources.has(kind)) sources.set(kind, NOISE + `#define KIND ${KINDS.indexOf(kind)}\n` + SURFACES); return sources.get(kind); };
 
-const KINDS = ['wood', 'planks', 'herringbone', 'plaster', 'tile', 'marble', 'concrete', 'stone', 'brick', 'linen', 'cotton', 'rug', 'leather', 'velvet', 'leaf', 'soil', 'bark', 'boucle', 'rattan', 'metal', 'fine', 'strip'];
+const KINDS = ['wood', 'planks', 'herringbone', 'plaster', 'tile', 'marble', 'concrete', 'stone', 'brick', 'linen', 'cotton', 'rug', 'leather', 'velvet', 'leaf', 'soil', 'bark', 'boucle', 'rattan', 'metal', 'fine', 'strip', 'flake'];
 export const canPaint = (kind) => KINDS.includes(kind);
 
 /** layer: 'map' (tint), 'normal' or 'rough' (green channel, 0.5 = the material's own roughness). */

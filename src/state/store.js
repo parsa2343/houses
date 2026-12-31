@@ -454,7 +454,7 @@ export class Store {
         ...(d.balcony ? { balcony: { ...d.balcony } } : {}), ...(d.steps ? { steps: d.steps } : {}),
       })),
       windows: (data.windows || []).filter((w) => known.has(w.wallId)).map((w) => ({
-        id: w.id || genId('win'), wallId: w.wallId, t: w.t, width: w.width ?? 1.4, height: w.height ?? 1.35, sillHeight: w.sillHeight ?? 0.9,
+        id: w.id || genId('win'), wallId: w.wallId, t: w.t, width: w.width ?? 1.4, height: w.height ?? 1.35, sillHeight: w.sillHeight ?? 0.9, ...(w.shape ? { shape: w.shape } : {}),
       })),
       furniture: (data.furniture || []).map((f) => normaliseItem({ ...f, id: f.id || genId('furn') })),
       roomMeta: (data.roomMeta || []).map((m) => ({ ...m })),

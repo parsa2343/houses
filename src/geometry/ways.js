@@ -85,6 +85,7 @@ export function walker(level, names) {
     };
     /** Areas joined by the doors there are. */
     const doorways = () => level.doors.flatMap((d) => {
+      if (d.joins) return main[d.joins[0]] >= 0 && main[d.joins[1]] >= 0 ? [{ from: main[d.joins[0]], to: main[d.joins[1]] }] : [];
       const w = level.walls.find((q) => q.id === d.wallId);
       const vertical = Math.abs(w.x1 - w.x2) < 0.01;
       const [lo, hi] = vertical ? [w.y1, w.y2] : [w.x1, w.x2];

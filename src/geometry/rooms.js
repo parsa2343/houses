@@ -244,3 +244,18 @@ export function roomsOf(state) {
 export function roomNames(rooms, state) {
   return new Map(rooms.map((r, i) => [r.id, (state.roomMeta || []).find((m) => m.name && pointInPolygon(m.x, m.y, r.poly))?.name || `Room ${i + 1}`]));
 }
+
+/** True when a point lies in some room, walls counted up to their centreline. */
+export const isIndoors = (rooms, x, y) => rooms.some((r) => pointInPolygon(x, y, r.outer));
+
+/** The rooms on either side of an opening; null stands for outside. (x, y) is its centre, (nx, ny) the wall's normal. */
+export function sidesOf(rooms, x, y, nx, ny, reach = 0.3) {
+  return [1, -1].map((s) => rooms.find((r) => pointInPolygon(x + nx * reach * s, y + ny * reach * s, r.outer)) || null);
+}
+
+/** Next standing point that stays in the home: the full step, else a slide along one axis, else none. */
+export function keepIndoors(rooms, from, to) {
+  if (!rooms.length || isIndoors(rooms, to.x, to.z) || !isIndoors(rooms, from.x, from.z)) return to;
+  for (const q of [{ x: to.x, z: from.z }, { x: from.x, z: to.z }]) if (isIndoors(rooms, q.x, q.z)) return q;
+  return { x: from.x, z: from.z };
+}

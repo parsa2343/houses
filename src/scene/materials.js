@@ -4,6 +4,7 @@
  */
 
 import * as THREE from 'three';
+import { canPaint, paintSurface } from './shaderPaint.js';
 
 const SIZE = 512;
 const textures = new Map();
@@ -138,30 +139,56 @@ function paint(kind) {
 const META = {
   wood: [0.9, 0.4], linen: [0.16, 1.6], cotton: [0.12, 0.7], rug: [0.24, 4], boucle: [0.28, 3.5], velvet: [0.35, 0.5], leather: [0.32, 0.8],
   marble: [1.4, 0], stone: [0.7, 0.3], concrete: [2.4, 0.5], rattan: [0.12, 1.6], metal: [0.5, 0], plaster: [1.2, 0.3], foliage: [0.12, 0],
-  planks: [1.44, 0.8], herringbone: [0.96, 0.8], tile: [1.2, 1.2], brick: [0.88, 4],
+  planks: [2.56, 0.8], herringbone: [1.6, 0.8], tile: [1.2, 1.2], brick: [0.88, 4],
 };
 
 function tex(kind) {
   if (typeof document === 'undefined') return null;
-  if (!textures.has(kind)) {
-    const { c, b } = paint(kind);
-    const [m, bump] = META[kind];
-    const make = (canvas, srgb) => {
-      const t = new THREE.CanvasTexture(canvas);
-      t.wrapS = t.wrapT = THREE.RepeatWrapping;
-      t.repeat.set(1 / m, 1 / m);
-      t.anisotropy = 8;
-      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-      return t;
-    };
-    textures.set(kind, { map: make(c, true), bumpMap: bump ? make(b, false) : null, bumpScale: bump });
-  }
+  if (!textures.has(kind)) textures.set(kind, detailed(kind) || drawn(kind));
   return textures.get(kind);
+}
+
+function wrapped(canvas, m, srgb) {
+  const t = new THREE.CanvasTexture(canvas);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(1 / m, 1 / m);
+  t.anisotropy = 8;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const SHINY = new Set(['planks', 'herringbone', 'tile', 'marble', 'concrete', 'wood', 'leather']);
+
+/** Large surfaces: fine colour, relief and gloss maps painted on the graphics card. */
+function detailed(kind) {
+  if (!canPaint(kind)) return null;
+  const m = META[kind][0];
+  const small = window.matchMedia('(pointer: coarse)').matches ? 2 : 1;
+  const size = (kind === 'planks' || kind === 'herringbone' ? 2048 : 1024) / small;
+  const map = paintSurface(kind, 'map', size, m);
+  if (!map) return null;
+  return {
+    map: wrapped(map, m, true),
+    normalMap: kind === 'marble' ? null : wrapped(paintSurface(kind, 'normal', size, m), m),
+    roughnessMap: SHINY.has(kind) ? wrapped(paintSurface(kind, 'rough', size / 2, m), m) : null,
+  };
+}
+
+function drawn(kind) {
+  const { c, b } = paint(kind);
+  const [m, bump] = META[kind];
+  return { map: wrapped(c, m, true), bumpMap: bump ? wrapped(b, m) : null, bumpScale: bump };
 }
 
 const surface = (kind, extra) => {
   const t = tex(kind);
-  return { ...(t ? { map: t.map, ...(t.bumpMap ? { bumpMap: t.bumpMap, bumpScale: t.bumpScale } : {}) } : {}), ...extra };
+  if (!t) return extra;
+  const out = { map: t.map, ...extra };
+  if (t.bumpMap) Object.assign(out, { bumpMap: t.bumpMap, bumpScale: t.bumpScale });
+  if (t.normalMap) out.normalMap = t.normalMap;
+  // The gloss map stores half values, so grout can be rougher than the tile around it
+  if (t.roughnessMap) Object.assign(out, { roughnessMap: t.roughnessMap, roughness: extra.roughness * 2 });
+  return out;
 };
 
 function abstractArt(color) {

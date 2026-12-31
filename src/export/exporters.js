@@ -22,7 +22,7 @@ function buildReady(state) {
 
 export async function exportGLB(state) {
   const { root } = await buildReady(state);
-  return new Blob([await new GLTFExporter().parseAsync(root, { binary: true })], { type: 'model/gltf-binary' });
+  return new Blob([await new GLTFExporter().parseAsync(root, { binary: true, maxTextureSize: 1024 })], { type: 'model/gltf-binary' });
 }
 
 export async function exportOBJ(state) {

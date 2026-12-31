@@ -10,12 +10,15 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { installLightShader, light, MAX_PANES } from './lightShader.js';
+import { RayTracer } from './rayTracer.js';
+import { paintSky } from './shaderPaint.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { buildHouse3D } from './houseBuilder.js';
+import { windowGlass, buildHouse3D } from './houseBuilder.js';
 import { buildFurniture, placeFurniture, furnitureColliders } from './furnitureBuilder.js';
 import { setLampLevel } from './materials.js';
-import { pointInPolygon, roomAt, roomNames } from '../geometry/rooms.js';
+import { isIndoors, keepIndoors, pointInPolygon, roomAt, roomNames, sidesOf } from '../geometry/rooms.js';
 import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
 import { fmt, fmtDims } from '../utils/units.js';
 
@@ -85,6 +88,8 @@ export class Walkthrough3D {
     this.cutPieces = [];
     this.furnitureObjects = new Map(); // id -> { obj, key }
     this.rooms = [];
+    this.openings = []; // windows to the outdoors
+    this.innerWindows = [];
     this.lights = [];
     this.bounds = { cx: 0, cz: 0, minX: -4, maxX: 4, minZ: -4, maxZ: 4, maxWallH: 2.8 };
     this.wallMode = 'auto'; // 'auto' | 'low' | 'full'
@@ -101,8 +106,11 @@ export class Walkthrough3D {
     this.seen = new THREE.Matrix4();
     this.audioCtx = null;
 
+    installLightShader();
+    this.glow = 0; // share of the ray-traced light in the picture
     this.setupEnvironment();
     this.setupPost();
+    this.tracer = this.fine ? new RayTracer(this.renderer) : null;
     this.bindEvents();
     this.resize();
   }
@@ -110,7 +118,7 @@ export class Walkthrough3D {
   invalidate() { this.dirty = true; }
 
   /** Something that casts a shadow moved, appeared or changed shape. */
-  changed() { this.renderer.shadowMap.needsUpdate = true; this.dirty = true; }
+  changed() { this.renderer.shadowMap.needsUpdate = true; this.dirty = true; if (this.tracer) this.tracer.stale = true; }
 
   /** Only the measurements changed; the 3D picture stays as it is. */
   refreshOverlay() { this.overlayDirty = true; }
@@ -137,24 +145,34 @@ export class Walkthrough3D {
   }
 
   applyDaylight() {
+    this.setGlow(0);
+    if (this.tracer) this.tracer.stale = true;
+    if (this.sunDir) this.placeShafts();
     const evening = this.store.state.settings.evening;
     const walk = this.store.state.cameraMode3D === 'walk';
     const rp = this.store.state.roomPhotos;
     const bright = rp?.enabled ? Math.max(0.8, Math.min(1.25, rp.lightBrightness ?? 1)) : 1;
-    const bg = evening ? 0x59616c : walk ? 0xd5e6f2 : 0xf8faf9;
-    this.scene.background = new THREE.Color(bg);
-    this.ground.material.color.set(evening ? 0x59616c : walk ? 0xb9c2ab : 0xf8faf9);
-    this.scene.environmentIntensity = evening ? 0.12 : 0.42;
-    this.hemi.intensity = evening ? 0.18 : 0.75;
-    this.sun.intensity = evening ? 0.12 : 2.3;
-    this.sun.color.set(evening ? 0x8fa6d8 : 0xfff1dc);
+    const bg = evening ? 0x59616c : 0xf8faf9;
+    this.scene.background = (walk && this.sunDir && this.sky(Boolean(evening))) || new THREE.Color(bg);
+    windowGlass.opacity = walk ? 0.05 : evening ? 0.12 : 0.35;
+    this.ground.material.color.set(bg);
+    this.ground.visible = !(walk && this.skyTex);
+    this.scene.environmentIntensity = evening ? 0.12 : walk ? 0.36 : 0.42;
+    // Indoors the light comes off the floor as much as from above, which keeps the ceiling bright
+    this.hemi.color.set(walk && !evening ? 0xf1f5fb : 0xffffff);
+    this.hemi.groundColor.set(walk && !evening ? 0xe9dccb : 0xcfc4b4);
+    this.hemi.intensity = evening ? 0.18 : walk ? 0.85 : 0.75;
+    this.sun.intensity = evening ? 0.12 : walk ? 5.5 : 2.3;
+    this.sun.color.set(evening ? 0x8fa6d8 : walk ? 0xffe3bd : 0xfff1dc);
     this.renderer.toneMappingExposure = bright;
     setLampLevel(evening);
-    for (const l of this.lights) this.scene.remove(l);
+    for (const l of this.lights) { this.scene.remove(l); if (l.target) this.scene.remove(l.target); }
     this.lights = [];
+    this.pool = null;
     const add = (x, y, z, power, color, dist) => {
       const l = new THREE.PointLight(color, power, dist, 1.8);
       l.position.set(x, y, z);
+      l.userData.power = power;
       this.scene.add(l);
       this.lights.push(l);
     };
@@ -167,10 +185,197 @@ export class Walkthrough3D {
         add(f.x + Math.cos(f.rotation || 0) * dx, arc ? f.height * 0.68 : y, f.y + Math.sin(f.rotation || 0) * dx, f.model === 'table-lamp' ? 3 : 6, 0xffcf96, 9);
       }
       if (!lamps.length) for (const r of this.rooms.slice(0, 7)) add(r.center.x, this.bounds.maxWallH - 0.4, r.center.y, 5, 0xffd9a8, 9);
-    } else if (walk && this.store.state.settings.showCeiling) {
-      for (const r of this.rooms.slice(0, 6)) add(r.center.x, this.bounds.maxWallH - 0.35, r.center.y, 2.2 + Math.min(4, r.area * 0.12), 0xfff3e2, 9);
+    } else if (walk) {
+      // A fixed number of lights: a changing count would make the browser rebuild every material
+      this.pool = [0, 1, 2, 3].map((i) => {
+        const light = i < 3 ? new THREE.SpotLight(0xeaf2ff, 0, 9, 1.35, 1, 1.5) : new THREE.PointLight(0xfff0dc, 0, 9, 1.6);
+        this.scene.add(light);
+        if (light.target) this.scene.add(light.target);
+        this.lights.push(light);
+        return { light, at: { x: 0, y: 1, z: 0 }, goal: null };
+      });
+      this.aimRoomLights(true);
     }
     this.invalidate();
+  }
+
+  /** Sun direction: high for the cutaway view; walking, low and in through as much window as possible. */
+  placeSun() {
+    const { cx, cz, minX, maxX, minZ, maxZ } = this.bounds;
+    const r = Math.hypot(maxX - minX, maxZ - minZ) / 2 + 1;
+    const dir = new THREE.Vector3(0.75 * r, r * 1.9 + 4, 0.95 * r);
+    if (this.store.state.cameraMode3D === 'walk') {
+      const { spawn } = this.store.state;
+      const home = roomAt(this.rooms, spawn.x, spawn.y)?.id;
+      let best = { score: -1, a: 0.9 };
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        let score = 0;
+        for (const w of this.openings) {
+          const d = Math.cos(a) * w.nx + Math.sin(a) * w.ny;
+          // Slanting light draws longer patches than light straight through the glass
+          if (d > 0.2) score += w.area * Math.min(d, 0.85) * (w.room === home ? 2 : 1);
+        }
+        if (score > best.score) best = { score, a };
+      }
+      dir.set(Math.cos(best.a), Math.tan(0.56), Math.sin(best.a)).multiplyScalar(r * 1.6);
+    }
+    this.sun.position.set(cx + dir.x, dir.y, cz + dir.z);
+    this.sun.target.position.set(cx, 0, cz);
+    this.sun.updateMatrixWorld();
+    this.sun.target.updateMatrixWorld();
+    Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.5, far: r * 4 + 14 });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    this.sunDir = dir.normalize();
+    this.placeShafts();
+    this.changed();
+  }
+
+  /** Hands each sunlit pane to the materials, which draw the shafts of light it throws. */
+  placeShafts() {
+    const { settings, cameraMode3D } = this.store.state;
+    const d = this.sunDir.clone().negate();
+    let n = 0;
+    if (cameraMode3D === 'walk' && !settings.evening) for (const w of this.openings) {
+      const into = -(d.x * w.nx + d.z * w.ny);
+      const r = this.rooms.find((q) => q.id === w.room);
+      const split = w.w > 0.9 ? [-1, 1] : [0];
+      if (into < 0.15 || !r || n + split.length > MAX_PANES) continue;
+      for (const s of split) {
+        const half = split.length > 1 ? w.w / 4 - 0.035 : w.w / 2 - 0.05;
+        const off = (s * w.w) / 4;
+        light.paneAt.value[n].set(w.x - w.ny * off, w.y, w.z + w.nx * off, half);
+        light.paneDir.value[n].set(-w.ny, w.nx, w.h / 2 - 0.05, 1 / into);
+        light.paneIn.value[n].set(-w.nx, -w.ny, 0, 0);
+        light.paneRoom.value[n].set(r.bounds.minX, r.bounds.minY, r.bounds.maxX, r.bounds.maxY);
+        n++;
+      }
+    }
+    light.paneCount.value = n;
+    light.beamDir.value.copy(d);
+  }
+
+  /** Adds ray-traced light once you stand still: collects samples, then fades them in. */
+  traceStep(now) {
+    const t = this.tracer;
+    if (!t?.usable || this.store.state.cameraMode3D !== 'walk' || this.pace.factor <= 0.6 || now - this.lastMove < 420) return;
+    if (!t.view) { t.setup(); return; }
+    if (!t.ready || this.traceDone) return;
+    if (t.stale) {
+      t.stale = false;
+      this.traceSet = t.build(this.houseRoot);
+      this.tracing = false;
+      return; // building is a frame's work in itself
+    }
+    if (!this.traceSet) return;
+    if (!this.tracing) {
+      const evening = this.store.state.settings.evening;
+      const here = this.camera.position;
+      t.setLights({
+        windows: [...this.openings].sort((a, b) => Math.hypot(a.x - here.x, a.z - here.z) - Math.hypot(b.x - here.x, b.z - here.z)),
+        lamps: evening ? this.lights.map((l) => ({ x: l.position.x, y: l.position.y, z: l.position.z, power: l.userData.power * 1.35 })) : [],
+        sky: evening ? new THREE.Color(0.35, 0.33, 0.5) : new THREE.Color(12.6, 13.2, 14),
+        lamp: new THREE.Color(0xffcf96),
+        sun: this.sun.color.clone().multiplyScalar(evening ? 0 : this.sun.intensity),
+        sunDir: this.sunDir,
+        bounce: evening ? new THREE.Color(0.34, 0.25, 0.18) : new THREE.Color(1.25, 1.18, 1.08),
+      });
+      t.begin(this.scene, this.camera, this.container.clientWidth, this.container.clientHeight);
+      this.tracing = true;
+      return;
+    }
+    const done = t.n < 72 ? t.step(now) : true;
+    // First seen at 24 samples, then refined twice
+    if (t.strip === 0 && (t.n === 24 || t.n === 44 || done)) { t.publish(); this.traceShown = true; this.renderNow(true); }
+    if (this.traceShown && this.glow < 1) { this.setGlow(Math.min(1, this.glow + 0.09)); this.renderNow(true); }
+    if (done && this.glow >= 1) this.traceDone = true;
+  }
+
+  /** The stand-in room lights give way as the traced light takes over. */
+  setGlow(v) {
+    this.glow = v;
+    light.rtMix.value = v;
+    for (const l of this.lights) l.intensity = (l.userData.power ?? 0) * (1 - v);
+    if (this.ao) this.ao.blendIntensity = 0.8 * (1 - v * 0.85);
+  }
+
+  /** Movement ends a trace; what was traced still fits the surfaces it was made for, and fades out. */
+  dropTrace(dt) {
+    this.tracing = this.traceDone = this.traceShown = false;
+    if (this.glow > 0) { this.setGlow(Math.max(0, this.glow - dt * 3.5)); this.dirty = true; }
+  }
+
+  /** The painted sky, made once per sun direction and time of day. */
+  sky(evening) {
+    const key = `${evening}|${this.sunDir.toArray().map((v) => v.toFixed(2))}`;
+    if (this.skyKey !== key) {
+      const canvas = paintSky(evening ? this.sunDir.clone().setY(0.03) : this.sunDir, evening, Math.min(this.fine ? 4096 : 2048, this.renderer.capabilities.maxTextureSize));
+      this.skyTex?.dispose();
+      this.skyTex = canvas && new THREE.CanvasTexture(canvas);
+      if (this.skyTex) { this.skyTex.mapping = THREE.EquirectangularReflectionMapping; this.skyTex.colorSpace = THREE.SRGBColorSpace; }
+      this.skyKey = key;
+    }
+    return this.skyTex;
+  }
+
+  /** Daylight for the room you stand in: soft light from its windows and one ceiling light. */
+  aimRoomLights(instant = false) {
+    if (!this.pool) return;
+    const room = roomAt(this.rooms, this.camera.position.x, this.camera.position.z) || this.rooms[0];
+    const wins = this.openings.filter((w) => w.room === room?.id).sort((a, b) => b.area - a.area);
+    this.pool.forEach((p, i) => {
+      if (p.light.isSpotLight) {
+        const w = wins[i];
+        p.goal = w ? { x: w.x + w.nx * 0.5, y: w.y + 0.25, z: w.z + w.ny * 0.5, tx: w.x - w.nx * 2.4, tz: w.z - w.ny * 2.4, power: 3.6 * Math.min(2.4, w.area) } : { ...p.at, power: 0 };
+      } else p.goal = room ? { x: room.center.x, y: this.bounds.maxWallH * 0.62, z: room.center.y, power: Math.min(3.4, 0.8 + room.area * 0.055) * (wins.length ? 1 : 1.8) } : { ...p.at, power: 0 };
+      if (instant) this.setPool(p, p.goal.power);
+    });
+  }
+
+  setPool(p, power) {
+    const g = p.goal;
+    p.at = g;
+    p.light.position.set(g.x, g.y, g.z);
+    if (p.light.isSpotLight) { p.light.target.position.set(g.tx ?? g.x, 0.3, g.tz ?? g.z); p.light.target.updateMatrixWorld(); }
+    p.light.userData.power = power;
+    p.light.intensity = power * (1 - this.glow);
+  }
+
+  /** Dims the old room's light, moves it, brings it up again: no jump when you walk through a door. */
+  stepRoomLights(dt) {
+    for (const p of this.pool || []) {
+      const now = p.light.userData.power;
+      if (p.at === p.goal && now === p.goal.power) continue;
+      const k = dt * 60;
+      if (p.at !== p.goal) {
+        p.light.userData.power = Math.max(0, now - k);
+        if (p.light.userData.power === 0) this.setPool(p, 0);
+      } else p.light.userData.power = Math.min(p.goal.power, now + k);
+      p.light.intensity = p.light.userData.power * (1 - this.glow);
+      this.dirty = true;
+    }
+  }
+
+  /** Walking: leaves out the furniture of rooms no open door leads to. */
+  cullRooms() {
+    if (this.store.state.cameraMode3D !== 'walk') return;
+    const here = roomAt(this.rooms, this.camera.position.x, this.camera.position.z);
+    let seen = null;
+    if (here && this.solidWalls) {
+      seen = new Set([here.id]);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const { sides: [a, b], open } of [...this.doorControllers.map((d) => ({ sides: d.sides, open: d.targetOpen > 0 || d.currentOpen > 0.002 })), ...this.innerWindows]) {
+          if (open && a && b && seen.has(a) !== seen.has(b)) { seen.add(a); seen.add(b); grew = true; }
+        }
+      }
+    }
+    for (const [id, { obj }] of this.furnitureObjects) {
+      const f = this.store.getFurniture(id);
+      const r = seen && f && roomAt(this.rooms, f.x, f.y);
+      obj.visible = !r || seen.has(r.id);
+    }
+    this.changed();
   }
 
   setupPost() {
@@ -549,16 +754,35 @@ export class Walkthrough3D {
 
     const { cx, cz, minX, maxX, minZ, maxZ, maxWallH } = this.bounds;
     const r = Math.hypot(maxX - minX, maxZ - minZ) / 2 + 1;
-    this.sun.position.set(cx + r * 0.75, r * 1.9 + 4, cz + r * 0.95);
-    this.sun.target.position.set(cx, 0, cz);
-    Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.5, far: r * 4 + 14 });
-    this.sun.shadow.camera.updateProjectionMatrix();
+    this.measureOpenings();
+    this.placeSun();
 
     this.setExteriorView(cx, cz, r, maxWallH);
     this.applyDaylight();
     this.onRooms(this.rooms);
     if (preserveOrbit && state.cameraMode3D === 'orbit') { this.updateVisibility(); this.updateCutaway(true); } else this.applyCameraMode(state.cameraMode3D, true, false);
     this.changed();
+  }
+
+  /** Where daylight enters, and which rooms can be seen from which. */
+  measureOpenings() {
+    const { walls, windows } = this.store.state;
+    this.openings = [];
+    this.innerWindows = [];
+    this.solidWalls = walls.every((w) => (w.height || this.bounds.maxWallH) >= this.bounds.maxWallH - 0.05);
+    for (const w of windows) {
+      const wall = this.store.getWall(w.wallId);
+      if (!wall) continue;
+      const len = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) || 1;
+      const [ux, uy] = [(wall.x2 - wall.x1) / len, (wall.y2 - wall.y1) / len];
+      const at = { x: wall.x1 + ux * len * w.t, z: wall.y1 + uy * len * w.t };
+      const [a, b] = sidesOf(this.rooms, at.x, at.z, -uy, ux, (wall.thickness || 0.18) / 2 + 0.2);
+      if (a && b) { this.innerWindows.push({ sides: [a.id, b.id], open: true }); continue; }
+      if (!a && !b) continue;
+      const s = a ? -1 : 1; // the outward normal points away from the room
+      const h = w.height || 1.35;
+      this.openings.push({ ...at, y: (w.sillHeight ?? 0.9) + h / 2, nx: -uy * s, ny: ux * s, area: w.width * h, w: w.width, h, room: (a || b).id });
+    }
   }
 
   /** Brings furniture meshes in line with the store, rebuilding only pieces whose shape changed. */
@@ -626,6 +850,7 @@ export class Walkthrough3D {
     }
     if (this.ceilingGroup) this.ceilingGroup.visible = walk && this.store.state.settings.showCeiling;
     if (this.exterior) this.exterior.visible = walk;
+    this.cullRooms();
     this.changed();
   }
 
@@ -714,8 +939,9 @@ export class Walkthrough3D {
   applyCameraMode(mode, resetPosition = false, animate = false) {
     this.setFov();
     this.updateVisibility();
-    this.applyDaylight();
+    this.placeSun();
     if (mode === 'orbit') {
+      light.rtLight.value = light.rtPlace.value = null;
       if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
       this.orbit.enabled = true;
       this.frame('corner', animate);
@@ -731,6 +957,8 @@ export class Walkthrough3D {
       else if (resetPosition || !this.walked) this.resetToSpawn();
       this.walked = true;
     }
+    this.applyDaylight();
+    this.here = undefined;
     this.invalidate();
   }
 
@@ -753,6 +981,7 @@ export class Walkthrough3D {
   resetToSpawn() {
     const { spawn } = this.store.state;
     this.setFov();
+    if (this.rooms.length && !isIndoors(this.rooms, spawn.x, spawn.y)) { this.enterRoom([...this.rooms].sort((a, b) => b.area - a.area)[0]); return; }
     this.camera.position.set(spawn.x, this.eyeHeight, spawn.y);
     // 2D angle 0 = +X, Three.js yaw 0 = -Z, so convert cleanly:
     this.yaw = -(spawn.angle || 0) - Math.PI / 2;
@@ -801,6 +1030,7 @@ export class Walkthrough3D {
         door.currentOpen += diff * Math.min(1, dt * 8.5);
         door.applyProgress(door.currentOpen);
         this.changed();
+        if (Math.abs(door.targetOpen - door.currentOpen) <= 0.002) { door.currentOpen = door.targetOpen; this.cullRooms(); }
       }
     }
     if (this.store.state.cameraMode3D === 'orbit') {
@@ -816,12 +1046,16 @@ export class Walkthrough3D {
       this.orbit.update();
     } else {
       this.updateFirstPerson(dt);
+      const here = roomAt(this.rooms, this.camera.position.x, this.camera.position.z)?.id;
+      if (here !== this.here) { this.here = here; this.aimRoomLights(); this.cullRooms(); }
+      this.stepRoomLights(dt);
       this.updateDoorRaycast();
       this.camera.updateMatrix();
       if (!this.camera.matrix.equals(this.seen)) { this.seen.copy(this.camera.matrix); this.dirty = true; }
     }
     const now = performance.now();
     if (this.dirty) {
+      this.dropTrace(dt);
       this.measurePace(now);
       this.lastMove = now;
       this.renderNow(false);
@@ -829,6 +1063,7 @@ export class Walkthrough3D {
       this.pace.last = 0;
       if (!this.settled && !this.held && !this.drag && now - this.lastMove > 220) this.renderNow(true);
       else if (this.overlayDirty) this.drawOverlay();
+      else if (this.settled) this.traceStep(now);
     }
   }
 
@@ -995,8 +1230,9 @@ export class Walkthrough3D {
 
       // Resolve collisions against solid walls + closed doors
       const resolved = this.resolveCollisions(nextX, nextZ);
-      this.camera.position.x = resolved.x;
-      this.camera.position.z = resolved.z;
+      const at = keepIndoors(this.rooms, this.camera.position, resolved);
+      this.camera.position.x = at.x;
+      this.camera.position.z = at.z;
     }
 
     this.camera.position.y = this.eyeHeight;
@@ -1083,14 +1319,15 @@ export class Walkthrough3D {
 
     if (target !== this.focusedDoor) {
       this.focusedDoor = target;
-      this.onDoorPrompt(target ? { isOpen: target.isOpen } : null);
+      this.onDoorPrompt(target ? { isOpen: target.isOpen, entrance: target.entrance } : null);
     }
   }
 
   toggleDoor(door) {
-    if (!door) return;
+    if (!door || door.entrance) return;
     door.isOpen = !door.isOpen;
     door.targetOpen = door.isOpen ? 1 : 0;
+    this.cullRooms();
     if (door === this.focusedDoor) {
       this.onDoorPrompt({ isOpen: door.isOpen });
     }

@@ -7,11 +7,16 @@
 import * as THREE from 'three';
 import { buildFurnitureGroup } from './furnitureBuilder.js';
 import { floorMaterial, wallMaterial, slotMaterial, imageTexture } from './materials.js';
+import { shaftsOnGlass } from './lightShader.js';
 import { metricUV } from './partMesh.js';
-import { buildWallGraph, detectRooms, pointInPolygon } from '../geometry/rooms.js';
+import { buildWallGraph, detectRooms, pointInPolygon, sidesOf } from '../geometry/rooms.js';
 
 /** Saved name and finishes for a detected room, matched by the point they were set at. */
 export const roomMeta = (state, room) => (state.roomMeta || []).find((m) => pointInPolygon(m.x, m.y, room.poly)) || null;
+
+/** Panes are unlit, so lamps leave no glare over the view; the viewer sets how clear they are. */
+export const windowGlass = shaftsOnGlass(new THREE.MeshBasicMaterial({ color: 0xd9e8ee, transparent: true, opacity: 0.35, depthWrite: false }));
+windowGlass.userData.shared = true;
 
 function createMaterials(settings, photos) {
   const photo = photos?.enabled ? photos : null;
@@ -28,7 +33,7 @@ function createMaterials(settings, photos) {
     doorFrameMat: slotMaterial({ kind: 'painted', color: '#f3f0ea' }),
     doorLeafMat: slotMaterial({ kind: 'painted', color: '#efebe3' }),
     handleMat: slotMaterial({ kind: 'metal', color: '#4a4640' }),
-    glassMat: slotMaterial({ kind: 'glass', color: '#dcecf0' }),
+    glassMat: windowGlass,
     baseboardMat: slotMaterial({ kind: 'painted', color: '#f3f0ea' }),
   };
 }
@@ -186,6 +191,10 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
       } else {
         const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, op.data, mats);
         ctrl.root.userData.cut = cut;
+        // A door with the outdoors on one side is an entrance, and stays shut
+        const mid = (start + end) / 2;
+        ctrl.sides = sidesOf(rooms, wall.x1 + ux * mid, wall.y1 + uz * mid, -uz, ux, thick / 2 + 0.2).map((r) => r?.id ?? null);
+        ctrl.entrance = ctrl.sides.filter(Boolean).length === 1;
         doorControllers.push(ctrl);
       }
       cursor = Math.max(cursor, end);

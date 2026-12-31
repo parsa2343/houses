@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { parseLength, fmt } from '../src/utils/units.js';
 import { parseDimensionsText } from '../src/utils/dimensionParser.js';
-import { detectRooms } from '../src/geometry/rooms.js';
+import { detectRooms, keepIndoors, sidesOf } from '../src/geometry/rooms.js';
 import { findConflicts, placeInRoom, snapItem, clearances } from '../src/geometry/fit.js';
 import { CATALOG, MODELS, itemParts, newItem, sizeForOption } from '../src/furniture/catalog.js';
 import { normaliseSpec, footprint } from '../src/furniture/parts.js';
@@ -148,4 +148,22 @@ test('the furnished sample has no collisions and every piece stands in a room', 
   const rooms = detectRooms(p.walls);
   const bad = furniture.flatMap((f) => [...findConflicts(f, { ...p, furniture }).map((c) => `${f.name}: ${c.text}`), ...(roomAt(rooms, f.x, f.y) ? [] : [`${f.name}: outside`])]);
   assert.deepEqual(bad, []);
+});
+
+test('walking stays inside the home and the entrance is told apart from inner doors', () => {
+  const plan = SAMPLE_PLANS.apartment;
+  const rooms = detectRooms(plan.walls);
+  const sides = (id) => {
+    const d = plan.doors.find((x) => x.id === id);
+    const w = plan.walls.find((x) => x.id === d.wallId);
+    const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+    return sidesOf(rooms, w.x1 + (w.x2 - w.x1) * d.t, w.y1 + (w.y2 - w.y1) * d.t, -(w.y2 - w.y1) / len, (w.x2 - w.x1) / len).filter(Boolean).length;
+  };
+  assert.equal(sides('d_entry'), 1);
+  assert.equal(sides('d_bed'), 2);
+  assert.equal(sides('d_bath'), 2);
+  const from = { x: -1.8, z: 3.6 };
+  assert.deepEqual(keepIndoors(rooms, from, { x: -1.7, z: 3.9 }), { x: -1.7, z: 3.6 }, 'slides along the doorway instead of leaving');
+  const inner = { x: 1.02, z: -0.25 };
+  assert.deepEqual(keepIndoors(rooms, { x: 0.98, z: -0.25 }, inner), inner, 'inner doorways are free');
 });

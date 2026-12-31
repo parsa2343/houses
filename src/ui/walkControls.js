@@ -39,7 +39,8 @@ export function initWalkControls(store, viewer) {
     door(info) {
       const on = info && store.state.cameraMode3D === 'walk' && (touch || viewer.isLocked);
       $('door-prompt').hidden = !on;
-      if (on) $('door-prompt').textContent = `${info.isOpen ? 'Close' : 'Open'} door${touch ? '' : ' (E)'}`;
+      $('door-prompt').disabled = Boolean(info?.entrance);
+      if (on) $('door-prompt').textContent = info.entrance ? 'Main entrance, stays closed' : `${info.isOpen ? 'Close' : 'Open'} door${touch ? '' : ' (E)'}`;
     },
   };
 }

@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { loftPoint } from '../furniture/parts.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -44,11 +45,11 @@ function weldNormals(geo) {
   }
 }
 
-function boxGeometry([w, h, d], r = 0.003, puff = 0) {
+function boxGeometry([w, h, d], r = 0.003, puff = 0, bulge = 0) {
   const R = clamp(r, 0, Math.min(w, h, d) / 2 - 1e-4);
   if (R < 0.0008) return new THREE.BoxGeometry(w, h, d);
   const k = R > 0.02 ? 4 : R > 0.008 ? 3 : 1;
-  const mid = puff ? 8 : 1;
+  const mid = puff || bulge ? 8 : 1;
   // Grid lines: k steps through each rounded edge, `mid` across the flat
   const ticks = (s) => {
     const half = s / 2;
@@ -82,6 +83,13 @@ function boxGeometry([w, h, d], r = 0.003, puff = 0) {
           const top = (o[1] + H[1]) / h;
           o[1] -= top * dome * (1 - lift);
         }
+        if (bulge) {
+          // Each face is fullest in the middle and drawn in towards its seams
+          const f = o.map((x, i) => 1 - Math.min(1, Math.abs(x) / H[i]) ** 2.4);
+          const full = [f[1] * f[2], f[0] * f[2], f[0] * f[1]];
+          const give = bulge * Math.min(0.045, Math.min(...H) * 0.3);
+          for (let i = 0; i < 3; i++) o[i] -= Math.sign(o[i]) * give * (1 - Math.sqrt(full[i])) * (Math.abs(o[i]) / H[i]) ** 2;
+        }
         pos.push(...o);
         axis.push(a);
       }
@@ -100,6 +108,114 @@ function boxGeometry([w, h, d], r = 0.003, puff = 0) {
   weldNormals(g);
   g.userData.faceAxis = axis;
   return g;
+}
+
+/** A skin stretched over rounded-rectangle sections: curved arms, shaped backs, tapered and splayed legs. */
+function loftGeometry({ axis = 'y', secs, end = 0, smooth = true }) {
+  const lerp = (u) => {
+    const x = clamp(u, 0, 1) * (secs.length - 1);
+    const i = Math.min(secs.length - 2, Math.floor(x));
+    const f = x - i;
+    const at = (k) => secs[clamp(k, 0, secs.length - 1)];
+    return secs[i].map((_, c) => {
+      const [p0, p1, p2, p3] = [at(i - 1)[c], at(i)[c], at(i + 1)[c], at(i + 2)[c]];
+      if (!smooth || c === 0 || secs.length < 3) return p1 + (p2 - p1) * f;
+      const v = p1 + 0.5 * f * (p2 - p0 + f * (2 * p0 - 5 * p1 + 4 * p2 - p3 + f * (3 * (p1 - p2) + p3 - p0)));
+      return clamp(v, Math.min(p1, p2) - Math.abs(p2 - p1) * 0.15, Math.max(p1, p2) + Math.abs(p2 - p1) * 0.15);
+    });
+  };
+  const len = secs.at(-1)[0] - secs[0][0];
+  const e = Math.min(end, len * 0.49, ...[secs[0], secs.at(-1)].map((q) => Math.min(q[3], q[4]) * 0.49));
+  // Rings: the rounded start, the body, the rounded finish
+  const byT = (t) => { let i = 0; while (i < secs.length - 2 && secs[i + 1][0] < t) i++; return lerp((i + clamp((t - secs[i][0]) / (secs[i + 1][0] - secs[i][0] || 1), 0, 1)) / (secs.length - 1)); };
+  const rings = [];
+  const t0 = secs[0][0];
+  const t1 = secs.at(-1)[0];
+  const E = e > 0.0005 ? 5 : 0;
+  for (let i = 0; i < E; i++) { const a = (i / E) * Math.PI * 0.5; const q = byT(t0 + e * (1 - Math.cos(a))); q[0] = t0 + e * (1 - Math.cos(a)); q.in = e * (1 - Math.sin(a)); rings.push(q); }
+  const body = smooth ? Math.min(64, (secs.length - 1) * 8) : secs.length - 1;
+  for (let i = 0; i <= body; i++) { const q = lerp(i / body); if (E && (q[0] < t0 + e || q[0] > t1 - e)) continue; q.in = 0; rings.push(q); }
+  for (let i = E - 1; i >= 0; i--) { const a = (i / E) * Math.PI * 0.5; const q = byT(t1 - e * (1 - Math.cos(a))); q[0] = t1 - e * (1 - Math.cos(a)); q.in = e * (1 - Math.sin(a)); rings.push(q); }
+  const K = 5; // steps round each corner
+  const S = 4; // and along each side
+  const ring = ([t, a, b, w0, h0, r0], inset = 0) => {
+    const w = Math.max(1e-4, w0 - inset * 2);
+    const h = Math.max(1e-4, h0 - inset * 2);
+    const r = clamp(r0 - inset * 0.4, Math.min(w, h) * 0.02, Math.min(w, h) / 2);
+    const out = [];
+    [[1, 1], [-1, 1], [-1, -1], [1, -1]].forEach(([sx, sy], c) => {
+      for (let i = 0; i <= K; i++) {
+        const g = (c + i / K) * Math.PI * 0.5;
+        out.push([a + sx * (w / 2 - r) + Math.cos(g) * r, b + sy * (h / 2 - r) + Math.sin(g) * r]);
+      }
+      const [x0, y0] = out.at(-1);
+      const n = [[-1, 1], [-1, -1], [1, -1], [1, 1]][c];
+      const g = (c + 1) * Math.PI * 0.5;
+      const to = [a + n[0] * (w / 2 - r) + Math.cos(g) * r, b + n[1] * (h / 2 - r) + Math.sin(g) * r];
+      for (let i = 1; i < S; i++) out.push([x0 + ((to[0] - x0) * i) / S, y0 + ((to[1] - y0) * i) / S]);
+    });
+    return out.map(([x, y]) => loftPoint(axis, t, x, y));
+  };
+  const loops = rings.map((q) => ring(q, q.in));
+  const n = loops[0].length;
+  const pos = loops.flat(2);
+  const idx = [];
+  for (let r = 0; r < loops.length - 1; r++) for (let i = 0; i < n; i++) {
+    const [a, b] = [r * n + i, r * n + ((i + 1) % n)];
+    idx.push(a, b, b + n, a, b + n, a + n);
+  }
+  for (const [r, up] of [[0, false], [loops.length - 1, true]]) {
+    const c = pos.length / 3;
+    pos.push(...loops[r].reduce((s, q) => s.map((v, i) => v + q[i] / n), [0, 0, 0]));
+    for (let i = 0; i < n; i++) { const [a, b] = [r * n + i, r * n + ((i + 1) % n)]; idx.push(...(up ? [c, a, b] : [c, b, a])); }
+  }
+  if (axis !== 'z') for (let i = 0; i < idx.length; i += 3) [idx[i + 1], idx[i + 2]] = [idx[i + 2], idx[i + 1]]; // x and y run left-handed
+  let g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g = g.toNonIndexed();
+  smoothCreases(g, 0.6);
+  g.computeBoundingBox();
+  const s = g.boundingBox.getSize(new THREE.Vector3());
+  return metricUV(g, [s.x, s.y, s.z].indexOf(Math.max(s.x, s.y, s.z)));
+}
+
+/** A stuffed cushion: fat in the middle, thin at the seam, with corners that stay out while the sides draw in. */
+function pillowGeometry(d, pinch = 0.5) {
+  const thin = d.indexOf(Math.min(...d));
+  const [ua, va] = [0, 1, 2].filter((i) => i !== thin);
+  const N = 22;
+  const pos = [];
+  const idx = [];
+  for (const side of [1, -1]) {
+    const base = pos.length / 3;
+    for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+      const u = Math.sin(((i / N) * 2 - 1) * Math.PI * 0.5);
+      const v = Math.sin(((j / N) * 2 - 1) * Math.PI * 0.5);
+      const draw = 0.09 * pinch;
+      const q = [0, 0, 0];
+      q[ua] = (u * (1 - draw * (1 - v ** 4)) * d[ua]) / 2;
+      q[va] = (v * (1 - draw * (1 - u ** 4)) * d[va]) / 2;
+      const fat = ((1 - Math.abs(u) ** 2.6) * (1 - Math.abs(v) ** 2.6)) ** 0.55;
+      q[thin] = (side * d[thin] * (0.03 + 0.97 * fat)) / 2;
+      pos.push(...q);
+    }
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const a = base + j * (N + 1) + i;
+      const quad = [a, a + 1, a + N + 2, a, a + N + 2, a + N + 1];
+      idx.push(...((side > 0) === (thin !== 1) ? quad : quad.reverse()));
+    }
+  }
+  const M = (N + 1) ** 2;
+  const rim = [];
+  for (let i = 0; i < N; i++) rim.push([i, i + 1], [N * (N + 1) + i + 1, N * (N + 1) + i], [(i + 1) * (N + 1), i * (N + 1)], [i * (N + 1) + N, (i + 1) * (N + 1) + N]);
+  for (const [a, b] of rim) { const quad = [a, a + M, b + M, a, b + M, b]; idx.push(...(thin !== 1 ? quad : quad.reverse())); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  weldNormals(g);
+  g.userData.faceAxis = new Array(pos.length / 3).fill(thin);
+  return metricUV(g, d.indexOf(Math.max(...d)));
 }
 
 function latheGeometry(pts, sz = 1, segs = 40, smooth = false) {
@@ -240,7 +356,7 @@ const plain = (g) => {
 
 export function partGeometry(p) {
   let g;
-  if (p.s === 'box') g = metricUV(boxGeometry(p.d, p.r, p.puff), p.d.indexOf(Math.max(...p.d)));
+  if (p.s === 'box') g = metricUV(boxGeometry(p.d, p.r, p.puff, p.bulge), p.d.indexOf(Math.max(...p.d)));
   else if (p.s === 'cyl') g = cylGeometry(p.d, p.taper, p.r);
   else if (p.s === 'sph') {
     const [w, h, d] = p.d;
@@ -255,6 +371,8 @@ export function partGeometry(p) {
   } else if (p.s === 'tube') g = tubeGeometry(p);
   else if (p.s === 'ext') g = extGeometry(p);
   else if (p.s === 'lathe') g = latheGeometry(p.pts, p.sz, 40, p.smooth !== false && p.pts.length > 4);
+  else if (p.s === 'loft') g = loftGeometry(p);
+  else if (p.s === 'pillow') g = pillowGeometry(p.d, p.pinch);
   else if (p.s === 'tub') g = tubGeometry(p);
   if (!g) return null;
   const m = new THREE.Matrix4();

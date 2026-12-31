@@ -24,13 +24,17 @@ function setup() {
   return { renderer, scene, camera: new THREE.PerspectiveCamera(24, W / H, 0.01, 60) };
 }
 
-export function renderPiece(item) {
+/** A picture of one piece; `dir` is where the camera looks from (+x right, +y up, +z front). */
+export function renderPiece(item, { width = W, height = H, dir: from = null, type = 'image/webp' } = {}) {
   kit ??= setup();
   const { renderer, scene, camera } = kit;
+  renderer.setSize(width, height, false);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
   const obj = buildFurniture(item);
   scene.add(obj);
   const flat = item.height < 0.05 && item.depth > 0.3;
-  const dir = new THREE.Vector3(0.62, flat ? 1.6 : 0.5, 1).normalize();
+  const dir = new THREE.Vector3(...(from || [0.62, flat ? 1.6 : 0.5, 1])).normalize();
   const target = new THREE.Vector3(0, item.height / 2, 0);
   // Fit the box corners tightly
   let d = 0.2;
@@ -47,7 +51,7 @@ export function renderPiece(item) {
   }
   renderer.render(scene, camera);
   scene.remove(obj);
-  return renderer.domElement.toDataURL('image/webp', 0.86);
+  return renderer.domElement.toDataURL(type, 0.86);
 }
 
 function pump() {

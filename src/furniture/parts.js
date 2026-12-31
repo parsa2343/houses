@@ -11,9 +11,13 @@
  *   tube {pts:[[x,y,z]..], rad, closed}
  *   ext  {pts:[[x,y]..], t, plane:'xy'|'xz'|'zy', smooth}   outline with thickness t
  *   lathe{pts:[[radius,y]..], sz}  revolved profile
+ *   loft {axis, secs:[[t,a,b,w,h,r]..], end, smooth}   skin over rounded-rectangle sections: t along the axis,
+ *        (a,b) centre and w x h size across it. Axis y: a=x b=z; axis x: a=z b=y; axis z: a=x b=y.
+ *   pillow{d:[w,h,d], pinch}       stuffed cushion, thin along its shortest side, with a seam and pointed corners
+ *   box also takes bulge 0..1: every face swells like upholstery, within the same overall size
  */
 
-export const SHAPES = ['box', 'cyl', 'sph', 'tor', 'tube', 'ext', 'lathe'];
+export const SHAPES = ['box', 'cyl', 'sph', 'tor', 'tube', 'ext', 'lathe', 'loft', 'pillow'];
 
 export const MATERIALS = {
   linen: 'Linen', boucle: 'Bouclé', velvet: 'Velvet', leather: 'Leather', cotton: 'Cotton', wood: 'Wood',
@@ -65,6 +69,9 @@ export function rotatePoint([x, y, z], rot) {
   return [x, y, z];
 }
 
+/** (along the axis, across, across) to (x, y, z). */
+export const loftPoint = (axis, t, a, b) => (axis === 'x' ? [t, b, a] : axis === 'z' ? [a, b, t] : [a, t, b]);
+
 /** Hull points of a part in item space (box corners, or the outline for tubes and extrusions). */
 export function partPoints(p) {
   const o = p.p || [0, 0, 0];
@@ -79,6 +86,9 @@ export function partPoints(p) {
   if (p.s === 'lathe') {
     const r = Math.max(...p.pts.map((q) => q[0]));
     return p.pts.flatMap(([, y]) => [[-r, y, -r * (p.sz ?? 1)], [r, y, r * (p.sz ?? 1)]]).map(place);
+  }
+  if (p.s === 'loft') {
+    return p.secs.flatMap(([t, a, b, w, h]) => [-0.5, 0.5].flatMap((i) => [-0.5, 0.5].map((j) => loftPoint(p.axis, t, a + i * w, b + j * h)))).map(place);
   }
   const [w, h, d] = partSize(p).map((v) => v / 2);
   const out = [];
@@ -142,17 +152,26 @@ export function normaliseSpec(raw) {
       o.plane = ['xy', 'xz', 'zy'].includes(q.plane) ? q.plane : 'xy';
       o.smooth = Boolean(q.smooth);
       if (q.r !== undefined) o.r = num(q.r, 0, 20, 0.3) * cm;
+      if (Array.isArray(q.hole) && q.hole.length > 2) o.hole = q.hole.slice(0, 80).map((a) => vec(a, 2, -600, 600, 0).map((v) => v * cm));
     } else if (q.s === 'lathe') {
       o.pts = (Array.isArray(q.pts) ? q.pts : []).slice(0, 60).map((a) => [num(a?.[0], 0, 400, 0) * cm, num(a?.[1], -600, 600, 0) * cm]);
       if (o.pts.length < 2 || Math.max(...o.pts.map((a) => a[0])) <= 0) continue;
       o.sz = num(q.sz, 0.05, 20, 1);
       o.smooth = q.smooth !== false;
+    } else if (q.s === 'loft') {
+      o.axis = ['x', 'y', 'z'].includes(q.axis) ? q.axis : 'y';
+      o.secs = (Array.isArray(q.secs) ? q.secs : []).slice(0, 40).map((a) => [...vec(a, 3, -600, 600, 0), num(a?.[3], 0.05, 600, 1), num(a?.[4], 0.05, 600, 1), num(a?.[5], 0, 300, 0.3)].map((v) => v * cm)).sort((a, b) => a[0] - b[0]);
+      if (o.secs.length < 2 || o.secs.at(-1)[0] - o.secs[0][0] < 1e-4) continue;
+      o.end = num(q.end, 0, 60, 0) * cm;
+      if (q.smooth === false) o.smooth = false;
     } else {
       o.d = vec(q.d, 3, 0.1, 1000, 1).map((v) => v * cm);
       if (q.r !== undefined) o.r = num(q.r, 0, 100, 0.4) * cm;
       if (q.puff !== undefined) o.puff = num(q.puff, 0, 1, 0);
       if (q.taper !== undefined) o.taper = num(q.taper, 0.05, 8, 1);
       if (q.half) o.half = true;
+      if (q.bulge !== undefined) o.bulge = num(q.bulge, 0, 1, 0);
+      if (q.pinch !== undefined) o.pinch = num(q.pinch, 0, 1, 0.5);
     }
     parts.push(o);
   }

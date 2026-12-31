@@ -30,7 +30,7 @@ export function createDefaultState() {
     focusRoom: null, // room id shown alone in 3D, or null for the whole home
     spawn: { x: 0, y: 0, angle: 0 },
     settings: {
-      units: 'cm', // 'cm' | 'in'
+      units: 'cm', // 'cm' | 'ft' | 'in'
       evening: false,
       wallHeight: 2.8,
       wallThickness: 0.18,
@@ -148,7 +148,7 @@ export class Store {
     if (this.history.length === 0) return false;
     this.future.push(this.snapshot());
     const prev = JSON.parse(this.history.pop());
-    Object.assign(this.state, prev);
+    Object.assign(this.state, prev, { settings: { ...prev.settings, units: this.state.settings.units } });
     this.keepSelected();
     this.emit('geometry');
     return true;
@@ -158,7 +158,7 @@ export class Store {
     if (this.future.length === 0) return false;
     this.history.push(this.snapshot());
     const next = JSON.parse(this.future.pop());
-    Object.assign(this.state, next);
+    Object.assign(this.state, next, { settings: { ...next.settings, units: this.state.settings.units } });
     this.keepSelected();
     this.emit('geometry');
     return true;

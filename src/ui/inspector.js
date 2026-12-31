@@ -9,7 +9,7 @@ import { roomMeta } from '../scene/houseBuilder.js';
 import { clearances, findConflicts, isFlat } from '../geometry/fit.js';
 import { pointInPolygon, roomNames, roomsOf } from '../geometry/rooms.js';
 import { defaultFactor, fmt, fmtArea, fmtDims, parseLength } from '../utils/units.js';
-import { $, field, h, loadImage, readFile, select, toast } from './dom.js';
+import { $, field, h, loadImage, readFile, select, toast, unitSwitch } from './dom.js';
 import { thumb } from './thumbs.js';
 import { sampleProductPhoto } from '../utils/dimensionParser.js';
 import { resizeImageToDataUrl } from '../cv/photoAnalyzer.js';
@@ -29,8 +29,10 @@ export function initInspector(store, app) {
       type: 'text', inputmode: 'text', autocomplete: 'off', value: fmt(get(), units()), onfocus: (e) => e.target.select(),
       onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
       onchange: (e) => {
-        const v = parseLength(e.target.value, defaultFactor(units()));
-        if (!Number.isFinite(v)) { toast(`"${e.target.value}" is not a length. Try 210, 210 cm or 82 1/2 in.`); e.target.value = fmt(get(), units()); return; }
+        let v = parseLength(e.target.value, defaultFactor(units()));
+        // With feet on, a bare 84 for a sofa can only mean inches
+        if (units() === 'ft' && /^[\d.,\s/]+$/.test(e.target.value) && v > Math.min(max, max > 12 ? max : 3.7)) v /= 12;
+        if (!Number.isFinite(v)) { toast(`"${e.target.value}" is not a length. Try 210 cm, 82 1/2 in or 6' 10\".`); e.target.value = fmt(get(), units()); return; }
         const c = Math.max(min, Math.min(max, v));
         if (Math.abs(c - v) > 1e-6) toast(`${label} can be ${fmt(min, units())} to ${fmt(max, units())}.`);
         store.pushHistory();
@@ -91,7 +93,7 @@ export function initInspector(store, app) {
       ? field('Standard size', h('select', { onchange: (e) => { const s = model.sizes[e.target.value]; if (!s) return; store.pushHistory(); item.width = s[0] / 100; item.depth = s[1] / 100; if (s[2]) item.height = s[2] / 100; commit(); } },
         h('option', { value: '' }, 'Choose…'), Object.keys(model.sizes).map((k) => h('option', { value: k }, k))))
       : null;
-    const unitSeg = h('div', { class: 'seg mini', role: 'group', 'aria-label': 'Units' }, ['cm', 'in'].map((k) => h('button', { type: 'button', 'aria-pressed': String(units() === k), onclick: () => app.setUnits(k) }, k)));
+    const unitSeg = unitSwitch(units(), app.setUnits);
     out.push(section(h('div', { class: 'sec-head' }, h('h3', {}, 'Dimensions'), unitSeg), sizes,
       h('div', { class: 'trio' }, length('Width', () => item.width, resize('width'), 0.02, 12), length('Depth', () => item.depth, resize('depth'), 0.005, 12), length('Height', () => item.height, resize('height'), 0.005, 5)),
       ratio && h('label', { class: 'check' }, lock, 'Keep proportions'),
@@ -220,6 +222,7 @@ export function initInspector(store, app) {
     return [
       head(h('input', { type: 'text', class: 'title-input', value: names.get(r.id), 'aria-label': 'Room name', maxlength: 40, onchange: (e) => set({ name: e.target.value.trim() }) }), btn('All rooms', () => app.focusRoom(null), 'small quiet')),
       h('dl', { class: 'facts' }, h('div', {}, h('dt', {}, 'Clear width'), h('dd', {}, fmt(r.width, units()))), h('div', {}, h('dt', {}, 'Clear depth'), h('dd', {}, fmt(r.depth, units()))), h('div', {}, h('dt', {}, 'Floor area'), h('dd', {}, fmtArea(r.area, units())))),
+      h('div', { class: 'sec-head' }, h('span', { class: 'note' }, 'Measurements in'), unitSwitch(units(), app.setUnits)),
       section('Floor', field('Finish', select(Object.fromEntries(Object.entries(FLOORS).map(([k, f]) => [k, f.label])), floor, (v) => set({ floorStyle: v, floorColor: null }))),
         h('div', { class: 'swatches' }, color(meta.floorColor || FLOORS[floor]?.color || '#cda57a', (v) => { const m = store.state.roomMeta.find(inside); if (m) m.floorColor = v; else store.state.roomMeta.push({ x: r.center.x, y: r.center.y, floorColor: v }); }), h('span', { class: 'note' }, 'Floor colour'))),
     ];

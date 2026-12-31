@@ -107,7 +107,7 @@ export function initRoomPhotos(store, app) {
           r.photos.length < MOST && h('label', { class: 'btn' }, r.photos.length ? 'Add' : 'Add photos', h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr', onchange: (e) => { const f = [...e.target.files]; e.target.value = ''; add(r, f); } }))))),
       rooms.length < 6 && rooms.at(-1).photos.length > 0 && h('button', { type: 'button', class: 'btn small start', onclick: () => { rooms.push({ name: '', photos: [] }); render(); } }, 'Add another room'),
       open && h('section', { class: 'photo-room' },
-        field('Known size in this photo', select({ '': 'Choose what to measure by…', ...Object.fromEntries(Object.entries(REFERENCES).map(([k, r]) => [k, r.label])) }, open.ref || '', (v) => { open.ref = v || null; render(); })),
+        field('Known size in this photo', select({ '': 'Choose what to measure by…', ...Object.fromEntries(Object.entries(REFERENCES).map(([k, r]) => [k, r.cm && !k.startsWith('tv') ? r.label.replace(/\(.*\)/, `(${fmt(r.cm / 100, u)})`) : r.label])) }, open.ref || '', (v) => { open.ref = v || null; render(); })),
         open.ref === 'other' && field('Its real length', h('input', { type: 'text', value: open.cm ? fmt(open.cm / 100, u) : '', placeholder: fmt(1.2, u), onchange: (e) => { const v = parseLength(e.target.value, defaultFactor(u)); if (v > 0.02 && v < 30) open.cm = v * 100; else { open.cm = null; toast('That length could not be read.'); } } })),
         marked && h('p', { class: 'note' }, `${REFERENCES[open.ref].how} Something on or near the far wall works best.`),
         marker(open),

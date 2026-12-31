@@ -140,7 +140,7 @@ const app = {
     const r = await ask('Empty room', [['Width', fmt(4.2, u)], ['Depth', fmt(3.6, u)]], 'Create room', 'Measure from wall face to wall face.');
     if (!r) return;
     const [w, d] = r.map((v) => parseLength(v, defaultFactor(u)));
-    if (!(w > 0.8 && w < 40 && d > 0.8 && d < 40)) { toast('Those sizes could not be used. Try 420 x 360.'); return; }
+    if (!(w > 0.8 && w < 40 && d > 0.8 && d < 40)) { toast('Those sizes could not be used. Try ' + `${fmt(4.2, u)} and ${fmt(3.6, u)}.`); return; }
     const t = 0.15;
     const [x, y] = [(w + t) / 2, (d + t) / 2];
     const H = state.settings.wallHeight;

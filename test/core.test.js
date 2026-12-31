@@ -29,7 +29,11 @@ test('lengths parse in metric and imperial', () => {
   near(parseLength('84', 0.0254), 2.1336);
   assert.ok(Number.isNaN(parseLength('sofa')));
   assert.equal(fmt(2.1), '210 cm');
-  assert.equal(fmt(2.1336, 'in'), `7'`);
+  assert.equal(fmt(2.1336, 'in'), '84"');
+  assert.equal(fmt(2.1336, 'ft'), `7'`);
+  assert.equal(fmt(2.1082, 'ft'), `6' 11"`);
+  assert.equal(fmt(0.3047, 'ft'), `1'`);
+  near(parseLength('7', 0.3048), 2.1336);
 });
 
 test('product dimension text parses whatever the order or labels', () => {

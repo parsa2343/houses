@@ -5,7 +5,7 @@ import { analyzeRoomPhotos, resizeImageToDataUrl } from '../cv/photoAnalyzer.js'
 import { SAMPLE_PLANS } from '../data/samplePlans.js';
 import { FLOORS } from '../scene/materials.js';
 import { defaultFactor, fmt, parseLength } from '../utils/units.js';
-import { $, field, h, loadImage, readFile, select, toast } from './dom.js';
+import { $, field, h, loadImage, readFile, select, toast, unitSwitch } from './dom.js';
 
 export function initPlanPanel(store, app) {
   const root = $('tab-plan');
@@ -73,6 +73,7 @@ export function initPlanPanel(store, app) {
         slider('Shortest wall', 0.25, 2, 0.05, cv.minWallMeters, (v) => fmt(v, st.units), (v) => { cv.minWallMeters = v; }),
         h('div', { class: 'actions' }, btn('Find walls again', () => detect(false)), btn('Set scale', () => { app.setMode('2d'); app.setTool('calibrate'); }))),
       h('section', { class: 'sec' }, h('h3', {}, 'Building'),
+        h('div', { class: 'sec-head' }, h('span', { class: 'note' }, 'Measurements in'), unitSwitch(st.units, app.setUnits)),
         field('Wall height', h('input', { type: 'text', value: fmt(st.wallHeight, st.units), onchange: (e) => {
           const v = parseLength(e.target.value, defaultFactor(st.units));
           if (!(v >= 1.8 && v <= 6)) { toast(`Wall height can be ${fmt(1.8, st.units)} to ${fmt(6, st.units)}.`); render(); return; }

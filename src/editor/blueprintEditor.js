@@ -1207,8 +1207,8 @@ export class BlueprintEditor {
 
   drawScaleBar(ctx) {
     // Pick a clean meter length around 80-140px
-    const candidates = [0.5, 1, 2, 5, 10];
-    let meters = 1;
+    const candidates = this.store.state.settings.units === 'cm' ? [0.5, 1, 2, 5, 10] : [1, 2, 4, 5, 10, 20, 40].map((ft) => ft * 0.3048);
+    let meters = candidates[1];
     for (const c of candidates) {
       if (c * this.zoom >= 55) {
         meters = c;
@@ -1232,7 +1232,7 @@ export class BlueprintEditor {
     ctx.fillStyle = '#18191B';
     ctx.font = '600 13px "DM Sans", system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(this.store.state.settings.units === 'in' ? fmt(meters, 'in') : `${meters} m`, x, y - 8);
+    ctx.fillText(this.store.state.settings.units === 'cm' ? `${meters} m` : fmt(meters, this.store.state.settings.units), x, y - 8);
     ctx.restore();
   }
 }

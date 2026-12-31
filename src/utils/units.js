@@ -47,28 +47,29 @@ export function parseLength(raw, defaultFactor = 0.01) {
   return f === null ? NaN : num(m[1]) * f;
 }
 
-export const defaultFactor = (unit) => (unit === 'in' ? IN : 0.01);
+export const defaultFactor = (unit) => (unit === 'in' ? IN : unit === 'ft' ? 0.3048 : 0.01);
 
-/** Formats metres for display in "cm" or "in" mode. Long imperial lengths use feet and inches. */
+/** Formats metres for display: centimetres, feet and inches (`6' 11"`), or inches alone. */
 export function fmt(m, unit = 'cm') {
   if (!Number.isFinite(m)) return '–';
-  if (unit === 'in') {
-    const total = Math.round((m / IN) * 4) / 4;
-    if (Math.abs(total) < 36) return `${+total.toFixed(2)}"`;
-    let ft = Math.floor(total / 12);
-    const inch = +(total - ft * 12).toFixed(2);
-    return inch ? `${ft}' ${inch}"` : `${ft}'`;
+  if (unit === 'in' || unit === 'ft') {
+    const total = Math.round((Math.abs(m) / IN) * 4) / 4;
+    const sign = m < 0 && total ? '-' : '';
+    if (unit === 'in' || total < 12) return `${sign}${total}"`;
+    const ft = Math.floor(total / 12);
+    const inch = total - ft * 12;
+    return sign + (inch ? `${ft}' ${inch}"` : `${ft}'`);
   }
   return Math.abs(m) >= 10 ? `${m.toFixed(2)} m` : `${+(m * 100).toFixed(1)} cm`;
 }
 
-/** "210 × 95 cm", or `6' 11" × 37"`. */
+/** "210 × 95 cm", or `6' 11" × 3' 1"`. */
 export function fmtDims(list, unit = 'cm') {
-  if (unit === 'in' || list.some((v) => Math.abs(v) >= 10)) return list.map((v) => fmt(v, unit)).join(' × ');
+  if (unit !== 'cm' || list.some((v) => Math.abs(v) >= 10)) return list.map((v) => fmt(v, unit)).join(' × ');
   return `${list.map((v) => +(v * 100).toFixed(1)).join(' × ')} cm`;
 }
 
 export const fmtArea = (m2, unit = 'cm') =>
-  unit === 'in' ? `${Math.round(m2 * 10.7639)} sq ft` : `${m2.toFixed(1)} m²`;
+  unit !== 'cm' ? `${Math.round(m2 * 10.7639)} sq ft` : `${m2.toFixed(1)} m²`;
 
 export { num as parseNumber };

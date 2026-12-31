@@ -1,4 +1,7 @@
 /** Tiny DOM helpers shared by the panels. */
+/** cm / ft / in switch, the same wherever measurements are shown. */
+export const unitSwitch = (now, onpick) => h('div', { class: 'seg mini', role: 'group', 'aria-label': 'Measurements in' }, ['cm', 'ft', 'in'].map((k) => h('button', { type: 'button', 'aria-pressed': String(now === k), 'aria-label': { cm: 'Centimetres', ft: 'Feet', in: 'Inches' }[k], onclick: () => onpick(k) }, k)));
+
 export const $ = (id) => document.getElementById(id);
 
 /** h('button', {class:'btn', onclick}, 'Text', child) */

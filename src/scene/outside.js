@@ -166,7 +166,7 @@ function clad(lot, panes, level, rooms, y0, y1, base, finish) {
           // White surround and stone sill, and on other storeys something in the hole while you are not on that storey
           for (const [a0, a1, b0, b1] of [[h0 - 0.05, h0 + 0.01, k0, k1 + 0.05], [h1 - 0.01, h1 + 0.05, k0, k1 + 0.05], [h0, h1, k1 - 0.01, k1 + 0.05]]) lot.box('trim', a0, a1, b0, b1, -0.03, 0.03, place);
           if (!door) lot.box('stone', h0 - 0.09, h1 + 0.09, k0 - 0.08, k0, -0.03, 0.07, place);
-          panes.box(door ? 'door' : 'glass', h0, h1, k0, k1, -0.09, -0.06, place);
+          panes.box(door && !['french', 'patio'].includes(o.style) ? 'door' : 'glass', h0, h1, k0, k1, -0.09, -0.06, place);
           if (!door) { const m = (h0 + h1) / 2; panes.box('trim', m - 0.02, m + 0.02, k0, k1, -0.07, -0.03, place); if (k1 - k0 > 1) panes.box('trim', h0, h1, (k0 + k1) / 2 - 0.02, (k0 + k1) / 2 + 0.02, -0.07, -0.035, place); }
         };
         for (const d of level.doors) hole(d, 0, d.height || 2.1, true);
@@ -180,8 +180,69 @@ function clad(lot, panes, level, rooms, y0, y1, base, finish) {
   }
 }
 
+/** An outline without its bay windows, and those: [{ pts, a, b }], a and b being where each one meets its wall. */
+function withoutBays(outer) {
+  const n = outer.length;
+  const slant = (p, q) => Math.min(Math.abs(p.x - q.x), Math.abs(p.y - q.y)) > 0.08;
+  const turn = Math.sign(outer.reduce((s, p, i) => { const q = outer[(i + 1) % n]; return s + p.x * q.y - q.x * p.y; }, 0));
+  const gone = new Set();
+  const bays = [];
+  for (let i = 0; i < n; i++) {
+    if (!slant(outer[i], outer[(i + 1) % n]) || slant(outer[(i + n - 1) % n], outer[i])) continue;
+    for (let k = 3; k <= 7 && k < n - 2; k++) {
+      const [a, b] = [outer[i], outer[(i + k) % n]];
+      const d = Math.hypot(b.x - a.x, b.y - a.y);
+      const pts = Array.from({ length: k + 1 }, (_, m) => outer[(i + m) % n]);
+      if (slant(a, b) || d < 0.8 || !slant(pts[k - 1], b)) continue;
+      const out = pts.slice(1, -1).map((p) => -turn * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / d);
+      if (Math.min(...out) < 0.05 || Math.max(...out) > d) continue;
+      for (let m = 1; m < k; m++) gone.add((i + m) % n);
+      bays.push({ pts, a, b });
+      break;
+    }
+  }
+  return { outer: outer.filter((_, i) => !gone.has(i)), bays };
+}
+
+/** A pointed roof over a bay window, leaning on the wall behind it, or running into the main roof. */
+function bayRoof(lot, { pts, a, b }, y, under) {
+  const [mx, my, w] = [(a.x + b.x) / 2, (a.y + b.y) / 2, Math.hypot(b.x - a.x, b.y - a.y)];
+  const deep = pts.reduce((m, p) => Math.max(m, Math.abs(((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / w)), 0);
+  const mid = pts.slice(1, -1).reduce((s, p) => ({ x: s.x + p.x / (pts.length - 2), y: s.y + p.y / (pts.length - 2) }), { x: 0, y: 0 });
+  const l = Math.hypot(mid.x - mx, mid.y - my) || 1;
+  const [ox, oy] = [(mid.x - mx) / l, (mid.y - my) / l];
+  const back = under ? w * 0.45 : 0; // how far behind the wall its point lies
+  const top = [mx - ox * back, y + (deep + back) * (under ? PITCH * 1.25 : 0.75), my - oy * back];
+  const edge = pts.map((p, i) => { const e = i && i < pts.length - 1 ? 0.22 : 0.12; const [dx, dy] = [p.x - mx, p.y - my]; const d = Math.hypot(dx, dy) || 1; return [p.x + (dx / d) * e, y, p.y + (dy / d) * e]; });
+  if (under) edge.forEach((p, i) => { if (!i || i === edge.length - 1) { p[0] -= ox * back; p[2] -= oy * back; } });
+  const up = (tri, down) => { const [p, q, r] = tri.map((v) => new THREE.Vector3(...v)); return (q.clone().sub(p).cross(r.clone().sub(p)).y > 0) === !down ? tri : [tri[0], tri[2], tri[1]]; };
+  const face = (key, tri, down) => {
+    const t = up(tri, down);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(t.flat(), 3));
+    const [o, r] = [new THREE.Vector3(...tri[0]), new THREE.Vector3(...tri[1]).sub(new THREE.Vector3(...tri[0])).normalize()];
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(t.flatMap((v) => { const q = new THREE.Vector3(...v).sub(o); const u = q.dot(r); return [u, q.addScaledVector(r, -u).length()]; }), 2));
+    g.computeVertexNormals();
+    lot.add(key, g);
+  };
+  for (let i = 0; i + 1 < edge.length; i++) {
+    const [p, q] = [edge[i], edge[i + 1]];
+    face('roof', [p, q, top]);
+    const drop = (v) => [v[0], v[1] - 0.14, v[2]];
+    for (const tri of [[p, q, drop(q)], [p, drop(q), drop(p)]]) for (const t of [tri, [tri[0], tri[2], tri[1]]]) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(t.flat(), 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(6), 2));
+      g.computeVertexNormals();
+      lot.add('trim', g);
+    }
+    face('trim', [drop(p), drop(q), [mx, y - 0.14, my]], true);
+  }
+}
+
 /** The biggest rectangles that together cover a plan (less what `minus` covers), at its outer faces. */
 export function blocks(rooms, minus = []) {
+  [rooms, minus] = [rooms, minus].map((l) => l.map((r) => ({ outer: withoutBays(r.outer).outer })));
   const all = [...rooms, ...minus];
   if (!rooms.length) return [];
   const pts = all.flatMap((r) => r.outer);
@@ -350,6 +411,11 @@ export function buildOutside({ levels, settings }, sun, floor) {
     fill.into(panes[i], () => false);
     group.add(panes[i]);
     const eave = floor[i] + l.height + 0.18;
+    for (const r of l.rooms) for (const bay of withoutBays(r.outer).bays) {
+      const m = bay.pts[Math.floor(bay.pts.length / 2)];
+      const [px, py] = [(m.x * 2 + bay.a.x / 2 + bay.b.x / 2) / 3, (m.y * 2 + bay.a.y / 2 + bay.b.y / 2) / 3];
+      if (last || !at[i + 1].rooms.some((q) => pointInPolygon(px, py, q.outer))) bayRoof(house, bay, last ? eave : floor[i] + l.height + 0.16, last && look.roof !== 'flat');
+    }
     if (last) for (const b of blocks(l.rooms)) top = Math.max(top, roof(house, b, eave, look.roof, high));
     else for (const b of blocks(l.rooms, at[i + 1].rooms)) { const y = floor[i] + l.height; house.box('trim', b.x0 - 0.25, b.x1 + 0.25, y + 0.02, y + 0.2, b.y0 - 0.25, b.y1 + 0.25); house.box('stone', b.x0 - 0.2, b.x1 + 0.2, y + 0.2, y + 0.215, b.y0 - 0.2, b.y1 + 0.2); }
   }

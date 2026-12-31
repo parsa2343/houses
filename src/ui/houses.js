@@ -1,7 +1,7 @@
 /** "My houses": homes saved under a name, to open, rename or delete later. */
 import { deleteHouse, listHouses, openHouse, renameHouse, saveHouse } from '../platform.js';
 import { genId } from '../state/store.js';
-import { h, toast } from './dom.js';
+import { h, readFile, toast } from './dom.js';
 import { during } from './progress.js';
 
 export function initHouses(store, app) {
@@ -42,6 +42,20 @@ export function initHouses(store, app) {
     await refresh();
   }
 
+  /** A house someone sent, or one saved to a file. */
+  async function openFile(f) {
+    if (!f) return;
+    try {
+      const data = JSON.parse(await readFile(f, 'Text'));
+      const good = (l) => Array.isArray(l?.walls) && l.walls.length > 0 && l.walls.every((w) => ['x1', 'y1', 'x2', 'y2'].every((k) => Number.isFinite(w?.[k])));
+      if (!(Array.isArray(data?.levels) && data.levels.length ? data.levels.every(good) : good(data))) throw new Error('no plan in it');
+      const name = String(data.name || f.name.replace(/\.json$/i, '').replace(/[-_]+/g, ' ')).slice(0, 60);
+      dlg.close();
+      app.openRooms({ ...data, settings: { ...data.settings, saved: null } }, name);
+      toast(`${name} is open. Save it here to keep it.`, 5000);
+    } catch (e) { console.warn('Open a file:', e.message); toast('That file is not a house saved from this app.', 5000); }
+  }
+
   const holder = h('div', { class: 'houses' });
   function paintList() {
     if (dlg.contains(document.activeElement) && holder.contains(document.activeElement) && edit?.what === 'rename') return; // someone is typing
@@ -73,7 +87,8 @@ export function initHouses(store, app) {
     const over = guard(() => save(name.value, current.id), 'The house could not be saved.');
     body.replaceChildren(
       h('section', { class: 'photo-room' }, h('label', { class: 'field' }, h('span', {}, 'Name of the house in view'), name),
-        h('div', { class: 'actions' }, current ? btn(`Save changes to ${current.name}`, over, 'primary') : btn('Save this house', fresh, 'primary'), current && btn('Save as a new one', fresh))),
+        h('div', { class: 'actions' }, current ? btn(`Save changes to ${current.name}`, over, 'primary') : btn('Save this house', fresh, 'primary'), current && btn('Save as a new one', fresh),
+          h('label', { class: 'btn' }, 'Open a file', h('input', { type: 'file', accept: '.json,application/json', class: 'sr', onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; openFile(f); } })))),
       holder);
     paintList();
   }

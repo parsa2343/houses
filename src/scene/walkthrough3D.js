@@ -1523,9 +1523,12 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** Height of the ground at a point: the floor, or stairs up from here or down to the storey below. Null off the stairs. */
   onStairs(x, z) {
-    for (const s of this.stairsDown || []) { const h = heightAt(s, x, z); if (h !== null) return { h: h - s.height, s, down: true }; }
-    for (const s of stairsOf(this.store.state)) { const h = heightAt(s, x, z); if (h !== null) return { h: this.hasAbove || h < 1 ? h : 99, s }; }
-    return null;
+    // Where one flight lies above another, the one nearest to your feet
+    let best = null;
+    const near = (q) => { if (!best || Math.abs(q.h - this.feet) < Math.abs(best.h - this.feet)) best = q; };
+    for (const s of this.stairsDown || []) { const h = heightAt(s, x, z); if (h !== null) near({ h: h - s.height, s, down: true }); }
+    for (const s of stairsOf(this.store.state)) { const h = heightAt(s, x, z); if (h !== null) near({ h: this.hasAbove || h < 1 ? h : 99, s }); }
+    return best;
   }
 
   /** Stand near one end of a room, looking down its length. */

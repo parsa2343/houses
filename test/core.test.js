@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { parseLength, fmt } from '../src/utils/units.js';
 import { parseDimensionsText } from '../src/utils/dimensionParser.js';
 import { closeGaps, detectRooms, keepIndoors, pointInPolygon, sidesOf } from '../src/geometry/rooms.js';
-import { corners, findConflicts, placeInRoom, snapItem, clearances } from '../src/geometry/fit.js';
+import { corners, findConflicts, placeInRoom, snapItem, standing, clearances } from '../src/geometry/fit.js';
 import { CATALOG, MODELS, itemParts, newItem, sizeForOption } from '../src/furniture/catalog.js';
 import { normaliseSpec, footprint } from '../src/furniture/parts.js';
 import { buildPartGeometry } from '../src/scene/partMesh.js';
@@ -334,6 +334,31 @@ test('a listing answer becomes storeys with shared walls, reachable rooms and st
   assert.equal(again.state.levels.length, 3);
   assert.deepEqual(readLink('https://www.centris.ca/en/houses~for-sale~laval/21909149?utm=x'), { url: 'https://www.centris.ca/en/houses~for-sale~laval/21909149', number: '21909149' });
   assert.equal(readLink('hello'), null);
+});
+
+test('an open plan has no walls in it, a bay stands out from its wall, and stairs lie one above the other', () => {
+  const room = (name, x, y, w, d) => ({ name, x, y, w, d });
+  const stairs = { x: 480, y: 400, climb: 'right', shape: 'u', w: 220, d: 240, turn: 'right', stacked: true };
+  const house = houseFrom({ name: 'House', entry: 'Ground floor', storeys: [
+    { name: 'Basement', height: 230, rooms: [room('Family room', 0, 0, 600, 800)], stairs },
+    { name: 'Ground floor', rooms: [room('Kitchen', 0, 0, 300, 280), room('Dining room', 300, 0, 300, 280), room('Living room', 0, 280, 600, 520)], stairs,
+      doors: [{ between: ['Kitchen', 'Dining room'], style: 'open' }, { between: ['Kitchen', 'Living room'], style: 'open' }, { between: ['Living room', 'outside'], x: 80, y: 800, width: 91 }, { between: ['Dining room', 'outside'], x: 450, y: 0, width: 180, style: 'patio' }],
+      bays: [{ room: 'Living room', side: 'bottom', x: 400, width: 260, depth: 80, sides: 4 }] },
+    { name: 'Second floor', rooms: [room('Hall', 0, 280, 600, 240), room('Bedroom', 0, 0, 600, 280), room('Bathroom', 0, 520, 600, 280)] },
+  ] });
+  const [low, main] = house.levels;
+  const [a, b] = [low, main].map((l) => l.furniture.find(isStairs));
+  assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 0.01 && a.rotation === b.rotation);
+  const open = main.doors.filter((d) => d.style === 'open');
+  assert.equal(open.length, 2);
+  assert.equal(standing(main).length, main.walls.length - 2);
+  assert.ok(main.doors.some((d) => d.style === 'patio'));
+  const living = detectRooms(main.walls).find((r) => pointInPolygon(house.work[1].rooms[2].x0 + 1, house.work[1].rooms[2].y1 - 1, r.poly));
+  assert.ok(living.bounds.maxY > house.work[1].rooms[2].y1 + 0.5, 'the living room runs on into its bay');
+  assert.equal(main.windows.filter((w) => /y\d$/.test(w.wallId)).length, 4);
+  // An island may stand across the open line, not across a wall
+  assert.equal(furnish(house, 1, { furniture: [{ model: 'rug', x: 0, y: -290, rot: 0 }] }), 1);
+  assert.ok(Math.abs(main.furniture.at(-1).x) < 0.02);
 });
 
 test('no staircase shuts off a room: every room of a narrow house can be walked to', () => {

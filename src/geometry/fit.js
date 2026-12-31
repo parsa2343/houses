@@ -35,6 +35,9 @@ export function overlaps(a, b) {
   return true;
 }
 
+/** The walls that are there: a line two rooms share with no wall on it (style 'open') stops nothing. */
+export const standing = ({ walls, doors }) => (doors?.some((d) => d.style === 'open') ? walls.filter((w) => !doors.some((d) => d.style === 'open' && d.wallId === w.id && d.width >= Math.hypot(w.x2 - w.x1, w.y2 - w.y1) - 0.1)) : walls);
+
 export function wallRect(w, u0 = 0, u1 = null) {
   const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
   const ux = (w.x2 - w.x1) / len;
@@ -56,7 +59,7 @@ const vOverlap = (a, b) => {
 
 /** Floor area a hinged door sweeps, as a coarse polygon fan. */
 export function doorSweep(door, wall) {
-  if ((door.style || 'single') === 'closet' || door.style === 'passage') return [];
+  if (['closet', 'passage', 'patio', 'open'].includes(door.style)) return [];
   const len = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) || 1;
   const ux = (wall.x2 - wall.x1) / len;
   const uy = (wall.y2 - wall.y1) / len;
@@ -81,7 +84,7 @@ export function doorSweep(door, wall) {
 export function findConflicts(item, state) {
   const box = corners(item);
   const out = [];
-  for (const w of state.walls) {
+  for (const w of standing(state)) {
     if (overlaps(box, wallRect(w))) { out.push({ kind: 'wall', id: w.id, text: 'Runs into a wall' }); break; }
   }
   if (isFlat(item)) return out;
@@ -103,7 +106,7 @@ const tucks = (seat, table) => seat.category === 'seat' && table.category === 't
 
 /** Free distance from each side of the item to the nearest wall face or neighbour. */
 export function clearances(item, state, max = 12) {
-  const rects = state.walls.map((w) => wallRect(w));
+  const rects = standing(state).map((w) => wallRect(w));
   for (const o of state.furniture) {
     if (o.id !== item.id && !isFlat(o) && vOverlap(item, o)) rects.push(corners(o));
   }
@@ -154,7 +157,7 @@ export function snapItem(item, state, tol = 0.12) {
     if (near) { pos.x += near.x2 - near.x1; pos.y += near.y2 - near.y1; }
     else {
       // Slightly inside a wall: push back out.
-      for (const w of state.walls) {
+      for (const w of standing(state)) {
         const len = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
         const nx = -(w.y2 - w.y1) / len;
         const ny = (w.x2 - w.x1) / len;

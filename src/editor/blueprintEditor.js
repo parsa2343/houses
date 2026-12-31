@@ -999,7 +999,17 @@ export class BlueprintEditor {
       ctx.stroke();
     };
 
-    if (style === 'closet') {
+    if (style === 'open' || style === 'passage') {
+      // No wall here: only a thin line where one room passes into the other
+      ctx.strokeStyle = isSelected ? '#14573F' : '#A9B4AE';
+      ctx.lineWidth = isSelected ? 2.5 : 1.2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (style === 'closet' || style === 'patio') {
       // Overlapping sliding bypass closet doors (two parallel offset panels)
       const pnx = -uy;
       const pny = ux;

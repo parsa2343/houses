@@ -60,11 +60,17 @@ void boardAt(vec2 l, vec2 size, vec2 id, out vec3 tint, out float h, out float r
   tint = woodTint(t * 0.8 + 0.02) * (0.86 + 0.2 * h1(id + 23.0));
   if (hasPhoto > 0.5) {
     float c = cut(l + vec2(h1(id + 41.0), h1(id + 43.0)) * 7.0);
+#if KIND == 21
+    c = mix(1.06, c, 0.3); // strips are mostly maple and birch: hardly any grain, but boards from cream to brown
+#endif
     t = clamp(1.0 - c * 0.6, 0.0, 1.0);
     g = c * 0.00016;
     tint = pow(vec3(c), vec3(0.75, 1.0, 1.3)) * 0.92 * (0.80 + 0.30 * h1(id + 23.0));
   }
   tint *= mix(vec3(1.0), vec3(1.03, 0.98, 0.92), h1(id + 31.0));
+#if KIND == 21
+  tint *= mix(vec3(1.05), vec3(0.88, 0.76, 0.64), smoothstep(0.55, 1.0, h1(id + 53.0)));
+#endif
   vec2 e = min(l, size - l);
   float d = min(e.x, e.y);
   float edge = smoothstep(0.0, 0.0022, d);

@@ -111,13 +111,15 @@ function paint(kind) {
     const grain = paint('wood').c;
     fill(c, '#5a4a3a'); fill(b, '#101010');
     const board = (x, y, w, h) => {
-      const l = 0.82 + r() * 0.2; const ox = r() * SIZE; const oy = r() * SIZE;
+      const strip = kind === 'strip'; // maple and the like: soft grain, and boards that differ more
+      const l = (strip ? 0.8 : 0.82) + r() * (strip ? 0.24 : 0.2); const ox = r() * SIZE; const oy = r() * SIZE;
       for (const dx of [0, SIZE, -SIZE]) for (const dy of [0, SIZE, -SIZE]) {
         if (x + dx > SIZE || y + dy > SIZE || x + dx + w < 0 || y + dy + h < 0) continue;
         c.save(); c.beginPath(); c.rect(x + dx + 0.6, y + dy + 0.6, w - 1.2, h - 1.2); c.clip();
         c.translate(x + dx, y + dy); if (h > w) { c.translate(w, 0); c.rotate(Math.PI / 2); }
         c.drawImage(grain, -ox, -oy); c.drawImage(grain, SIZE - ox, -oy); c.drawImage(grain, -ox, SIZE - oy); c.drawImage(grain, SIZE - ox, SIZE - oy);
         c.restore();
+        if (strip) { c.fillStyle = 'rgba(255,252,246,0.52)'; c.fillRect(x + dx + 0.6, y + dy + 0.6, w - 1.2, h - 1.2); }
         c.fillStyle = l < 0.92 ? `rgba(60,34,14,${(0.92 - l) * 1.6})` : `rgba(255,250,240,${(l - 0.92) * 1.2})`;
         c.fillRect(x + dx + 0.6, y + dy + 0.6, w - 1.2, h - 1.2);
         b.fillStyle = grey(175 + Math.round(l * 30)); b.fillRect(x + dx + 1, y + dy + 1, w - 2, h - 2);
@@ -310,7 +312,7 @@ export function setLampLevel(evening) {
 
 export const FLOORS = {
   oak: { label: 'Oak planks', kind: 'planks', color: '#cda57a', roughness: 0.6 },
-  strip: { label: 'Narrow oak strips', kind: 'strip', color: '#d3a878', roughness: 0.42 },
+  strip: { label: 'Narrow wood strips', kind: 'strip', color: '#d3a878', roughness: 0.42 },
   walnut: { label: 'Walnut planks', kind: 'planks', color: '#7d583f', roughness: 0.55 },
   ash: { label: 'Pale ash planks', kind: 'planks', color: '#e3d2b8', roughness: 0.62 },
   herringbone: { label: 'Oak herringbone', kind: 'herringbone', color: '#c49b6d', roughness: 0.55 },

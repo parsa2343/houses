@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { paintOf } from '../geometry/faces.js';
+import { standing } from '../geometry/fit.js';
 import { stairsOf } from '../geometry/storeys.js';
 import { SLAB, endsOf, openingOf } from '../furniture/stairs.js';
 import { itemSlots } from '../furniture/catalog.js';
@@ -34,7 +35,8 @@ function createMaterials(settings, photos) {
       ? photoMat(photo.floorTextureUrl, 1.2, photo.floorRoughness ?? 0.62)
       : floorMaterial(settings.floorStyle, settings.floorColor || photo?.floorColor),
     ceilingMat: new THREE.MeshStandardMaterial({ color: photo?.ceilingColor || '#faf9f6', roughness: 0.95, side: THREE.DoubleSide }),
-    frameMat: slotMaterial({ kind: 'painted', color: '#34383c' }),
+    frameMat: slotMaterial({ kind: 'painted', color: settings.windowFrame || '#34383c' }),
+    casing: Boolean(settings.casing),
     doorFrameMat: slotMaterial({ kind: 'painted', color: '#f3f0ea' }),
     doorLeafMat: slotMaterial({ kind: 'painted', color: '#efebe3' }),
     handleMat: slotMaterial({ kind: 'metal', color: '#4a4640' }),
@@ -59,6 +61,32 @@ function cornerExtension(wall, atEnd, walls) {
     }
   }
   return Math.max(0, ext - 0.004); // with the 2 mm overlap, stops just inside the face it meets, or its edge shows as a dashed line
+}
+
+/** The part of an outline inside a convex one, drawn in by half a millimetre so that it can be cut out as a hole. */
+function clip(outline, convex) {
+  const cx = convex.reduce((s, p) => s + p.x / convex.length, 0);
+  const cy = convex.reduce((s, p) => s + p.y / convex.length, 0);
+  let out = outline;
+  convex.forEach((a, i) => {
+    const b = convex[(i + 1) % convex.length];
+    const side = (p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    const way = Math.sign(side({ x: cx, y: cy }));
+    if (!way) return;
+    const from = out;
+    out = [];
+    from.forEach((p, k) => {
+      const q = from[(k + 1) % from.length];
+      const [u, v] = [side(p) * way, side(q) * way];
+      if (u >= 0) out.push(p);
+      if ((u > 0 && v < 0) || (u < 0 && v > 0)) { const t = u / (u - v); out.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }); }
+    });
+  });
+  out = out.filter((p, i) => { const q = out[(i + 1) % out.length]; return Math.hypot(p.x - q.x, p.y - q.y) > 0.002; });
+  const [w, d] = ['x', 'y'].map((k) => Math.max(...out.map((p) => p[k])) - Math.min(...out.map((p) => p[k])));
+  if (out.length < 3 || w < 0.01 || d < 0.01) return [];
+  const [mx, my] = ['x', 'y'].map((k) => (Math.max(...out.map((p) => p[k])) + Math.min(...out.map((p) => p[k]))) / 2);
+  return out.map((p) => ({ x: p.x - Math.sign(p.x - mx) * 0.0005, y: p.y - Math.sign(p.y - my) * 0.0005 }));
 }
 
 function flatGeometry(poly, y, faceDown = false, holes = []) {
@@ -126,6 +154,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
     const openings = [];
     for (const d of doors) {
       if (d.wallId !== wall.id) continue;
+      if (d.style === 'open') { openings.push({ kind: 'door', data: d, u1: Math.max(0, d.t * len - d.width / 2), u2: Math.min(len, d.t * len + d.width / 2), bottom: 0, top: wallH }); continue; }
       const half = Math.min(d.width / 2, len / 2 - 0.04);
       openings.push({ kind: 'door', data: d, u1: Math.max(0.02, d.t * len - half), u2: Math.min(len - 0.02, d.t * len + half), bottom: 0, top: Math.min(d.height || 2.1, wallH - 0.08) });
     }
@@ -203,7 +232,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
         const mid = (start + end) / 2;
         const sides = sidesOf(rooms, wall.x1 + ux * mid, wall.y1 + uz * mid, -uz, ux, thick / 2 + 0.2).map((r) => r?.id ?? null);
         const front = sides.filter(Boolean).length === 1 && hasOutside(state);
-        const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, op.data, front ? { ...mats, doorLeafMat: slotMaterial({ kind: 'painted', color: settings.look?.doorColor || '#2f3d38' }) } : mats);
+        const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, op.data, front && !['french', 'patio'].includes(op.data.style) ? { ...mats, doorLeafMat: slotMaterial({ kind: 'painted', color: settings.look?.doorColor || '#2f3d38' }) } : mats);
         ctrl.root.userData.cut = cut;
         // A door with the outdoors on one side is an entrance: it opens only where there is an outside
         ctrl.sides = sides;
@@ -219,14 +248,22 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
   const levels = state.levels || [];
   const down = stairsOf(levels[(state.level || 0) - 1]);
   const up = levels[(state.level || 0) + 1] ? stairsOf(state) : [];
-  const holeIn = (r, s) => { const pts = openingOf(s).map((e) => e.a); return pts.every((p) => pointInPolygon(p.x, p.y, r.outer)) ? pts : null; };
-  const holesFor = (r, list) => list.map((s) => holeIn(r, s)).filter(Boolean);
+  // An opening that runs on into the next room (no wall between) is cut into both floors
+  const holesIn = (r, s) => {
+    const pts = openingOf(s).map((e) => e.a);
+    if (pts.every((p) => pointInPolygon(p.x, p.y, r.outer))) return [pts];
+    if (!pts.every((p) => rooms.some((q) => pointInPolygon(p.x, p.y, q.outer)))) return [];
+    const m = pts.length === 6 && { x: pts[1].x + pts[5].x - pts[0].x, y: pts[1].y + pts[5].y - pts[0].y };
+    return (m ? [[pts[0], pts[1], m, pts[5]], [pts[4], m, pts[2], pts[3]]] : [pts]).map((q) => clip(r.outer, q)).filter((q) => q.length > 2);
+  };
+  const holesFor = (r, list) => list.flatMap((s) => holesIn(r, s));
   const wells = buildWells({ up, down, rooms, walls, ceilingAt: maxWallH, mats });
   root.add(wells.above, wells.below);
 
   // Floors and ceilings follow the rooms; a plan with no closed room falls back to its bounding box
   if (Number.isFinite(minX)) {
     const areas = rooms.length ? rooms : [{ id: null, outer: [{ x: minX, y: minZ }, { x: maxX, y: minZ }, { x: maxX, y: maxZ }, { x: minX, y: maxZ }] }];
+    const noWall = walls.filter((w) => !standing(state).includes(w));
     for (const r of areas) {
       const meta = r.id && roomMeta(state, r);
       const mat = meta?.floorStyle || meta?.floorColor ? floorMaterial(meta.floorStyle || settings.floorStyle, meta.floorColor) : mats.floorMat;
@@ -241,7 +278,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
       ceiling.castShadow = true;
       ceilingGroup.add(ceiling);
       if (settings.crown && r.poly) {
-        const crown = new THREE.Mesh(crownGeometry(r.poly, maxWallH), mats.baseboardMat);
+        const crown = new THREE.Mesh(crownGeometry(r.poly, maxWallH, noWall), mats.baseboardMat);
         crown.name = 'Baseboard'; // lit like one: too narrow for a place in the light map
         crown.receiveShadow = true;
         ceilingGroup.add(crown);
@@ -313,7 +350,7 @@ function buildWells({ up, down, rooms, walls, ceilingAt, mats }) {
   for (const s of down) {
     const edges = openingOf(s);
     const pts = edges.map((e) => e.a);
-    if (!rooms.some((r) => pts.every((p) => pointInPolygon(p.x, p.y, r.outer)))) continue;
+    if (!pts.every((p) => rooms.some((r) => pointInPolygon(p.x, p.y, r.outer)))) continue;
     for (const e of edges) upright(below, e.a, e.b, -SLAB, 0);
     room(lower, pts, landing(s, 'bottom'), -s.height, -SLAB, 'ceiling');
     const body = buildFurniture(s);
@@ -324,8 +361,11 @@ function buildWells({ up, down, rooms, walls, ceilingAt, mats }) {
     const nearWall = (e) => { const m = { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 }; return walls.some((w) => { const l = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1; const u = ((m.x - w.x1) * (w.x2 - w.x1) + (m.y - w.y1) * (w.y2 - w.y1)) / l; const d = Math.abs((m.x - w.x1) * (w.y2 - w.y1) - (m.y - w.y1) * (w.x2 - w.x1)) / l; return u > 0 && u < l && d < (w.thickness || 0.18) / 2 + 0.2; }); };
     const slots = itemSlots(s);
     const [metal, wood] = [slotMaterial(slots.post), slotMaterial(slots.rail)];
+    // Under stairs that go up from here, the way to their first step stays open
+    const over = up.find((q) => Math.hypot(q.x - s.x, q.y - s.y) < 0.3);
+    const first = over && endsOf(over, 0).bottom;
     for (const e of edges) {
-      if (e.exit || nearWall(e)) continue;
+      if (e.exit || nearWall(e) || (first && Math.hypot((e.a.x + e.b.x) / 2 - first.x, (e.a.y + e.b.y) / 2 - first.y) < 0.2)) continue;
       const l = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
       if (l < 0.15) continue;
       const angle = -Math.atan2(e.b.y - e.a.y, e.b.x - e.a.x);
@@ -381,14 +421,14 @@ function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom,
   rightBar.position.x = width / 2 - frameThick / 2;
   winGroup.add(leftBar, rightBar);
 
-  // Center mullion if wide enough
-  if (width > 0.9) {
-    const mullion = new THREE.Mesh(
-      new THREE.BoxGeometry(0.035, height - frameThick * 2, 0.05),
-      mats.frameMat
-    );
+  // Wide windows are divided into sashes
+  const sashes = width > 0.9 ? Math.max(2, Math.round(width / 0.85)) : 1;
+  for (let i = 1; i < sashes; i++) {
+    const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.035, height - frameThick * 2, 0.05), mats.frameMat);
+    mullion.position.x = -width / 2 + (width * i) / sashes;
     winGroup.add(mullion);
   }
+  if (mats.casing) casing(winGroup, width, -height / 2, height / 2, thick, mats.baseboardMat, true);
 
   // Glass pane
   const glass = new THREE.Mesh(
@@ -421,8 +461,20 @@ function ridges(lines, z) {
   return g;
 }
 
-/** Moulding where the walls of a room meet its ceiling, mitred at the corners. */
-function crownGeometry(poly, top) {
+/** Flat boards round an opening, on both faces of the wall. */
+function casing(group, width, y0, y1, thick, mat, below) {
+  const W = 0.085;
+  for (const s of [1, -1]) for (const [x, y, w, h] of [[-width / 2 - W / 2, (y0 + y1) / 2, W, y1 - y0], [width / 2 + W / 2, (y0 + y1) / 2, W, y1 - y0], [0, y1 + W / 2, width + W * 2 + 0.03, W], ...(below ? [[0, y0 - 0.035, width + W * 2, 0.07]] : [])]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.018), mat);
+    m.name = 'Casing';
+    m.position.set(x, y, s * (thick / 2 + 0.009));
+    m.receiveShadow = true;
+    group.add(m);
+  }
+}
+
+/** Moulding where the walls of a room meet its ceiling, mitred at the corners. It leaves out the sides where `open` has a line with no wall. */
+function crownGeometry(poly, top, open = []) {
   const PROFILE = [[0, -0.095], [0.012, -0.095], [0.014, -0.078], [0.022, -0.062], [0.04, -0.036], [0.06, -0.022], [0.066, -0.014], [0.068, 0]];
   const n = poly.length;
   let area = 0;
@@ -432,11 +484,23 @@ function crownGeometry(poly, top) {
   const inward = (a, b) => { const l = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(-(b.y - a.y) / l) * s, ((b.x - a.x) / l) * s]; };
   const mitre = poly.map((p, i) => { const [u, v] = [inward(poly[(i + n - 1) % n], p), inward(p, poly[(i + 1) % n])]; const k = 1 + u[0] * v[0] + u[1] * v[1]; return k < 0.15 ? v : [(u[0] + v[0]) / k, (u[1] + v[1]) / k]; });
   const pos = [];
-  const at = (i, [o, y]) => [poly[i].x + mitre[i][0] * o, top + y, poly[i].y + mitre[i][1] * o];
-  for (let i = 0; i < n; i++) for (let k = 0; k + 1 < PROFILE.length; k++) {
-    const j = (i + 1) % n;
-    const [a, b, c, d] = [at(i, PROFILE[k]), at(j, PROFILE[k]), at(j, PROFILE[k + 1]), at(i, PROFILE[k + 1])];
-    pos.push(...(s > 0 ? [a, b, c, a, c, d] : [a, c, b, a, d, c]).flat());
+  for (let i = 0; i < n; i++) {
+    const [p, q, j] = [poly[i], poly[(i + 1) % n], (i + 1) % n];
+    const l = Math.hypot(q.x - p.x, q.y - p.y);
+    if (l < 1e-6) continue;
+    const [ux, uy] = [(q.x - p.x) / l, (q.y - p.y) / l];
+    let runs = [[0, l]];
+    for (const w of open) {
+      const [u, v] = [[w.x1, w.y1], [w.x2, w.y2]].map(([x, y]) => (x - p.x) * ux + (y - p.y) * uy).sort((a, b) => a - b);
+      if ([[w.x1, w.y1], [w.x2, w.y2]].some(([x, y]) => Math.abs((y - p.y) * ux - (x - p.x) * uy) > 0.2)) continue;
+      runs = runs.flatMap(([a, b]) => (v <= a + 0.12 || u >= b - 0.12 ? [[a, b]] : [[a, u], [v, b]].filter(([m, o]) => o - m > 0.12)));
+    }
+    const face = inward(p, q);
+    const at = (u, [o, y]) => { const m = u < 1e-6 ? mitre[i] : u > l - 1e-6 ? mitre[j] : face; return [p.x + ux * u + m[0] * o, top + y, p.y + uy * u + m[1] * o]; };
+    for (const [u, v] of runs) for (let k = 0; k + 1 < PROFILE.length; k++) {
+      const [a, b, c, d] = [at(u, PROFILE[k]), at(v, PROFILE[k]), at(v, PROFILE[k + 1]), at(u, PROFILE[k + 1])];
+      pos.push(...(s > 0 ? [a, b, c, a, c, d] : [a, c, b, a, d, c]).flat());
+    }
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -467,7 +531,10 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
   rightJamb.position.set(width / 2 - jambW / 2, height / 2, 0);
   const topJamb = new THREE.Mesh(new THREE.BoxGeometry(width, jambW, jambDepth), mats.doorFrameMat);
   topJamb.position.set(0, height - jambW / 2, 0);
-  if (style !== 'passage' || width < 1.5) doorRoot.add(leftJamb, rightJamb, topJamb); // an open plan has no frame
+  if (style !== 'open' && (style !== 'passage' || (width < 1.5 && (wall.height || 2.44) - height > 0.2))) {
+    doorRoot.add(leftJamb, rightJamb, topJamb);
+    if (mats.casing) casing(doorRoot, width, 0, height, thick, mats.baseboardMat, false);
+  }
 
   const innerW = Math.max(0.3, width - jambW * 2);
   const leafH = Math.max(0.5, height - jambW - 0.015);
@@ -476,25 +543,28 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
   let applyProgress = () => {};
 
   const addLeafWithHandle = (parent, leafW, leafDir, mat) => {
-    const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, leafThick), mat);
-    leaf.name = 'DoorLeaf';
-    leaf.position.set((leafW / 2) * leafDir, leafH / 2 + 0.008, 0);
-    leaf.castShadow = true;
-    leaf.receiveShadow = true;
-    leaf.userData.doorId = doorData.id;
-    parent.add(leaf);
-    interactMeshes.push(leaf);
-    // Two recessed panels on each face
-    const px = Math.min(0.12, leafW * 0.17);
-    const lines = [];
-    for (const [y0, y1] of [[0.16, leafH * 0.4], [leafH * 0.47, leafH - 0.13]]) {
-      const x = leafW / 2 - px;
-      lines.push([-x, y0, x, y0], [-x, y1, x, y1], [-x, y0, -x, y1], [x, y0, x, y1]);
+    if (style === 'french') glassLeaf(parent, leafW, (leafW / 2) * leafDir, 0, leafW > 0.7 ? 3 : 2, 5);
+    else {
+      const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, leafThick), mat);
+      leaf.name = 'DoorLeaf';
+      leaf.position.set((leafW / 2) * leafDir, leafH / 2 + 0.008, 0);
+      leaf.castShadow = true;
+      leaf.receiveShadow = true;
+      leaf.userData.doorId = doorData.id;
+      parent.add(leaf);
+      interactMeshes.push(leaf);
+      // Two recessed panels on each face
+      const px = Math.min(0.12, leafW * 0.17);
+      const lines = [];
+      for (const [y0, y1] of [[0.16, leafH * 0.4], [leafH * 0.47, leafH - 0.13]]) {
+        const x = leafW / 2 - px;
+        lines.push([-x, y0, x, y0], [-x, y1, x, y1], [-x, y0, -x, y1], [x, y0, x, y1]);
+      }
+      const trim = new THREE.Mesh(ridges(lines, leafThick / 2), mat);
+      trim.position.x = (leafW / 2) * leafDir;
+      trim.receiveShadow = true;
+      parent.add(trim);
     }
-    const trim = new THREE.Mesh(ridges(lines, leafThick / 2), mat);
-    trim.position.x = (leafW / 2) * leafDir;
-    trim.receiveShadow = true;
-    parent.add(trim);
 
     const handleOffsetX = Math.max(0.08, leafW - 0.1) * leafDir;
     const handleGeo = new THREE.BoxGeometry(0.1, 0.024, 0.024);
@@ -515,7 +585,32 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
     interactMeshes.push(handleFront, handleBack, spindle);
   };
 
-  if (style === 'passage') { /* a frame with nothing in it */ } else if (style === 'closet') {
+  /** A frame with panes, for French and patio doors. */
+  const glassLeaf = (parent, w, x, z, cols, rows) => {
+    const [stile, foot, bar] = [cols > 1 ? 0.1 : 0.07, cols > 1 ? 0.2 : 0.09, 0.022];
+    const part = (pw, ph, pd, px, py, mat) => { const m = new THREE.Mesh(new THREE.BoxGeometry(pw, ph, pd), mat); m.position.set(x + px, py + 0.008, z); m.castShadow = mat !== mats.glassMat; m.receiveShadow = true; m.userData.doorId = doorData.id; parent.add(m); interactMeshes.push(m); return m; };
+    for (const e of [-1, 1]) part(stile, leafH, 0.04, e * (w - stile) / 2, leafH / 2, mats.doorFrameMat);
+    part(w - stile * 2, foot, 0.04, 0, foot / 2, mats.doorFrameMat);
+    part(w - stile * 2, stile, 0.04, 0, leafH - stile / 2, mats.doorFrameMat);
+    const [pw, ph] = [w - stile * 2, leafH - foot - stile];
+    for (let i = 1; i < cols; i++) part(bar, ph, 0.03, -pw / 2 + (pw * i) / cols, foot + ph / 2, mats.doorFrameMat);
+    for (let i = 1; i < rows; i++) part(pw, bar, 0.03, 0, foot + (ph * i) / rows, mats.doorFrameMat);
+    part(pw, ph, 0.008, 0, foot + ph / 2, mats.glassMat).name = 'WindowGlass';
+  };
+
+  if (style === 'passage' || style === 'open') { /* nothing in it */ } else if (style === 'patio') {
+    const w = innerW * 0.52;
+    glassLeaf(doorRoot, w, -innerW / 2 + w / 2, -0.026, 1, 1);
+    const slide = new THREE.Group();
+    glassLeaf(slide, w, innerW / 2 - w / 2, 0.026, 1, 1);
+    const pull = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.3, 0.05), mats.handleMat);
+    pull.position.set(innerW / 2 - 0.035, 1.05, 0.05);
+    pull.userData.doorId = doorData.id;
+    slide.add(pull);
+    interactMeshes.push(pull);
+    doorRoot.add(slide);
+    applyProgress = (p) => { slide.position.x = -(innerW - w - 0.04) * p; };
+  } else if (style === 'closet') {
     // Sliding bypass closet doors: top metal track + 2 overlapping offset panels with recessed pulls
     const closetMat = mats.doorLeafMat;
     const track = new THREE.Mesh(new THREE.BoxGeometry(innerW, 0.035, 0.095), mats.frameMat);
@@ -604,6 +699,7 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
 
   targetGroup.add(doorRoot);
 
+  const free = style === 'passage' || style === 'open';
   // World-space collider when closed
   const collider = {
     x1: wall.x1 + ux * u1,
@@ -614,15 +710,15 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
   };
 
   // What moves takes its light from the air round it, wherever it stands
-  doorRoot.traverse((o) => { if (o.isMesh && ![leftJamb, rightJamb, topJamb].includes(o)) o.userData.swings = true; });
+  doorRoot.traverse((o) => { if (o.isMesh && ![leftJamb, rightJamb, topJamb].includes(o) && o.name !== 'Casing') o.userData.swings = true; });
   return {
     root: doorRoot,
     id: doorData.id,
-    style,
+    style: style === 'open' ? 'passage' : style,
     interactMeshes,
-    isOpen: style === 'passage',
-    currentOpen: style === 'passage' ? 1 : 0,
-    targetOpen: style === 'passage' ? 1 : 0,
+    isOpen: free,
+    currentOpen: free ? 1 : 0,
+    targetOpen: free ? 1 : 0,
     applyProgress,
     collider,
     worldCenter: new THREE.Vector3(wall.x1 + ux * uMid, 1.15, wall.y1 + uz * uMid),

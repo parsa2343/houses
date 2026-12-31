@@ -85,7 +85,7 @@ function sofa(w, d, h, o) {
   const lh = o.legs === 'plinth' ? 0.04 : Math.min(0.15, h * 0.17);
   const seat = Math.min(0.45, h * 0.54);
   const base = lh + (seat - lh) * 0.42;
-  const aw = { track: 0.14, rolled: 0.2, slope: 0.11, pillow: 0.24, none: 0 }[o.arms] * Math.min(1, w / 1.4);
+  const aw = { track: 0.14, rolled: 0.2, wood: 0.075, slope: 0.11, pillow: 0.24, none: 0 }[o.arms] * Math.min(1, w / 1.4);
   const armTop = o.arms === 'rolled' ? h * 0.74 : o.arms === 'pillow' ? h * 0.72 : Math.min(h * 0.78, seat + 0.2);
   const bd = 0.15;
   const n = Number(o.seats);
@@ -100,7 +100,13 @@ function sofa(w, d, h, o) {
     const a = s * (w / 2 - aw);
     const b = s * (w / 2);
     const [x0, x1] = [Math.min(a, b), Math.max(a, b)];
-    if (o.arms === 'rolled') {
+    if (o.arms === 'wood') {
+      // An open frame: a post at the front and back, and a flat rest across them
+      const x = (x0 + x1) / 2;
+      const y = Math.min(h * 0.74, seat + 0.17);
+      P.push(box('legs', x - 0.017, x + 0.017, 0, y - 0.02, d / 2 - 0.1, d / 2 - 0.06, { r: 0.008 }), box('legs', x - 0.017, x + 0.017, 0, y - 0.02, -d / 2 + 0.09, -d / 2 + 0.13, { r: 0.008 }));
+      P.push(box('legs', x - 0.032, x + 0.032, y - 0.024, y, -d / 2 + 0.03, d / 2 - 0.02, { r: 0.01 }), box('legs', x - 0.013, x + 0.013, lh + 0.04, lh + 0.1, -d / 2 + 0.1, d / 2 - 0.08, { r: 0.006 }));
+    } else if (o.arms === 'rolled') {
       P.push(box('main', x0 + 0.025, x1 - 0.025, lh, armTop - 0.09, -d / 2, d / 2 - 0.015, { r: 0.02 }));
       P.push({ s: 'cyl', m: 'main', p: [(x0 + x1) / 2, armTop - 0.09, 0], d: [aw, d, 0.18], rot: [90, 0, 0], r: 0.02 });
     } else if (o.arms === 'slope') {
@@ -734,7 +740,18 @@ const tableLamp = (w, d, h) => [
 const pendant = (w, d, h, o) => {
   const H = o.style === 'globe' ? w : w * 0.55;
   const P = [cyl('metal', 0, 0, H * 0.95, h, 0.006), cyl('metal', 0, 0, h - 0.02, h, 0.1)];
-  if (o.style === 'globe') P.push({ s: 'sph', m: 'bulb', p: [0, H / 2, 0], d: [w, H, d] });
+  if (o.style === 'sputnik') {
+    // Thin rods at different heights and angles, a bulb in a brass holder at each end
+    P.pop(); P.pop();
+    const [y, R] = [h * 0.16, w / 2 - 0.05];
+    P.push(cyl('metal', 0, 0, y, h, 0.007), cyl('metal', 0, 0, h - 0.03, h, 0.065), cyl('metal', 0, 0, y - 0.03, y + 0.2, 0.017));
+    [[0.2, 0.02, 0.05], [1.25, 0.09, -0.04], [2.3, 0.16, 0.03]].forEach(([a, up, tilt]) => {
+      const [cx, cz] = [Math.cos(a), Math.sin(a) * (d / w)];
+      const at = (k) => [cx * R * k, y + up + tilt * k, cz * R * k];
+      P.push(tube('metal', [at(-0.9), at(0.9)], 0.005, { straight: true }));
+      for (const e of [-1, 1]) P.push(tube('metal', [at(e * 0.74), at(e * 0.93)], 0.014, { straight: true }), { s: 'sph', m: 'bulb', p: at(e), d: [0.085, 0.085, 0.085] });
+    });
+  } else if (o.style === 'globe') P.push({ s: 'sph', m: 'bulb', p: [0, H / 2, 0], d: [w, H, d] });
   else if (o.style === 'dome') P.push({ s: 'lathe', m: 'shade', p: [0, 0, 0], sz: d / w, pts: [[w / 2, 0], [w * 0.47, H * 0.35], [w * 0.33, H * 0.72], [w * 0.1, H * 0.95], [0, H], [0, H - 0.004], [w * 0.1, H * 0.93], [w * 0.32, H * 0.7], [w * 0.46, H * 0.34], [w / 2 - 0.004, 0]] }, { s: 'sph', m: 'bulb', p: [0, H * 0.4, 0], d: [0.09, 0.09, 0.09] });
   else { for (const i of range(9)) { const t = i / 8; const r = (w / 2) * Math.sin(Math.PI * (0.16 + 0.68 * t)) ; P.push({ s: 'tor', m: 'shade', p: [0, H * t, 0], d: [r * 2, 0.006, r * 2 * (d / w)] }); } for (const i of range(16)) { const a = (i / 16) * Math.PI * 2; P.push(tube('shade', range(7).map((k) => { const t = k / 6; const r = (w / 2 - 0.004) * Math.sin(Math.PI * (0.16 + 0.68 * t)); return [Math.cos(a) * r, H * t, Math.sin(a) * r]; }), 0.0025)); } P.push({ s: 'sph', m: 'bulb', p: [0, H * 0.5, 0], d: [0.1, 0.1, 0.1] }); }
   return P;
@@ -808,7 +825,7 @@ const FRONT = { label: 'Fronts', values: { slab: 'Flat', shaker: 'Shaker' } };
 const cabinetSlots = (m, f = m) => ({ main: S('painted', m, 'Body'), front: S('painted', f, 'Fronts'), handle: S('metal', BLACK, 'Handles') });
 
 const SOFA_OPTS = {
-  arms: { label: 'Arms', values: { track: 'Track', slope: 'Sloped', rolled: 'Rolled', pillow: 'Pillow', none: 'Armless' } },
+  arms: { label: 'Arms', values: { track: 'Track', slope: 'Sloped', rolled: 'Rolled', wood: 'Open wood', pillow: 'Pillow', none: 'Armless' } },
   back: { label: 'Back', values: { cushion: 'Loose cushions', tight: 'Tight', tufted: 'Tufted' } },
   seats: count('Seat cushions', 1, 5), legs: LEGS, pillows: YES('Throw pillows'),
 };
@@ -920,7 +937,7 @@ export const CATALOG = [
   M('floor-lamp', 'Lights and screens', 'Floor lamp', [42, 42, 155], floorLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), metal: S('metal', BRASS, 'Metal'), base: S('marble', '#efece7', 'Base'), legs: S('wood', OAK, 'Legs') }, { options: { style: { label: 'Style', values: { classic: 'Classic', tripod: 'Tripod', arc: 'Arc' } } }, set: { style: 'classic' } }),
   M('arc-lamp', 'Lights and screens', 'Arc lamp', [150, 34, 200], floorLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), metal: S('metal', BRASS, 'Metal'), base: S('marble', '#efece7', 'Base'), legs: S('wood', OAK, 'Legs') }, { set: { style: 'arc' } }),
   M('table-lamp', 'Lights and screens', 'Table lamp', [34, 34, 52], tableLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), base: S('ceramic', '#8d9a8f', 'Base') }, { cat: 'small', elev: 55 }),
-  M('pendant', 'Lights and screens', 'Pendant light', [50, 50, 90], pendant, { shade: S('rattan', '#c9a670', 'Shade'), bulb: S('light', '#fff0d2', 'Bulb'), metal: S('metal', BLACK, 'Cord') }, { cat: 'ceiling', place: 'centre', options: { style: { label: 'Style', values: { woven: 'Woven', dome: 'Dome', globe: 'Globe' } } }, set: { style: 'woven' } }),
+  M('pendant', 'Lights and screens', 'Pendant light', [50, 50, 90], pendant, { shade: S('rattan', '#c9a670', 'Shade'), bulb: S('light', '#fff0d2', 'Bulb'), metal: S('metal', BLACK, 'Cord') }, { cat: 'ceiling', place: 'centre', options: { style: { label: 'Style', values: { woven: 'Woven', dome: 'Dome', globe: 'Globe', sputnik: 'Rods with bulbs' } } }, set: { style: 'woven' } }),
 
   M('stairs', 'Stairs', 'Staircase', [95, 390, 310], stairs, { tread: S('wood', OAK, 'Steps'), riser: S('painted', WHITE, 'Risers'), post: S('metal', BLACK, 'Balusters'), rail: S('wood', OAK, 'Handrail') }, { cat: 'stairs', options: { shape: { label: 'Shape', values: { straight: 'Straight', l: 'Quarter turn', u: 'Half turn' } }, turn: { label: 'Turns to the', values: { left: 'Left', right: 'Right' } }, rail: { label: 'Handrail', values: { left: 'Left side', right: 'Right side', both: 'Both sides', none: 'None' } } }, set: { shape: 'straight', turn: 'left', rail: 'left' } }),
 

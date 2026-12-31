@@ -1,10 +1,11 @@
 /** "Design a house": a listing link, its text and pictures in; every storey with its stairs out. */
-import { furnish, furnishPrompt, houseFrom, housePrompt, lookupPrompt, readLink, readLookup } from '../cv/houseFromListing.js';
+import { checkPrompt, furnish, furnishPrompt, houseFrom, housePrompt, lookupPrompt, readLink, readLookup } from '../cv/houseFromListing.js';
 import { choosePictures, notesPrompt, readNotes, sameOne } from '../cv/pictureNotes.js';
 import { resizeImageToDataUrl } from '../cv/photoAnalyzer.js';
 import { claudeSample } from '../platform.js';
 import { fmt } from '../utils/units.js';
 import { field, h, loadImage, readFile, toast } from './dom.js';
+import { PLAN_KEY, planPicture } from './planPicture.js';
 import { track } from './progress.js';
 
 const MOST = 100;
@@ -196,18 +197,29 @@ export function initHouse(store, app) {
         anyway = true;
         throw new Error(`The room sizes of this listing could not be found${known.facts ? `. All that was found: ${known.facts}` : ''}. Open the listing, then add a screenshot of its room table, or paste it, with a few photos. Without them the house would only be a guess.`);
       }
-      bar.step(known.table.length ? `Laying out ${known.table.length} listed rooms` : 'Laying out the rooms', given.furnish ? 0.72 : 0.96, 75);
+      bar.step(known.table.length ? `Laying out ${known.table.length} listed rooms` : 'Laying out the rooms', given.furnish ? 0.6 : 0.8, 75);
       let raw = await sample.json(housePrompt({ link, notes, pictures, web: false, facts: known.facts, table: known.table, views }), { ...ask, onText: seen(9000) });
       if (run.signal.aborted) return;
       raw = raw?.storeys ? raw : raw?.data ?? raw;
-      const house = houseFrom(raw, known);
+      let house = houseFrom(raw, known);
+      if (pictures) {
+        // A second look: the plan as it came out, next to the pictures it was made from
+        bar.step('Checking the plan against your pictures', given.furnish ? 0.76 : 0.96, 70);
+        try {
+          const room = most > 1 ? await sheets(most - 1, chosen) : [];
+          let better = room.length && await sample.json(`${checkPrompt(raw, pictures, views)}\n${PLAN_KEY}`, { images: [await planPicture(house), ...room], modelTier: 'complex', signal: run.signal, onText: seen(9000) });
+          better = better?.storeys || better?.mistakes ? better : better?.data ?? better;
+          if (Array.isArray(better?.storeys) && better.storeys.length >= raw.storeys.length) house = houseFrom({ ...raw, ...better, views: raw.views }, known);
+        } catch (e) { if (run.signal.aborted) return; console.warn('Checking:', e?.code || '', e?.message); }
+        if (run.signal.aborted) return;
+      }
       house.seen = pictures;
       if (views.length) house.views = views;
       let bare = 0;
       if (given.furnish) {
         const all = house.levels.length;
         let through = 0;
-        const stage = () => bar.step(all === 1 ? 'Furnishing the rooms' : `Furnishing: ${through} of ${all} storeys done`, 0.72 + (0.25 * (through + 1)) / all, 45);
+        const stage = () => bar.step(all === 1 ? 'Furnishing the rooms' : `Furnishing: ${through} of ${all} storeys done`, 0.76 + (0.21 * (through + 1)) / all, 45);
         stage();
         await Promise.all(house.levels.map(async (l, i) => {
           try { if (!furnish(house, i, await sample.json(furnishPrompt(house, i, pictures), ask))) bare++; } catch (e) { if (!run.signal.aborted) { bare++; console.warn('Furnishing:', e?.code || '', e?.message); } }

@@ -124,6 +124,7 @@ export function lostRooms(areas, names, start) {
   const far = areas.spread(areas.find(start.x, start.y, 0.8), areas.chances());
   return names.reduce((sum, name, k) => {
     const i = areas.main[k];
+    if (i < 0 && HALL.test(name)) return sum; // a stairwell that the stairs fill
     const d = i < 0 ? Infinity : far[i];
     return sum + (d === Infinity ? 12 : INSIDE.test(name) ? 0 : d * 1.5);
   }, 0);

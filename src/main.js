@@ -422,7 +422,6 @@ boot();
 
 // ------------------------------------------------------------------ host page or installed web app
 
-if (window.claude) $('host-tags').append(document.createElement('claude-share'));
 if (import.meta.env.MODE !== 'artifact') {
   if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Offline use is off:', e.message));
   let prompt = null;

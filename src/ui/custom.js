@@ -93,7 +93,9 @@ export function initCustom(store, { add }) {
     const nav = h('div', { class: 'seg', role: 'tablist' }, Object.entries(TABS).map(([k, v]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; render(); } }, v)));
     const parts = [];
     if (tab === 'claude') {
+      body.replaceChildren(nav, h('p', { class: 'note' }, 'Getting ready.'));
       const sample = await claudeSample();
+      if (tab !== 'claude') return;
       parts.push(h('div', { class: 'field' }, h('label', { for: 'cp-text' }, 'Product link or name'), text),
         h('div', { class: 'actions' }, h('label', { class: 'btn' }, 'Add photos', photoIn), strip), sizeRow());
       if (sample) parts.push(h('div', { class: 'actions' }, go, stop), status);
@@ -197,6 +199,7 @@ export function initCustom(store, { add }) {
     }
   }
 
+  claudeSample(); // connect early, so the dialog opens ready
   $('custom-close').addEventListener('click', () => dlg.close());
   dlg.addEventListener('close', () => abort?.abort());
   body.addEventListener('change', (e) => { if (e.target.type === 'file') e.target.value = ''; });

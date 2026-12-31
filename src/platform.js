@@ -8,7 +8,7 @@ const use = async (name) => { try { return (await window.claude?.use?.(name)) ||
 
 let sampleP = null;
 /** Claude, or null when this page cannot reach it. */
-export const claudeSample = () => (sampleP ??= use('sample'));
+export const claudeSample = () => (sampleP ??= use('sample').then((s) => { if (!s) sampleP = null; return s; }));
 
 const ALLOWED = /\.(json|png|zip|stl|txt|pdf)$/i;
 export async function saveFile(data, filename) {

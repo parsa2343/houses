@@ -26,6 +26,7 @@ import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
 
 const STUB = 0.1;
+const BLACK = new THREE.Color(0, 0, 0);
 const discGeometry = new THREE.CylinderGeometry(0.17, 0.15, 0.055, 40);
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -128,7 +129,7 @@ export class Walkthrough3D {
   changed() { this.renderer.shadowMap.needsUpdate = true; this.dirty = true; }
 
   /** The layout or a finish changed, so the light has to be traced again. */
-  relight() { this.spare = false; if (this.tracer) { this.tracer.stale = true; this.tracer.dropBake(); } this.roomsStale = true; this.hiderOff = true; }
+  relight() { if (this.tracer) { this.tracer.stale = true; this.tracer.job = null; } this.roomsStale = true; this.hiderOff = true; }
 
   /** Only the measurements changed; the 3D picture stays as it is. */
   refreshOverlay() { this.overlayDirty = true; }
@@ -163,8 +164,6 @@ export class Walkthrough3D {
     // A new time of day makes the baked light wrong; a moved chair only makes it slightly old
     if (relight && this.bakedFor !== Boolean(evening)) { this.bakedFor = Boolean(evening); this.lightsReady = this.relamp(); }
     const baked = walk && this.lightsReady;
-    const recalled = this.recalled;
-    this.recalled = false;
     light.roomMix.value = baked ? 1 : 0;
     const rp = this.store.state.roomPhotos;
     const bright = rp?.enabled ? Math.max(0.8, Math.min(1.25, rp.lightBrightness ?? 1)) : 1;
@@ -193,9 +192,12 @@ export class Walkthrough3D {
       this.lights.push(l);
     };
     // The baked light holds the lamps already; without it (or in the cutaway view) they shine as they are
-    const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.position.z);
-    if (!baked) for (const l of this.lamps(evening).sort((a, b) => (walk ? near(a) - near(b) : 0)).slice(0, 7)) add(l.x, l.y, l.z, l.power * 0.75, new THREE.Color(...l.color), 9);
-    if (recalled) this.reflect();
+const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.position.z);
+    const all = baked ? [] : this.lamps();
+    const lit = all.filter((l) => l.on ?? evening).sort((a, b) => (walk ? near(a) - near(b) : 0)).slice(0, 7);
+    for (const l of lit) add(l.x, l.y, l.z, l.power * 0.75, new THREE.Color(...l.color), 9);
+    // Always the same number once any shines: a different count would rebuild every material, which takes seconds
+    while (lit.length && this.lights.length < Math.min(7, all.length)) add(0, -50, 0, 0, 0x000000, 1);
     this.invalidate();
   }
 
@@ -260,8 +262,8 @@ export class Walkthrough3D {
   lightsFrom(here, evening = this.store.state.settings.evening) {
     return {
       windows: [...this.openings].sort((a, b) => Math.hypot(a.x - here.x, a.z - here.z) - Math.hypot(b.x - here.x, b.z - here.z)),
-      lamps: this.lamps(evening),
-      sky: evening ? new THREE.Color(0.35, 0.33, 0.5) : new THREE.Color(12.6, 13.2, 14),
+      lamps: [], // each is a layer of its own
+      sky: evening ? new THREE.Color(1.25, 0.95, 1.0) : new THREE.Color(12.6, 13.2, 14),
       sun: evening ? new THREE.Color(0, 0, 0) : new THREE.Color(0xffe3bd).multiplyScalar(5.5),
       sunDir: this.walkSun,
       bounce: evening ? new THREE.Color(0.12, 0.09, 0.07) : new THREE.Color(0.8, 0.76, 0.7),
@@ -285,83 +287,86 @@ export class Walkthrough3D {
     return ok;
   }
 
-  /** Works through the light in quiet moments, a small slice per frame. */
   traceStep(now) {
     const t = this.tracer;
-    const ahead = !this.roomsStale; // this light is done; the other time of day comes next, to have it ready
-    if (!t.usable || (ahead && !this.spare) || !this.rooms.length || this.baking) return;
-    if (now - this.lastMove < (this.store.state.cameraMode3D === 'walk' ? 260 : 700)) return;
+    if (!t.usable || !this.roomsStale || !this.rooms.length || this.baking) return;
+    if (now - this.lastMove < (this.store.state.cameraMode3D === 'walk' ? 200 : 600)) return;
     if (!t.trace) { t.setup(); return; }
     if (t.stale) {
       t.stale = false;
       this.traceSet = this.collect();
-      t.dropBake();
       this.hider.geometry.dispose();
-      if (this.traceSet) this.hider.geometry = t.shell;
+      if (this.traceSet) { this.hider.geometry = t.shell; t.open(this.rooms, this.bounds.maxWallH); this.relamp(true); } else this.roomsStale = false;
       this.hiderOff = !this.traceSet;
-      if (!this.traceSet) this.roomsStale = this.spare = false;
       return; // building is a frame's work in itself
     }
-    if (!t.bake) {
-      const evening = Boolean(this.store.state.settings.evening) !== ahead;
-      const lights = this.lightsFrom({ x: this.bounds.cx, z: this.bounds.cz }, evening);
-      const key = t.keyFor(lights);
-      const known = t.kept.get(key);
-      if (known) { if (ahead) this.spare = false; else this.showLight(known, true); return; }
-      if (this.askedFor !== key) {
-        this.askedFor = key;
+    const { layout } = t;
+    if (!t.job) {
+      if (this.askedFor !== layout) {
+        this.askedFor = layout;
         this.baking = true;
-        loadLight(key).then((saved) => { if (saved) t.keep(key, t.thaw(saved)); }).catch(() => {}).finally(() => { this.baking = false; });
+        loadLight(layout).then((saved) => {
+          this.baking = false;
+          if (t.layout !== layout || t.stale || !saved?.length) return;
+          for (const l of saved) t.thaw(l);
+          this.relamp(true);
+        });
         return;
       }
       if (!t.ready) return;
-      t.setLights(lights);
-      t.start(this.rooms, this.bounds.maxWallH, ahead);
-      t.key = key;
+      const next = t.next(this.lightLayers());
+      if (next) t.start(next); else this.roomsStale = false;
       return;
     }
     const size = t.slice(now);
     if (!size) return;
-    const news = t.advance(size);
+    const done = t.advance(size);
     t.sent(now);
-    if (!news) return;
-    const { key } = t;
+    if (!done) return;
     this.baking = true;
-    t.develop().then((entry) => {
+    t.develop().then((layer) => {
       this.baking = false;
-      if (!entry) return;
-      if (news.last) {
-        t.dropBake();
-        t.keep(key, entry);
-        t.freeze(entry).then((saved) => saved && saveLight(key, saved)).catch(() => {});
-      }
-      if (ahead) this.spare = false; else this.showLight(entry, news.last);
-    }, () => { this.baking = false; this.roomsStale = this.spare = false; });
+      if (!layer) return;
+      if (layer.clean) t.freeze(layer).then((data) => saveLight(layout, data)).catch(() => {});
+      if (this.recipe().some(([name]) => name === layer.name)) this.relamp(true);
+    }, () => { this.baking = false; this.roomsStale = false; });
   }
 
-  /** Puts traced light in place. */
-  showLight(entry, last) {
-    this.tracer.apply(entry);
-    if (last) { this.roomsStale = false; this.spare = true; }
-    this.lightsReady = true;
-    this.applyDaylight(false);
-    this.reflect();
-    this.dirty = false; // the light changed, not the view, so tracing goes on without a pause
-    this.renderNow(true);
+
+  /** Everything that can give light, traced apart: what is lit now first, so it is ready soonest. */
+  lightLayers() {
+    const evening = Boolean(this.store.state.settings.evening);
+    const from = { x: this.bounds.cx, z: this.bounds.cz };
+    const none = { windows: [], lamps: [], sky: BLACK, sun: BLACK, sunDir: this.walkSun, bounce: BLACK };
+    const base = (e) => ({ name: this.skyName(e), lights: this.lightsFrom(from, e) });
+    const lamps = this.lamps().map((l) => ({ name: l.name, lamp: true, lit: l.on ?? evening, lights: { ...none, lamps: [{ ...l, color: [1, 1, 1] }] } }));
+    return [base(evening), ...lamps.filter((l) => l.lit), base(!evening), ...lamps.filter((l) => !l.lit)];
   }
 
-  /** Only the lamps or the time of day changed. True when that light was traced before and is in place. */
-  relamp() {
+  skyName(evening) { return evening ? 'evening' : `day ${this.walkSun.toArray().map((v) => v.toFixed(3))}`; }
+
+  /** Which layers make up the light right now, each with its tint. */
+  recipe() {
+    const evening = Boolean(this.store.state.settings.evening);
+    return [[this.skyName(evening), [1, 1, 1]], ...this.lamps().filter((l) => l.on ?? evening).map((l) => [l.name, l.color])];
+  }
+
+  /**
+   * Adds up the light for the lamps and time of day as they are; nothing is traced for that.
+   * False when some of it was not traced yet, and then the light in place stays.
+   */
+  relamp(draw = false) {
     const t = this.tracer;
-    t?.dropBake();
-    this.roomsStale = true;
-    this.spare = false;
-    if (!t?.shape || t.stale) return false;
-    const known = t.kept.get(t.keyFor(this.lightsFrom({ x: this.bounds.cx, z: this.bounds.cz })));
-    if (!known) return false;
-    t.apply(known);
-    this.roomsStale = false;
-    this.spare = this.recalled = true;
+    this.roomsStale = true; // looks for layers still to trace, and stops at once if there are none
+    if (!t?.shape || t.stale || !t.mix(this.recipe())) return false;
+    this.lightsReady = true;
+    clearTimeout(this.reflectLater);
+    this.reflectLater = setTimeout(() => this.reflect(), 150);
+    if (draw) {
+      this.applyDaylight(false);
+      this.dirty = false; // the light changed, not the view, so tracing goes on without a pause
+      this.renderNow(true);
+    }
     return true;
   }
 
@@ -395,8 +400,9 @@ export class Walkthrough3D {
     return lights;
   }
 
-  lamps(evening) {
-    const lamps = this.store.state.furniture.filter((f) => LAMPS.has(f.model) && isLit(f, evening));
+  /** Every lamp and ceiling light; `on` is undefined where it follows the time of day. */
+  lamps() {
+    const lamps = this.store.state.furniture.filter((f) => LAMPS.has(f.model));
     const out = lamps.map((f) => {
       const arc = f.model === 'arc-lamp' || f.options?.style === 'arc';
       const dx = arc ? f.width / 2 - 0.16 : 0;
@@ -405,10 +411,12 @@ export class Walkthrough3D {
         y: arc ? f.height * 0.68 : (f.elevation || 0) + f.height * (f.model === 'pendant' ? 0.12 : f.model === 'table-lamp' ? 0.75 : 0.86),
         power: f.model === 'table-lamp' ? 5 : 9,
         color: lampColor(warmthOf(f)),
+        on: f.options?.on,
       };
     });
-    for (const l of this.ceilingLights()) if (l.on ?? evening) out.push({ x: l.x, y: this.bounds.maxWallH - 0.16, z: l.z, power: Math.min(9, 3 + l.room.area * 0.4), color: lampColor(WARMTH.usual) });
-    return out.slice(0, 16);
+    for (const l of this.ceilingLights()) out.push({ on: l.on, x: l.x, y: this.bounds.maxWallH - 0.16, z: l.z, power: Math.min(9, 3 + l.room.area * 0.4), color: lampColor(WARMTH.usual) });
+    for (const l of out) l.name = `lamp ${[l.x, l.y, l.z, l.power].map((v) => v.toFixed(3))}`;
+    return out.slice(0, 24);
   }
 
   /** Photographs the room you are in, so that mirrors and glossy surfaces reflect it. */
@@ -422,9 +430,8 @@ export class Walkthrough3D {
     light.beamOn.value = 0;
     this.around.position.set(room.center.x, 1.5, room.center.y);
     this.around.update(this.renderer, this.scene);
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const shot = pmrem.fromCubemap(this.around.renderTarget.texture);
-    pmrem.dispose();
+    this.pmrem ??= new THREE.PMREMGenerator(this.renderer); // kept, as making one builds its shaders anew
+    const shot = this.pmrem.fromCubemap(this.around.renderTarget.texture);
     this.roomShot?.dispose();
     this.roomShot = shot;
     this.scene.environment = shot.texture;
@@ -901,8 +908,8 @@ export class Walkthrough3D {
     const [was, wasLit] = this.lightFor || [];
     this.lightFor = [JSON.stringify(shape), JSON.stringify(lamps)];
     if (was !== this.lightFor[0]) this.relight();
-    else if (wasLit !== this.lightFor[1]) { this.lightsReady = this.relamp() || this.lightsReady; this.applyDaylight(false); }
-    this.changed();
+    else if (wasLit !== this.lightFor[1]) { this.relamp(); this.applyDaylight(false); }
+    if (was === this.lightFor[0]) this.invalidate(); else this.changed();
   }
 
   refreshColliders() { this.furnitureColliderList = this.store.state.furniture.flatMap(furnitureColliders); }

@@ -51,15 +51,17 @@ const tx = async (mode, fn) => {
   });
 };
 export const loadAutosave = async () => { try { return await tx('readonly', (s) => s.get('project')); } catch { return null; } };
-const LIGHTS = 6; // finished light kept on this device, newest last, a few megabytes each
-export const loadLight = async (key) => { try { return await tx('readonly', (s) => s.get(`light ${key}`)); } catch { return null; } };
-export async function saveLight(key, value) {
-  try {
-    const list = ((await tx('readonly', (s) => s.get('lights'))) || []).filter((k) => k !== key);
-    list.push(key);
-    for (const old of list.splice(0, Math.max(0, list.length - LIGHTS))) await tx('readwrite', (s) => s.delete(`light ${old}`));
-    await tx('readwrite', (s) => s.put(list, 'lights'));
-    await tx('readwrite', (s) => s.put(value, `light ${key}`));
-  } catch { /* no room or no storage: it is traced again next time */ }
+const LAYOUTS = 3; // layouts whose light is kept on this device, newest last
+const lightRange = (layout) => IDBKeyRange.bound(`light|${layout}|`, `light|${layout}|\uffff`);
+export const loadLight = async (layout) => { try { return await tx('readonly', (s) => s.getAll(lightRange(layout))); } catch { return []; } };
+let saving = Promise.resolve();
+export function saveLight(layout, layer) {
+  saving = saving.then(async () => {
+    const list = ((await tx('readonly', (s) => s.get('layouts'))) || []).filter((k) => k !== layout);
+    list.push(layout);
+    for (const old of list.splice(0, Math.max(0, list.length - LAYOUTS))) await tx('readwrite', (s) => s.delete(lightRange(old)));
+    await tx('readwrite', (s) => s.put(list, 'layouts'));
+    await tx('readwrite', (s) => s.put(layer, `light|${layout}|${layer.name}`));
+  }).catch(() => { /* no room or no storage: it is traced again next time */ });
 }
 export const writeAutosave = async (v) => { try { await tx('readwrite', (s) => s.put(v, 'project')); return true; } catch { return false; } };

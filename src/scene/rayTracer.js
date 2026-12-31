@@ -1,5 +1,6 @@
 /**
- * Ray-traced light, worked out once per layout. From every point it follows real rays through the home:
+ * Ray-traced light, worked out once per layout, in layers: daylight, evening sky, and each lamp by itself.
+ * Light adds up, so switching a lamp or changing its warmth only adds the layers anew. From every point it follows real rays through the home:
  * daylight from the window panes, lamps with soft shadows, and light bounced off coloured surfaces.
  *  - Walls, floors and ceilings get a fine map of it, about 2 cm a point, so shadows stay sharp at any
  *    distance and stay put while you walk.
@@ -13,11 +14,13 @@ import { MeshBVH, MeshBVHUniformStruct, FloatVertexAttributeTexture, BVHShaderGL
 import { light, MAX_ROOMS } from './lightShader.js';
 import { isIndoors, pointInPolygon } from '../geometry/rooms.js';
 
-const PROBE_SAMPLES = [40, 192];
-const MAP_SAMPLES = [32, 192];
+// Quick, then clean; a single lamp needs fewer rays than a sky seen through windows
+const SAMPLES = { base: { map: [28, 192], probes: [40, 192] }, lamp: { map: [10, 72], probes: [20, 96] } };
+const SECONDS = { base: 8, lamp: 2.5 }; // most time the clean version of a layer may take
 const MAX_LIGHTS = 16;
-const VERSION = 1; // raise when the tracing changes, so light stored by an older version is not used
-const KEPT = 6;
+const VERSION = 2; // raise when the tracing changes, so light stored by an older version is not used
+const KEPT = 2; // layouts kept at hand, so a door opened and closed again costs nothing
+const NAMES = 26; // most layers a layout may have
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const vec4s = () => Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4());
 
@@ -176,6 +179,24 @@ void main() {
   gl_FragColor = sum.w > 0.0 ? vec4(sum.rgb / sum.w, 1.0) : vec4(c.rgb, 0.0);
 }`;
 
+/** Adds one layer, tinted, to the light in place. */
+const ADD = 'uniform sampler2D source; uniform vec3 tint; varying vec2 vUv; void main() { gl_FragColor = vec4(max(texture2D(source, vUv).rgb, 0.0) * tint, 1.0); }';
+
+/** Packs light into four bytes a point (RGB9E5), which any browser can read back. */
+const PACK = /* glsl */`
+precision highp float;
+uniform sampler2D source;
+varying vec2 vUv;
+void main() {
+  vec3 c = clamp(texture2D(source, vUv).rgb, 0.0, 65408.0);
+  float top = max(c.r, max(c.g, c.b));
+  float e = max(-16.0, floor(log2(max(top, 1e-9)))) + 16.0;
+  if (floor(top / exp2(e - 24.0) + 0.5) >= 512.0) e += 1.0;
+  uvec3 m = uvec3(floor(c / exp2(e - 24.0) + 0.5));
+  uint v = m.r | (m.g << 9u) | (m.b << 18u) | (uint(e) << 27u);
+  gl_FragColor = vec4(uvec4(v, v >> 8u, v >> 16u, v >> 24u) & 255u) / 255.0;
+}`;
+
 export class RayTracer {
   constructor(renderer) {
     this.renderer = renderer;
@@ -184,9 +205,9 @@ export class RayTracer {
     this.spent = this.traced = 0;
     this.stale = true;
     this.ready = false;
-    this.bake = this.map = null;
-    this.kept = new Map(); // finished light by layout, lamps and time of day, most recently used last
-    this.shown = null;
+    this.probes = this.map = this.job = null;
+    this.kept = new Map(); // layout -> its layers by name, most recently used last
+    this.sum = this.volume = null; // the light in place
     this.fine = window.matchMedia('(pointer: fine)').matches;
     this.points = this.fine ? 1.1e6 : 2.6e5; // most points in the light map
   }
@@ -204,10 +225,12 @@ export class RayTracer {
       },
     });
     this.smooth = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: SMOOTH, depthTest: false, depthWrite: false, uniforms: { source: u(null), place: u(null), facing: u(null), hop: u(1), noise: u(0.2) } });
+    this.add = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: ADD, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, uniforms: { source: u(null), tint: u(new THREE.Vector3()) } });
+    this.pack = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: PACK, depthTest: false, depthWrite: false, blending: THREE.NoBlending, uniforms: { source: u(null) } });
     this.quad = new FullScreenQuad(this.trace);
     // Compiled in the background, so the first trace does not freeze the page
     const scene = new THREE.Scene();
-    for (const m of [this.trace, this.smooth]) scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m));
+    for (const m of [this.trace, this.smooth, this.add, this.pack]) scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m));
     this.renderer.compileAsync(scene, new THREE.OrthographicCamera()).then(() => { this.ready = true; }, () => { this.usable = false; });
   }
 
@@ -251,6 +274,7 @@ export class RayTracer {
       for (let i = 0; i < count; i++) idx[k++] = v + (ix ? ix.getX(i) : i);
       v += p.count;
     }
+    this.clearGrid();
     this.shape = digest(pos, col, new Float32Array(rooms.flatMap((r) => [r.bounds.minX, r.bounds.minY, r.bounds.maxX, r.bounds.maxY])));
     this.layCharts(meshes, rooms);
     this.fillSolid(pos, idx);
@@ -394,61 +418,59 @@ export class RayTracer {
   }
 
   /** Readies a grid of points to trace: where each is, and which way it faces. */
-  job(W, H, place, facing) {
+  grid(W, H, place, facing) {
     const data = (a) => { const t = new THREE.DataTexture(a, W, H, THREE.RGBAFormat, THREE.FloatType); t.needsUpdate = true; return t; };
     const target = (type, filter) => new THREE.WebGLRenderTarget(W, H, { type, minFilter: filter, magFilter: filter, depthBuffer: false });
     return { W, H, place: data(place), facing: data(facing), sums: [0, 1].map(() => target(THREE.FloatType, THREE.NearestFilter)), target, n: 0, row: 0, samples: 0 };
   }
 
-  keyFor(lights) {
-    return `${VERSION} ${this.fine ? 'f' : 'c'} ${this.shape} ${JSON.stringify(lights, (k, v) => (typeof v === 'number' ? Math.round(v * 1e3) / 1e3 : v))}`;
-  }
+  get layers() { return this.kept.get(this.layout); }
+  get layout() { return `${VERSION} ${this.fine ? 'f' : 'c'} ${this.shape}`; }
 
-  /** Keeps finished light at hand; the least recently used goes first. */
-  keep(key, entry) {
-    entry.kept = true;
-    this.kept.delete(key);
-    this.kept.set(key, entry);
+  /** Lays the points to trace for a new layout, and lets go of the layouts used longest ago. */
+  open(rooms, height) {
+    this.layProbes(rooms, height);
+    if (this.charts) this.layMap();
+    const { layout } = this;
+    const layers = this.kept.get(layout) || new Map();
+    this.kept.delete(layout);
+    this.kept.set(layout, layers);
     for (const [k, old] of this.kept) {
       if (this.kept.size <= KEPT) break;
-      if (old === this.shown || old === entry) continue;
+      for (const l of old.values()) l.flat?.dispose();
       this.kept.delete(k);
-      this.drop(old);
     }
   }
 
-  drop(entry) { entry.probes.dispose(); entry.flat?.dispose(); }
-
-  /** Starts over: a quick version of all the light first, then the clean one. `ahead` skips the quick one. */
-  start(rooms, height, ahead = false) {
-    this.startBake(rooms, height);
-    if (this.charts) this.startMap();
-    this.stages = (ahead ? [1] : [0, 1]).flatMap((k) => [...(this.map ? [[this.map, MAP_SAMPLES[k]]] : []), [this.bake, PROBE_SAMPLES[k]], ['show', k === 1]]);
-    if (ahead) this.fitTime();
+  /** The next layer worth tracing: the first that is missing, else the first still rough. */
+  next(wanted) {
+    const list = wanted.slice(0, NAMES);
+    return list.find((w) => !this.layers.has(w.name)) || list.find((w) => !this.layers.get(w.name).clean) || null;
   }
 
-  /** Traces a slice. Returns null while busy, or {last} when there is new light to show. */
+  start(layer) {
+    this.setLights(layer.lights);
+    const clean = this.layers.has(layer.name) ? 1 : 0;
+    const kind = layer.lamp ? 'lamp' : 'base';
+    for (const g of [this.map, this.probes]) if (g) g.n = g.row = 0;
+    let samples = SAMPLES[kind].map[clean];
+    if (clean && this.map && this.spent) samples = Math.min(samples, Math.max(SAMPLES[kind].map[0] + 8, Math.round(((this.traced / this.spent) * SECONDS[kind] * 1000) / (this.map.W * this.map.H))));
+    this.job = { name: layer.name, clean: Boolean(clean), stages: [...(this.map ? [[this.map, samples]] : []), [this.probes, SAMPLES[kind].probes[clean]]] };
+  }
+
+  /** Traces a slice of the layer in hand. True once it is done. */
   advance(pixels) {
-    const [job, goal] = this.stages[0];
+    const { stages } = this.job;
+    const [grid, goal] = stages[0];
     const u = this.trace.uniforms;
-    job.samples = goal;
-    u.place.value = job.place;
-    u.facing.value = job.facing;
-    if (this.traceSome(job, pixels)) this.stages.shift();
-    if (this.stages[0][0] !== 'show') return null;
-    const last = this.stages.shift()[1];
-    if (!last) this.fitTime();
-    return { last };
+    grid.samples = goal;
+    u.place.value = grid.place;
+    u.facing.value = grid.facing;
+    if (this.traceSome(grid, pixels)) stages.shift();
+    return !stages.length;
   }
 
-  /** The clean pass gets about 15 seconds, whatever the graphics chip manages in that time. */
-  fitTime() {
-    if (!this.map || !this.spent) return;
-    const reach = Math.round((this.traced / this.spent) * 15000 / (this.map.W * this.map.H));
-    for (const s of this.stages) if (s[0] === this.map) s[1] = Math.min(s[1], Math.max(MAP_SAMPLES[0] + 16, reach));
-  }
-
-  startMap() {
+  layMap() {
     const { list, W, H } = this.charts;
     const place = new Float32Array(W * H * 4);
     const facing = new Float32Array(W * H * 4);
@@ -462,7 +484,7 @@ export class RayTracer {
       place[o] = p.x; place[o + 1] = p.y; place[o + 2] = p.z; place[o + 3] = 1;
       facing[o] = c.n.x; facing[o + 1] = c.n.y; facing[o + 2] = c.n.z;
     }
-    this.map = this.job(W, H, place, facing);
+    this.map = this.grid(W, H, place, facing);
   }
 
   /** The map so far, smoothed. */
@@ -483,11 +505,14 @@ export class RayTracer {
       from = to;
     }
     soft.find((t) => t !== from).dispose();
-    return from;
+    // The layer outlives its render target, whose texture goes with it
+    from.texture.addEventListener('dispose', () => from.dispose());
+    from.texture.image.width = m.W; from.texture.image.height = m.H;
+    return from.texture;
   }
 
   /** Lays probes through the rooms, about 35 cm apart, each looking in six directions. */
-  startBake(rooms, height) {
+  layProbes(rooms, height) {
     const list = [...rooms].sort((a, b) => a.area - b.area).slice(0, MAX_ROOMS).map((r) => {
       const inset = 0.09;
       const low = [r.bounds.minX + inset, inset, r.bounds.minY + inset];
@@ -517,13 +542,12 @@ export class RayTracer {
         facing[i * 4 + 3] = 1;
       }
     }
-    this.dropBake();
-    this.bake = Object.assign(this.job(W, H, place, facing), { list, nx, ny, nz, good });
+    this.probes = Object.assign(this.grid(W, H, place, facing), { list, nx, ny, nz, good });
   }
 
-  dropBake() {
-    for (const job of [this.bake, this.map]) if (job) for (const t of [job.place, job.facing, ...job.sums]) t.dispose();
-    this.bake = this.map = null;
+  clearGrid() {
+    for (const g of [this.probes, this.map]) if (g) for (const t of [g.place, g.facing, ...g.sums]) t.dispose();
+    this.probes = this.map = this.job = null;
   }
 
   /**
@@ -572,15 +596,15 @@ export class RayTracer {
     return job.n >= job.samples;
   }
 
-  /** Turns the light traced so far into what the materials read, or null if the layout changed meanwhile. */
+  /** Finishes the layer in hand and keeps it. Returns it, or null if the layout changed meanwhile. */
   async develop() {
-    const b = this.bake;
+    const b = this.probes;
+    const { job } = this;
     const raw = new Float32Array(b.W * b.H * 4);
     await this.renderer.readRenderTargetPixelsAsync(b.sums[0], 0, 0, b.W, b.H, raw);
-    if (this.bake !== b) return null;
+    if (this.probes !== b || this.job !== job) return null;
     const { nx, ny, nz } = b;
-    const out = new Uint16Array(nx * ny * 6 * nz * 4);
-    const half = THREE.DataUtils.toHalfFloat;
+    const out = new Float32Array(nx * ny * 6 * nz * 4);
     for (const q of b.list) {
       const [cx, cy, cz] = q.cells;
       const count = cx * cy * cz;
@@ -610,61 +634,97 @@ export class RayTracer {
       }
       for (let i = 0; i < count; i++) for (let d = 0; d < 6; d++) {
         const o = at(i, d) * 4;
-        for (let c = 0; c < 3; c++) out[o + c] = half(Math.min(60, value[i * 18 + d * 3 + c]));
-        out[o + 3] = half(1);
+        for (let c = 0; c < 3; c++) out[o + c] = Math.min(60, value[i * 18 + d * 3 + c]);
       }
     }
-    const rooms = b.list.map((q) => ({ low: [...q.low, q.x0], span: [...q.span], cells: [...q.cells] }));
-    return { probes: this.volume(out, nx, ny * 6, nz), rooms, flat: this.smoothMap(), places: this.places };
+    const layer = { name: job.name, clean: job.clean, probes: out, flat: this.smoothMap() };
+    this.layers.get(job.name)?.flat?.dispose();
+    this.layers.set(job.name, layer);
+    this.job = null;
+    return layer;
   }
 
-  volume(data, x, y, z) {
-    const t = new THREE.Data3DTexture(data, x, y, z);
-    t.format = THREE.RGBAFormat;
-    t.type = THREE.HalfFloatType;
-    t.minFilter = t.magFilter = THREE.LinearFilter;
-    t.unpackAlignment = 1;
+  /** Adds up layers, [[name, [r, g, b]]], and hands the light to the materials. False while one is missing. */
+  mix(recipe) {
+    const { layers, probes: b } = this;
+    if (!b || !layers || recipe.some(([name]) => !layers.has(name))) return false;
+    const { nx, ny, nz } = b;
+    const all = new Float32Array(nx * ny * 6 * nz * 4);
+    for (const [name, tint] of recipe) {
+      const { probes } = layers.get(name);
+      for (let i = 0; i < all.length; i += 4) for (let c = 0; c < 3; c++) all[i + c] += probes[i + c] * tint[c];
+    }
+    const was = this.volume?.image;
+    if (!was || was.width !== nx || was.height !== ny * 6 || was.depth !== nz) {
+      this.volume?.dispose();
+      const t = this.volume = new THREE.Data3DTexture(new Uint16Array(all.length), nx, ny * 6, nz);
+      t.format = THREE.RGBAFormat;
+      t.type = THREE.HalfFloatType;
+      t.minFilter = t.magFilter = THREE.LinearFilter;
+      t.unpackAlignment = 1;
+    }
+    const half = THREE.DataUtils.toHalfFloat;
+    const { data } = this.volume.image;
+    for (let i = 0; i < all.length; i++) data[i] = half(all[i]);
+    this.volume.needsUpdate = true;
+    light.roomLight.value = this.volume;
+    light.roomCount.value = b.list.length;
+    b.list.forEach((q, i) => {
+      light.roomLow.value[i].set(...q.low, q.x0);
+      light.roomSpan.value[i].set(...q.span, 0);
+      light.roomCells.value[i].set(...q.cells, 0);
+    });
+    const m = this.map;
+    light.flatOn.value = m ? 1 : 0;
+    if (!m) return true;
+    if (this.sum?.width !== m.W || this.sum?.height !== m.H) { this.sum?.dispose(); this.sum = m.target(THREE.HalfFloatType, THREE.LinearFilter); }
+    const r = this.renderer;
+    const { autoClear } = r;
+    const colour = r.getClearColor(new THREE.Color());
+    const alpha = r.getClearAlpha();
+    r.setClearColor(0, 0);
+    recipe.forEach(([name, tint], i) => {
+      r.autoClear = i === 0;
+      this.add.uniforms.source.value = layers.get(name).flat;
+      this.add.uniforms.tint.value.set(...tint);
+      this.pass(this.add, this.sum);
+    });
+    r.autoClear = autoClear;
+    r.setClearColor(colour, alpha);
+    light.flatLight.value = this.sum.texture;
+    return true;
+  }
+
+  /** Swaps a clean layer's map for a packed one, half the size, and returns the layer as data to store. */
+  async freeze(layer) {
+    const { flat } = layer;
+    const { layout } = this;
+    let map = null;
+    if (flat) {
+      const { width, height } = flat.image;
+      const t = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+      this.pack.uniforms.source.value = flat;
+      this.pass(this.pack, t);
+      const bytes = new Uint8Array(width * height * 4);
+      await this.renderer.readRenderTargetPixelsAsync(t, 0, 0, width, height, bytes);
+      t.dispose();
+      map = { data: new Uint32Array(bytes.buffer), width, height };
+      if (layer.flat === flat && this.kept.get(layout)?.get(layer.name) === layer) { layer.flat = this.unpack(map); flat.dispose(); }
+    }
+    return { name: layer.name, probes: layer.probes, map };
+  }
+
+  unpack({ data, width, height }) {
+    const t = new THREE.DataTexture(data, width, height, THREE.RGBFormat, THREE.UnsignedInt5999Type);
     t.needsUpdate = true;
     return t;
   }
 
-  /** Hands light to the materials. */
-  apply(entry) {
-    if (this.shown && this.shown !== entry && !this.shown.kept) this.drop(this.shown);
-    this.shown = entry;
-    light.roomLight.value = entry.probes;
-    light.roomCount.value = entry.rooms.length;
-    entry.rooms.forEach((q, i) => {
-      light.roomLow.value[i].set(...q.low);
-      light.roomSpan.value[i].set(...q.span, 0);
-      light.roomCells.value[i].set(...q.cells, 0);
-    });
-    const fits = entry.flat && entry.places === this.places;
-    if (fits) light.flatLight.value = entry.flat.texture || entry.flat;
-    light.flatOn.value = fits ? 1 : 0;
-  }
-
-  /** Finished light as plain data, to store on the device. */
-  async freeze({ probes, rooms, flat, places }) {
-    const { data, width, height, depth } = probes.image;
-    let map = null;
-    if (flat) {
-      const raw = new Uint16Array(flat.width * flat.height * 4);
-      await this.renderer.readRenderTargetPixelsAsync(flat, 0, 0, flat.width, flat.height, raw);
-      if (!raw.some((v) => v)) return null; // this browser cannot read it back
-      map = { data: raw, width: flat.width, height: flat.height };
-    }
-    return { probes: { data, width, height, depth }, rooms, map, places };
-  }
-
-  thaw({ probes: p, rooms, map, places }) {
-    let flat = null;
-    if (map) {
-      flat = new THREE.DataTexture(map.data, map.width, map.height, THREE.RGBAFormat, THREE.HalfFloatType);
-      flat.minFilter = flat.magFilter = THREE.LinearFilter;
-      flat.needsUpdate = true;
-    }
-    return { probes: this.volume(p.data, p.width, p.height, p.depth), rooms, flat, places };
+  /** Takes back a layer stored on the device. */
+  thaw({ name, probes, map }) {
+    const size = this.probes.nx * this.probes.ny * 6 * this.probes.nz * 4;
+    if (this.layers.has(name) || probes?.length !== size || Boolean(map) !== Boolean(this.map) || (map && (map.width !== this.map.W || map.height !== this.map.H))) return;
+    this.layers.set(name, { name, clean: true, probes, flat: map && this.unpack(map) });
   }
 
   pass(material, target, y = 0, h = target.height) {

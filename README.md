@@ -1,19 +1,25 @@
 # PlanWalk 3D
 
-A 100% client-side web app (ready for GitHub Pages) that turns uploaded floor plan images into interactive 3D walkthroughs and Blender-ready 3D models.
+A room planner that runs entirely in the browser. Draw or upload a floor plan, furnish it at exact dimensions, look at it in 3D and walk through it.
 
 ## Features
 
-- **Upload Any Floor Plan Image** (PNG, JPG, WebP, SVG) with automatic in-browser wall detection (adjustable darkness threshold, minimum wall length, and 2-point real-world scale calibration).
-- **2D Architectural Blueprint Editor** — Draw walls (`W`) with endpoint & orthogonal snapping, place hinged doors (`D`) with swing arcs, cut window openings (`N`), set spawn direction (`S`), and undo/redo (`Ctrl+Z` / `Ctrl+Y`).
-- **3D First-Person Walkthrough & Dollhouse Orbit** — Walk inside with `WASD` + `Shift` sprint, look around with mouse (Pointer Lock), collide smoothly with walls and closed doors, and press `E` to smoothly open/close doors.
-- **Export for Blender** — Download `.glb` (glTF 2.0 — `File → Import → glTF 2.0` in Blender), `.obj`, or a native Blender Python script (`.py`) that reconstructs the walls, window cutouts, glass, and doors in Blender collections.
+- **3D view**: orbit one room or the whole home. Walls between you and the room are cut away. Drag furniture on the floor; it snaps to walls and shows its width, depth, height and the free space around it. Pieces that overlap, hit a wall or block a door are flagged.
+- **Furniture library**: 51 parametric pieces. Change size, design options, material and colour; the model is rebuilt at exactly the size you type (cm or inches).
+- **Add from any shop**: import the maker's `.glb` (true size is read from the file), or have Claude model a piece from a product link or photo. On claude.ai this happens in the page; on GitHub Pages you copy the request into a Claude chat and paste the answer back.
+- **Floor plan**: draw walls (`W`), doors (`D`) and windows (`N`), or upload a picture and let the app find the walls. Set the scale from one known length (`C`). Rooms are measured between wall faces.
+- **Walk**: first person with `WASD` and mouse, or a joystick on touch screens. `E` opens doors.
+- **Save**: project file, picture, `.glb`, `.obj` (zipped) and a Blender script for the shell. Work is also kept in the browser.
+
+Shortcuts: `R` turns the selected piece, arrow keys nudge it 1 cm (Shift: 10 cm), `Ctrl+D` duplicates, hold `Alt` while dragging to turn snapping off.
 
 ## Local Development
 
 ```bash
 npm install
 npm run dev
+npm test
+npm run build:artifact   # one self-contained page in dist-artifact/ for claude.ai
 ```
 
 ## Deploying to GitHub Pages

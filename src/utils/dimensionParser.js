@@ -1,78 +1,92 @@
 /**
- * Utilities for true-scale furniture:
- *  - Smart dimension parser (inches, cm, mm, feet, meters) from pasted product specs
- *  - Product photo color & texture sampler (ignores white e-commerce backgrounds)
+ * Product dimension text parser and product photo colour/texture sampler.
  */
+import { NUMBER_SRC, parseNumber, unitFactor } from './units.js';
 
-export const FURNITURE_PRESETS = {
-  sofa: { label: 'Sofa', width: 2.1, depth: 0.92, height: 0.82, color: '#7d756d' },
-  sectional: { label: 'L-Sectional Sofa', width: 2.55, depth: 1.65, height: 0.82, color: '#726b64' },
-  bed: { label: 'Queen Bed', width: 1.6, depth: 2.05, height: 1.05, color: '#c9c2b8' },
-  table: { label: 'Dining Table', width: 1.8, depth: 0.9, height: 0.76, color: '#9c7149' },
-  'round-table': { label: 'Round Table', width: 1.2, depth: 1.2, height: 0.76, color: '#a0764e' },
-  desk: { label: 'Desk', width: 1.4, depth: 0.7, height: 0.75, color: '#8f6743' },
-  'coffee-table': { label: 'Coffee Table', width: 1.15, depth: 0.6, height: 0.42, color: '#9a714c' },
-  chair: { label: 'Armchair', width: 0.82, depth: 0.84, height: 0.8, color: '#8c664a' },
-  'tv-stand': { label: 'TV Console', width: 1.65, depth: 0.45, height: 0.55, color: '#5c4636' },
-  bookshelf: { label: 'Bookshelf', width: 0.95, depth: 0.34, height: 1.9, color: '#7d5c3e' },
-  rug: { label: 'Area Rug', width: 2.4, depth: 1.7, height: 0.02, color: '#c4b8a6' },
+const UNIT = `(?:mm|cm|metres?|meters?|m|inches|inch|in|feet|foot|ft|"|')`;
+const LABELS = {
+  width: 'width|wide|w|largeur|larg',
+  depth: 'depth|deep|d|length|long|l|profondeur|prof',
+  height: 'height|high|tall|h|hauteur|haut',
 };
 
 /**
- * Parses pasted dimension text like:
- *   84" W x 36" D x 32" H
- *   210 x 95 x 82 cm
- *   W 160cm D 205cm H 105cm
- *   1.8m x 0.9m x 0.76m
- * Returns { width, depth, height } in meters (or null if unparseable).
+ * Reads pasted dimensions into metres: {width, depth, height}, height may be null.
+ * Handles label-before ("W 160 x D 205 cm"), label-after (`84"W x 36"D x 32"H`), any label order,
+ * fractions (35 1/2"), feet and inches (6' 3") and unlabelled W x D x H.
  */
 export function parseDimensionsText(raw) {
   if (!raw || typeof raw !== 'string') return null;
-  const text = raw.trim().toLowerCase();
+  const text = raw
+    .toLowerCase()
+    .replace(/[’′]/g, "'").replace(/[”″]|''/g, '"')
+    .replace(/½/g, ' 1/2').replace(/¼/g, ' 1/4').replace(/¾/g, ' 3/4')
+    .replace(/×|\*/g, ' x ')
+    .trim();
   if (!text) return null;
 
-  // Detect unit
-  let factor = null;
-  if (/\bmm\b/.test(text)) factor = 0.001;
-  else if (/\bcm\b/.test(text)) factor = 0.01;
-  else if (/"|\bin\b|\binch|\binches\b/.test(text)) factor = 0.0254;
-  else if (/'|\bft\b|\bfeet\b|\bfoot\b/.test(text)) factor = 0.3048;
-  else if (/\bm\b|\bmeter|\bmetre/.test(text)) factor = 1;
-
-  // Try labeled values first (e.g., W: 84, D: 36, H: 32)
-  const wMatch = text.match(/(?:w|width)[\s:=]*(\d+(?:\.\d+)?)/);
-  const dMatch = text.match(/(?:d|depth|l|length)[\s:=]*(\d+(?:\.\d+)?)/);
-  const hMatch = text.match(/(?:h|height)[\s:=]*(\d+(?:\.\d+)?)/);
-
-  let wVal = wMatch ? parseFloat(wMatch[1]) : null;
-  let dVal = dMatch ? parseFloat(dMatch[1]) : null;
-  let hVal = hMatch ? parseFloat(hMatch[1]) : null;
-
-  if (wVal === null || dVal === null) {
-    // Fallback: extract up to 3 plain numbers in order W x D x H
-    const nums = (text.match(/\d+(?:\.\d+)?/g) || []).map(Number).filter((n) => n > 0);
-    if (nums.length < 2) return null;
-    wVal = nums[0];
-    dVal = nums[1];
-    hVal = nums[2] ?? null;
+  // Every "number unit" token; feet followed by inches become one value.
+  const tokens = [];
+  const re = new RegExp(`(${NUMBER_SRC})\\s*(${UNIT})?(?![a-z]*\\d*[a-z]{4})`, 'g');
+  let m;
+  while ((m = re.exec(text))) {
+    let unit = m[2] || null;
+    // "84 w" must not read w as a unit, and "10 metal" is not metres
+    if (unit && /[a-z]$/.test(unit) && /^[a-z]/.test(text.slice(m.index + m[0].length)) ) {
+      const after = text.slice(m.index + m[0].length);
+      if (!/^(w|d|h|l)\b/.test(after)) unit = null;
+    }
+    tokens.push({ v: parseNumber(m[1]), unit, at: m.index, end: m.index + m[0].length });
   }
-
-  // Heuristic unit detection if user omitted units
-  if (factor === null) {
-    const maxVal = Math.max(wVal || 0, dVal || 0, hVal || 0);
-    if (maxVal > 350) factor = 0.001; // mm
-    else if (maxVal > 12) factor = 0.01; // cm (or inches; cm is safest default when ambiguous)
-    else factor = 1; // meters
+  const values = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (!Number.isFinite(t.v) || t.v <= 0) continue;
+    const next = tokens[i + 1];
+    const isFeet = t.unit && unitFactor(t.unit) === 0.3048;
+    if (isFeet && next && /^\s*$/.test(text.slice(t.end, next.at)) && (!next.unit || unitFactor(next.unit) === 0.0254)) {
+      values.push({ m: t.v * 0.3048 + next.v * 0.0254, at: t.at, end: next.end });
+      i++;
+    } else {
+      values.push({ v: t.v, f: t.unit ? unitFactor(t.unit) : null, at: t.at, end: t.end });
+    }
   }
+  if (values.length === 0) return null;
 
-  const clampM = (v, fallback) =>
-    v !== null && Number.isFinite(v) ? Math.max(0.02, Math.min(12, Math.round(v * factor * 1000) / 1000)) : fallback;
+  // A unit stated once applies to the rest; without any unit, guess from magnitude.
+  let common = [...values].reverse().find((x) => x.f)?.f ?? null;
+  if (common === null) {
+    const max = Math.max(...values.map((x) => x.v || 0));
+    common = max > 350 ? 0.001 : max > 12 ? 0.01 : 1;
+  }
+  for (const x of values) if (x.m === undefined) x.m = x.v * (x.f ?? common);
 
-  return {
-    width: clampM(wVal, 1.0),
-    depth: clampM(dVal, 0.8),
-    height: hVal !== null ? clampM(hVal, 0.75) : null,
+  const out = { width: null, depth: null, height: null };
+  const used = new Set();
+  const labelAt = (str, end) => {
+    for (const [k, src] of Object.entries(LABELS)) {
+      if (new RegExp(end ? `(?:^|[^a-z])(?:${src})\\.?[\\s:=(]*$` : `^[\\s.)]*(?:${src})(?![a-z])`).test(str)) return k;
+    }
+    return null;
   };
+  const before = values.map((x, i) => labelAt(text.slice(i ? values[i - 1].end : 0, x.at), true));
+  const after = values.map((x, i) => labelAt(text.slice(x.end, values[i + 1]?.at ?? text.length), false));
+  // Whichever side labels the first number is the convention for the whole string.
+  const labels = before[0] ? before : after.some(Boolean) ? after : before;
+  values.forEach((x, i) => {
+    const k = labels[i];
+    if (k && out[k] === null) { out[k] = x.m; used.add(i); }
+  });
+  if (/\b(?:diameter|diam|dia)\b|ø/.test(text) && out.width === null) {
+    const i = values.findIndex((_, j) => !used.has(j));
+    if (i >= 0) { out.width = out.depth = values[i].m; used.add(i); }
+  }
+  const rest = values.filter((_, i) => !used.has(i));
+  for (const k of ['width', 'depth', 'height']) if (out[k] === null && rest.length) out[k] = rest.shift().m;
+  if (out.width === null || out.depth === null) return null;
+
+  const clamp = (v) => (v === null ? null : Math.max(0.005, Math.min(15, Math.round(v * 10000) / 10000)));
+  return { width: clamp(out.width), depth: clamp(out.depth), height: clamp(out.height) };
 }
 
 /**

@@ -1,13 +1,30 @@
 /**
- * 3D Walkthrough & Dollhouse Orbit Viewer (Three.js).
- * - First-Person Walkthrough: Pointer Lock mouse look, WASD movement, Shift sprint,
- *   wall & closed-door collision sliding, and pressing E to open/close doors.
- * - Orbit / Dollhouse Mode: OrbitControls inspecting the full 3D model from above.
+ * 3D view of the home (Three.js).
+ * - Design: orbit around one room or the whole home. Walls between you and the room are cut away, and
+ *   furniture is selected, dragged, snapped to walls and measured in place.
+ * - Walk: first-person with collisions and doors that open.
  */
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildHouse3D } from './houseBuilder.js';
+import { buildFurniture, placeFurniture, furnitureColliders } from './furnitureBuilder.js';
+import { setLampLevel } from './materials.js';
+import { pointInPolygon, roomAt, roomNames } from '../geometry/rooms.js';
+import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
+import { fmt, fmtDims } from '../utils/units.js';
+
+const STUB = 0.1;
+const LAMPS = new Set(['floor-lamp', 'arc-lamp', 'table-lamp', 'pendant']);
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** Where a piece belongs: standing on the floor, on top of something, on a wall or from the ceiling. */
+export const mountOf = (item) => (item.model === 'tv' ? (item.options?.mount === 'wall' ? 'wall' : 'small') : ['wall', 'small', 'ceiling'].includes(item.category) ? item.category : 'floor');
 
 export class Walkthrough3D {
   constructor(container, store, callbacks = {}) {
@@ -15,103 +32,151 @@ export class Walkthrough3D {
     this.store = store;
     this.onPointerLockChange = callbacks.onPointerLockChange || (() => {});
     this.onDoorPrompt = callbacks.onDoorPrompt || (() => {});
+    this.onRooms = callbacks.onRooms || (() => {});
+    this.onAnchor = callbacks.onAnchor || (() => {});
+    this.onModelError = callbacks.onModelError || (() => {});
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xdce8f2);
-    this.scene.fog = new THREE.Fog(0xdce8f2, 28, 95);
-
-    this.camera = new THREE.PerspectiveCamera(68, 1, 0.06, 160);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.05, 200);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
-
+    // Neutral keeps material colours true to the picked swatch
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.container.appendChild(this.renderer.domElement);
+    this.renderer.domElement.setAttribute('aria-label', '3D view of the room');
+    this.overlay = document.createElementNS(SVG, 'svg');
+    this.overlay.setAttribute('class', 'dims-overlay');
+    this.container.appendChild(this.overlay);
 
-    // Orbit controls for Dollhouse / Inspect mode
     this.orbit = new OrbitControls(this.camera, this.renderer.domElement);
     this.orbit.enableDamping = true;
-    this.orbit.dampingFactor = 0.08;
-    this.orbit.maxPolarAngle = Math.PI / 2 - 0.04;
+    this.orbit.dampingFactor = 0.1;
+    this.orbit.maxPolarAngle = Math.PI / 2 - 0.03;
+    this.orbit.minDistance = 1;
+    this.orbit.maxDistance = 60;
     this.orbit.enabled = false;
+    this.orbit.addEventListener('change', () => this.invalidate());
 
     // First-person state
     this.isLocked = false;
     this.yaw = 0;
     this.pitch = 0;
     this.eyeHeight = 1.65;
-    this.playerRadius = 0.28;
+    this.playerRadius = 0.24;
     this.keys = new Set();
-    this.joystickInput = { x: 0, y: 0 }; // x: right [-1..1], y: forward [-1..1]
-    this.velocity = new THREE.Vector3();
+    this.joystickInput = { x: 0, y: 0 };
     this.raycaster = new THREE.Raycaster();
     this.raycaster.far = 2.8;
     this.focusedDoor = null;
-
-    // Mobile touch-look & tap-to-interact state
     this.lookTouchId = null;
     this.lookTouchLast = { x: 0, y: 0 };
     this.lookTouchStart = { x: 0, y: 0, time: 0 };
     this.lookTouchMoved = 0;
 
-    // House assembly references
     this.houseRoot = null;
     this.ceilingGroup = null;
-    this.colliders = [];
+    this.wallColliders = [];
+    this.furnitureColliderList = [];
     this.doorControllers = [];
-    this.interiorLights = [];
-    this.bounds = { cx: 0, cz: 0, maxWallH: 2.8 };
+    this.cutPieces = [];
+    this.furnitureObjects = new Map(); // id -> { obj, key }
+    this.rooms = [];
+    this.lights = [];
+    this.bounds = { cx: 0, cz: 0, minX: -4, maxX: 4, minZ: -4, maxZ: 4, maxWallH: 2.8 };
+    this.wallMode = 'auto'; // 'auto' | 'low' | 'full'
+    this.showDims = true;
+    this.fine = window.matchMedia('(pointer: fine)').matches;
 
     this.clock = new THREE.Clock();
     this.running = false;
+    this.dirty = true;
     this.audioCtx = null;
 
     this.setupEnvironment();
+    this.setupPost();
     this.bindEvents();
     this.resize();
   }
 
+  invalidate() { this.dirty = true; }
+
+  get focus() { return this.rooms.find((r) => r.id === this.store.state.focusRoom) || null; }
+
   setupEnvironment() {
-    // Daylight hemisphere + sun directional light
-    const hemi = new THREE.HemisphereLight(0xf5f9ff, 0x8d867a, 0.9);
-    this.scene.add(hemi);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0xcfc4b4, 0.5);
+    this.sun = new THREE.DirectionalLight(0xfff1dc, 2.6);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(this.fine ? 4096 : 2048, this.fine ? 4096 : 2048);
+    this.sun.shadow.bias = -0.0002;
+    this.sun.shadow.normalBias = 0.02;
+    this.sun.shadow.radius = 5;
+    this.scene.add(this.hemi, this.sun, this.sun.target);
+    this.ground = new THREE.Mesh(new THREE.CircleGeometry(120, 48), new THREE.MeshBasicMaterial({ color: 0xf8faf9 }));
+    this.ground.rotation.x = -Math.PI / 2;
+    this.ground.position.y = -0.02;
+    this.scene.add(this.ground);
+    this.applyDaylight();
+  }
 
-    const sun = new THREE.DirectionalLight(0xfff6e5, 1.55);
-    sun.position.set(16, 26, 14);
-    sun.castShadow = true;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
-    sun.shadow.camera.near = 2;
-    sun.shadow.camera.far = 75;
-    const d = 22;
-    sun.shadow.camera.left = -d;
-    sun.shadow.camera.right = d;
-    sun.shadow.camera.top = d;
-    sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0003;
-    sun.shadow.normalBias = 0.03;
-    this.scene.add(sun);
+  applyDaylight() {
+    const evening = this.store.state.settings.evening;
+    const walk = this.store.state.cameraMode3D === 'walk';
+    const rp = this.store.state.roomPhotos;
+    const bright = rp?.enabled ? Math.max(0.8, Math.min(1.25, rp.lightBrightness ?? 1)) : 1;
+    const bg = evening ? 0x59616c : walk ? 0xd5e6f2 : 0xf8faf9;
+    this.scene.background = new THREE.Color(bg);
+    this.ground.material.color.set(evening ? 0x59616c : walk ? 0xb9c2ab : 0xf8faf9);
+    this.scene.environmentIntensity = evening ? 0.12 : 0.42;
+    this.hemi.intensity = evening ? 0.18 : 0.75;
+    this.sun.intensity = evening ? 0.12 : 2.3;
+    this.sun.color.set(evening ? 0x8fa6d8 : 0xfff1dc);
+    this.renderer.toneMappingExposure = bright;
+    setLampLevel(evening);
+    for (const l of this.lights) this.scene.remove(l);
+    this.lights = [];
+    const add = (x, y, z, power, color, dist) => {
+      const l = new THREE.PointLight(color, power, dist, 1.8);
+      l.position.set(x, y, z);
+      this.scene.add(l);
+      this.lights.push(l);
+    };
+    if (evening) {
+      const lamps = this.store.state.furniture.filter((f) => LAMPS.has(f.model)).slice(0, 7);
+      for (const f of lamps) {
+        const y = (f.elevation || 0) + f.height * (f.model === 'pendant' ? 0.12 : f.model === 'table-lamp' ? 0.75 : 0.86);
+        const arc = f.model === 'arc-lamp' || f.options?.style === 'arc';
+        const dx = arc ? f.width / 2 - 0.16 : 0;
+        add(f.x + Math.cos(f.rotation || 0) * dx, arc ? f.height * 0.68 : y, f.y + Math.sin(f.rotation || 0) * dx, f.model === 'table-lamp' ? 3 : 6, 0xffcf96, 9);
+      }
+      if (!lamps.length) for (const r of this.rooms.slice(0, 7)) add(r.center.x, this.bounds.maxWallH - 0.4, r.center.y, 5, 0xffd9a8, 9);
+    } else if (walk && this.store.state.settings.showCeiling) {
+      for (const r of this.rooms.slice(0, 6)) add(r.center.x, this.bounds.maxWallH - 0.35, r.center.y, 2.2 + Math.min(4, r.area * 0.12), 0xfff3e2, 9);
+    }
+    this.invalidate();
+  }
 
-    // Subtle exterior ground plane so windows look out onto an architectural site
-    const groundGeo = new THREE.PlaneGeometry(180, 180);
-    const groundMat = new THREE.MeshStandardMaterial({
-      color: 0xcbd1c4,
-      roughness: 0.96,
-      metalness: 0,
-    });
-    const ground = new THREE.Mesh(groundGeo, groundMat);
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.13;
-    ground.receiveShadow = true;
-    ground.name = 'ExteriorGround';
-    this.scene.add(ground);
+  setupPost() {
+    // Contact shadows ground the furniture; phones skip them to stay smooth
+    if (!this.fine) return;
+    const size = new THREE.Vector2(2, 2);
+    this.composer = new EffectComposer(this.renderer, new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: 4 }));
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.ao = new GTAOPass(this.scene, this.camera, size.x, size.y);
+    this.ao.updateGtaoMaterial({ radius: 0.32, distanceExponent: 1.4, thickness: 1.2, scale: 1.15, samples: 16 });
+    this.ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 1.5, radius: 9, radiusExponent: 1.3, rings: 3, samples: 24 });
+    this.ao.blendIntensity = 0.8;
+    this.composer.addPass(this.ao);
+    this.composer.addPass(new OutputPass());
   }
 
   bindEvents() {
-    this._onResize = () => this.resize();
-    window.addEventListener('resize', this._onResize);
+    new ResizeObserver(() => this.resize()).observe(this.container);
+    this.bindDesignPointer();
 
     document.addEventListener('pointerlockchange', () => {
       this.isLocked = document.pointerLockElement === this.renderer.domElement;
@@ -235,223 +300,428 @@ export class Walkthrough3D {
     }
   }
 
-  bindOrbitSelection() {
-    const dom = this.renderer.domElement;
-    let downPt = null;
 
-    dom.addEventListener('pointerdown', (e) => {
-      if (this.store.state.mode !== '3d' || this.store.state.cameraMode3D !== 'orbit') return;
-      downPt = { x: e.clientX, y: e.clientY, time: performance.now(), id: e.pointerId };
+  // ------------------------------------------------------------------ design mode: pick, drag, measure
+
+  ray(e, far = Infinity) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), this.camera);
+    ray.far = far;
+    return ray;
+  }
+
+  pick(e) {
+    if (!this.houseRoot) return null;
+    const visible = (o) => { for (let c = o; c; c = c.parent) if (!c.visible) return false; return true; };
+    for (const hit of this.ray(e).intersectObject(this.houseRoot, true)) {
+      if (!visible(hit.object)) continue;
+      for (let c = hit.object; c && c !== this.houseRoot; c = c.parent) if (c.userData.entity) return { entity: c.userData.entity, point: hit.point, object: c };
+    }
+    return null;
+  }
+
+  bindDesignPointer() {
+    const dom = this.renderer.domElement;
+    let down = null;
+    const active = () => this.store.state.mode === '3d' && this.store.state.cameraMode3D === 'orbit';
+
+    // Capture phase, so a drag that starts on furniture never reaches the orbit controls
+    this.container.addEventListener('pointerdown', (e) => {
+      if (!active() || e.target !== dom || e.button !== 0) return;
+      if (down) { down = null; this.drag = null; this.orbit.enabled = true; return; }
+      const hit = this.pick(e);
+      down = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), hit, moved: false };
+      // On touch, a first tap selects; only an already selected piece drags, so swiping still orbits
+      const f = hit?.entity.type === 'furniture' && this.store.getFurniture(hit.entity.id);
+      const sel = this.store.state.selected;
+      if (f && (e.pointerType !== 'touch' || (sel?.type === 'furniture' && sel.id === f.id))) {
+        this.orbit.enabled = false;
+        const mount = mountOf(f);
+        this.drag = {
+          item: f, mount, started: false, dx: f.x - hit.point.x, dz: f.y - hit.point.z, dy: (f.elevation || 0) - hit.point.y,
+          plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -hit.point.y),
+        };
+        dom.setPointerCapture(e.pointerId);
+      }
+    }, true);
+
+    dom.addEventListener('pointermove', (e) => {
+      if (!active()) return;
+      if (!down) {
+        if (e.pointerType === 'mouse' && e.buttons === 0) {
+          const h = this.pick(e);
+          dom.style.cursor = h?.entity.type === 'furniture' ? 'grab' : '';
+        }
+        return;
+      }
+      if (e.pointerId !== down.id) return;
+      if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) down.moved = true;
+      if (this.drag && down.moved) {
+        if (!this.drag.started) {
+          this.drag.started = true;
+          this.store.pushHistory();
+          this.select({ type: 'furniture', id: this.drag.item.id });
+          dom.style.cursor = 'grabbing';
+        }
+        this.dragTo(e);
+      }
     });
 
-    dom.addEventListener('pointerup', (e) => {
-      if (!downPt || e.pointerId !== downPt.id) return;
-      const dist = Math.hypot(e.clientX - downPt.x, e.clientY - downPt.y);
-      const elapsed = performance.now() - downPt.time;
-      downPt = null;
-      if (this.store.state.mode !== '3d' || this.store.state.cameraMode3D !== 'orbit') return;
-      if (dist < 10 && elapsed < 380) {
-        this.handleOrbitTap(e.clientX, e.clientY);
-      }
+    const up = (e) => {
+      if (!down || e.pointerId !== down.id) return;
+      const d = down;
+      down = null;
+      const dragged = this.drag?.started;
+      this.drag = null;
+      dom.style.cursor = '';
+      if (active()) this.orbit.enabled = true;
+      if (dragged) { this.refreshColliders(); this.applyDaylight(); this.store.emit('geometry'); return; }
+      if (e.type === 'pointerup' && active() && !d.moved && performance.now() - d.t < 500) this.select(d.hit ? { ...d.hit.entity } : null);
+    };
+    dom.addEventListener('pointerup', up);
+    dom.addEventListener('pointercancel', up);
+    dom.addEventListener('dblclick', (e) => {
+      const h = active() && this.pick(e);
+      const room = h && roomAt(this.rooms, h.point.x, h.point.z);
+      if (room) this.setFocusRoom(this.focus?.id === room.id ? null : room.id);
     });
   }
 
-  handleOrbitTap(clientX, clientY) {
-    if (!this.houseRoot) return;
-    const rect = this.renderer.domElement.getBoundingClientRect();
-    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
-
-    const ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
-    const hits = ray.intersectObjects(this.houseRoot.children, true);
-
-    let foundEntity = null;
-    for (const hit of hits) {
-      let cur = hit.object;
-      while (cur && cur !== this.houseRoot) {
-        if (cur.userData && cur.userData.entity) {
-          foundEntity = cur.userData.entity;
-          break;
-        }
-        cur = cur.parent;
-      }
-      if (foundEntity) break;
-    }
-
-    this.store.state.selected = foundEntity ? { ...foundEntity } : null;
-    this.updateSelectionHighlight();
+  select(entity) {
+    this.store.state.selected = entity;
+    this.invalidate();
     this.store.emit('selection');
   }
 
-  updateSelectionHighlight() {
-    if (this.selectionHelper) {
-      this.scene.remove(this.selectionHelper);
-      this.selectionHelper.geometry.dispose();
-      this.selectionHelper.material.dispose();
-      this.selectionHelper = null;
-    }
-
-    const sel = this.store.state.selected;
-    if (!sel || !this.houseRoot || this.store.state.cameraMode3D !== 'orbit') return;
-
-    const box = new THREE.Box3();
-    let found = false;
-    this.houseRoot.traverse((obj) => {
-      if (obj.userData && obj.userData.entity) {
-        if (obj.userData.entity.type === sel.type && obj.userData.entity.id === sel.id) {
-          box.expandByObject(obj);
-          found = true;
-        }
+  dragTo(e) {
+    const { item, mount, plane, dx, dz, dy } = this.drag;
+    const ray = this.ray(e);
+    const { state } = this.store;
+    if (mount === 'wall') {
+      const hit = ray.intersectObjects(this.cutPieces.filter((p) => p.obj.isMesh && p.obj.name === 'Wall' && p.height > 1).map((p) => p.obj), false)[0];
+      if (!hit) return;
+      Object.assign(item, this.againstWall(item, hit.point.x, hit.point.z, hit.object.userData.cut.wallId));
+      const maxH = this.bounds.maxWallH - item.height;
+      item.elevation = Math.max(0, Math.min(Math.max(0, maxH), Math.round((hit.point.y + dy) * 100) / 100));
+    } else {
+      let p = ray.ray.intersectPlane(plane, new THREE.Vector3());
+      if (mount === 'small') {
+        const others = [...this.furnitureObjects].filter(([id, f]) => id !== item.id && f.obj.visible).map(([, f]) => f.obj);
+        const hit = ray.intersectObjects([...others, ...this.houseRoot.getObjectByName('Floor').children], true).find((h) => h.face && h.face.normal.y > 0.8);
+        if (!hit) return;
+        p = hit.point;
+        item.elevation = this.surfaceBelow(item, p.x, p.z);
+        item.x = p.x; item.y = p.z;
+      } else {
+        if (!p || Math.hypot(p.x - this.bounds.cx, p.z - this.bounds.cz) > 40) return;
+        const pos = { ...item, x: p.x + dx, y: p.z + dz };
+        const s = e.altKey || isFlat(item) || mount === 'ceiling' ? pos : snapItem(pos, state);
+        item.x = Math.round(s.x * 1000) / 1000;
+        item.y = Math.round(s.y * 1000) / 1000;
       }
-    });
-
-    if (found && !box.isEmpty()) {
-      box.expandByScalar(0.03);
-      this.selectionHelper = new THREE.Box3Helper(box, new THREE.Color(0xc85a32));
-      this.scene.add(this.selectionHelper);
     }
+    const f = this.furnitureObjects.get(item.id);
+    if (f) placeFurniture(f.obj, item);
+    this.invalidate();
+    this.store.emit('move');
   }
 
-  resize() {
-    const rect = this.container.getBoundingClientRect();
-    const w = Math.max(1, rect.width);
-    const h = Math.max(1, rect.height);
-    const aspect = w / h;
-    this.camera.aspect = aspect;
-    // Widen vertical FOV on portrait screens so horizontal view feels natural (~55 deg) instead of zoomed-in
-    if (aspect < 0.85) {
-      const targetHFovRad = THREE.MathUtils.degToRad(58);
-      const vFovRad = 2 * Math.atan(Math.tan(targetHFovRad / 2) / Math.max(0.42, aspect));
-      this.camera.fov = Math.min(92, Math.max(68, THREE.MathUtils.radToDeg(vFovRad)));
-    } else {
-      this.camera.fov = 68;
+  /** Top of whatever stands under a point (0 for the floor). */
+  surfaceBelow(item, x, z) {
+    let top = 0;
+    for (const o of this.store.state.furniture) {
+      if (o.id === item.id || isFlat(o) || ['wall', 'ceiling', 'small'].includes(mountOf(o)) || o.height > 1.3) continue;
+      if (pointInPolygon(x, z, corners(o))) top = Math.max(top, (o.elevation || 0) + o.height);
     }
-    this.camera.updateProjectionMatrix();
+    return top;
+  }
+
+  /** Position and rotation that hang an item on a wall face, facing the room under (x, z). */
+  againstWall(item, x, z, wallId) {
+    let best = null;
+    for (const r of this.focus ? [this.focus] : this.rooms) for (const s of r.edges) {
+      if (wallId && s.wallId !== wallId) continue;
+      const w = this.store.getWall(s.wallId);
+      if (!w) continue;
+      const half = (w.thickness || 0.18) / 2;
+      const off = (x - s.mx) * s.nx + (z - s.my) * s.ny;
+      const along = (x - s.mx) * -s.ny + (z - s.my) * s.nx;
+      const d = Math.abs(off + half) + Math.max(0, Math.abs(along) - (s.u1 - s.u0) / 2) * 3;
+      if (!best || d < best.d) best = { d, s, half, along };
+    }
+    if (!best) return {};
+    const { s, half } = best;
+    const lim = Math.max(0, (s.u1 - s.u0) / 2 - item.width / 2 - 0.05);
+    const a = Math.max(-lim, Math.min(lim, best.along));
+    const o = half + item.depth / 2 + 0.001;
+    return { x: s.mx - s.ny * a - s.nx * o, y: s.my + s.nx * a - s.ny * o, rotation: Math.atan2(s.nx, -s.ny) };
+  }
+
+  // ------------------------------------------------------------------ building
+
+  resize() {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
+    this.setFov();
     this.renderer.setSize(w, h);
+    if (this.composer) { this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h); }
+    this.overlay.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    this.invalidate();
+  }
+
+  setFov() {
+    const a = this.camera.aspect;
+    if (this.store.state.cameraMode3D !== 'walk') this.camera.fov = 36;
+    else if (a < 0.85) this.camera.fov = Math.min(92, Math.max(68, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(58) / 2) / Math.max(0.42, a)))));
+    else this.camera.fov = 66;
+    this.camera.updateProjectionMatrix();
   }
 
   rebuildHouse({ preserveOrbit = false } = {}) {
-    if (!this._orbitSelectionBound) {
-      this._orbitSelectionBound = true;
-      this.bindOrbitSelection();
-    }
-
-    // Clean up previous house
+    const doorsOpen = new Map(this.doorControllers.map((d) => [d.id, d.targetOpen]));
     if (this.houseRoot) {
       this.scene.remove(this.houseRoot);
-      this.houseRoot.traverse((obj) => {
-        if (obj.geometry) obj.geometry.dispose();
-      });
+      this.houseRoot.traverse((o) => { if (o.geometry && !o.userData.sharedGeo) o.geometry.dispose(); });
     }
-    for (const light of this.interiorLights) {
-      this.scene.remove(light);
-    }
-    this.interiorLights = [];
-
-    if (this.exteriorBackdrop) {
-      this.scene.remove(this.exteriorBackdrop);
-      this.exteriorBackdrop.geometry.dispose();
-      this.exteriorBackdrop.material.dispose();
-      this.exteriorBackdrop = null;
-    }
-
-    const built = buildHouse3D(this.store.state);
+    const built = buildHouse3D(this.store.state, { furniture: false });
     this.houseRoot = built.root;
     this.ceilingGroup = built.ceilingGroup;
-    this.colliders = built.colliders;
+    this.wallColliders = built.colliders;
     this.doorControllers = built.doorControllers;
+    for (const d of this.doorControllers) if (doorsOpen.get(d.id)) { d.isOpen = true; d.targetOpen = 1; }
     this.bounds = built.bounds;
+    this.rooms = built.rooms;
     this.scene.add(this.houseRoot);
-
-    const rp = this.store.state.roomPhotos;
-    // Tune interior lighting color temperature & brightness from uploaded room photos
-    let lightColor = 0xfff4e0;
-    let lightIntensity = 0.78;
-    if (rp && rp.enabled) {
-      const warmth = rp.lightWarmth ?? 0.05;
-      const r = warmth >= 0 ? 1.0 : Math.max(0.84, 1.0 + warmth * 0.8);
-      const g = 0.96 - Math.abs(warmth) * 0.1;
-      const b = warmth >= 0 ? Math.max(0.76, 0.96 - warmth * 0.85) : 1.0;
-      lightColor = new THREE.Color(r, g, b);
-      lightIntensity = 0.75 * (rp.lightBrightness ?? 1.05);
-      this.renderer.toneMappingExposure = Math.max(0.88, Math.min(1.28, 0.96 * (rp.lightBrightness ?? 1.05)));
-    } else {
-      this.renderer.toneMappingExposure = 1.06;
+    const { state } = this.store;
+    if (state.focusRoom && !this.focus) {
+      // Wall edits change room ids; stay with the room that now covers the old centre
+      const at = String(state.focusRoom).split('@')[1]?.split(',').map(Number);
+      state.focusRoom = (at && roomAt(this.rooms, at[0], at[1])?.id) || null;
     }
 
-    // Add gentle interior fill lights so rooms stay legible even with ceiling on
+    this.cutPieces = [];
+    this.houseRoot.traverse((o) => {
+      const cut = o.userData.cut;
+      if (!cut) return;
+      const sides = [];
+      for (const r of this.rooms) for (const s of r.edges) if (s.wallId === cut.wallId && cut.u >= s.u0 - 0.02 && cut.u <= s.u1 + 0.02) sides.push({ room: r.id, ...s });
+      if (!sides.length) {
+        const p = o.getWorldPosition(new THREE.Vector3());
+        const r = roomAt(this.rooms, p.x, p.z);
+        if (r) sides.push({ room: r.id, inside: true });
+      }
+      this.cutPieces.push({ obj: o, cut, sides, height: this.bounds.maxWallH + 1 });
+    });
+
+    this.furnitureGroup = new THREE.Group();
+    this.furnitureGroup.name = 'Furniture';
+    this.houseRoot.add(this.furnitureGroup);
+    for (const { obj } of this.furnitureObjects.values()) this.furnitureGroup.add(obj);
+    this.syncFurniture();
+
     const { cx, cz, minX, maxX, minZ, maxZ, maxWallH } = this.bounds;
-    const spanX = Math.max(2, maxX - minX);
-    const spanZ = Math.max(2, maxZ - minZ);
-    const lightPositions = [
-      [cx, maxWallH - 0.3, cz],
-      [cx - spanX * 0.28, maxWallH - 0.3, cz - spanZ * 0.25],
-      [cx + spanX * 0.28, maxWallH - 0.3, cz + spanZ * 0.25],
-    ];
-    for (const [lx, ly, lz] of lightPositions) {
-      const pt = new THREE.PointLight(lightColor, lightIntensity, 15, 1.45);
-      pt.position.set(lx, ly, lz);
-      this.scene.add(pt);
-      this.interiorLights.push(pt);
-    }
+    const r = Math.hypot(maxX - minX, maxZ - minZ) / 2 + 1;
+    this.sun.position.set(cx + r * 0.75, r * 1.9 + 4, cz + r * 0.95);
+    this.sun.target.position.set(cx, 0, cz);
+    Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.5, far: r * 4 + 14 });
+    this.sun.shadow.camera.updateProjectionMatrix();
 
-    // Optional real exterior window view panorama surrounding the house
-    if (rp && rp.exteriorViewUrl) {
-      const tex = new THREE.TextureLoader().load(rp.exteriorViewUrl);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.repeat.set(3, 1);
-      const radius = Math.max(26, Math.hypot(spanX, spanZ) * 2.2);
-      const cylGeo = new THREE.CylinderGeometry(radius, radius, 26, 48, 1, true);
-      const cylMat = new THREE.MeshBasicMaterial({
-        map: tex,
-        side: THREE.BackSide,
-        fog: false,
-      });
-      this.exteriorBackdrop = new THREE.Mesh(cylGeo, cylMat);
-      this.exteriorBackdrop.name = 'ExteriorWindowView';
-      this.exteriorBackdrop.position.set(cx, 7.5, cz);
-      this.scene.add(this.exteriorBackdrop);
-    }
-
-    if (preserveOrbit && this.store.state.cameraMode3D === 'orbit') {
-      if (this.ceilingGroup) this.ceilingGroup.visible = false;
-      this.updateSelectionHighlight();
-    } else {
-      this.applyCameraMode(this.store.state.cameraMode3D, true);
-    }
+    this.setExteriorView(cx, cz, r, maxWallH);
+    this.applyDaylight();
+    this.onRooms(this.rooms);
+    if (preserveOrbit && state.cameraMode3D === 'orbit') { this.updateVisibility(); this.updateCutaway(true); } else this.applyCameraMode(state.cameraMode3D, true, false);
+    this.invalidate();
   }
 
-  applyCameraMode(mode, resetPosition = false) {
-    if (mode === 'orbit') {
-      if (document.pointerLockElement === this.renderer.domElement) {
-        document.exitPointerLock();
+  /** Brings furniture meshes in line with the store, rebuilding only pieces whose shape changed. */
+  syncFurniture() {
+    if (!this.furnitureGroup) return;
+    const live = new Set();
+    for (const item of this.store.state.furniture) {
+      live.add(item.id);
+      const key = JSON.stringify([item.model, item.glb, item.specId, item.width, item.depth, item.height, item.options, item.slots, item.textureUrl?.length]);
+      let f = this.furnitureObjects.get(item.id);
+      if (!f || f.key !== key) {
+        if (f) this.furnitureGroup.remove(f.obj);
+        const obj = buildFurniture(item, (err) => { if (err) this.onModelError(item, err); this.invalidate(); });
+        obj.userData.entity = { type: 'furniture', id: item.id };
+        this.furnitureGroup.add(obj);
+        f = { obj, key };
+        this.furnitureObjects.set(item.id, f);
       }
-      this.orbit.enabled = true;
-      // Hide ceiling in Dollhouse Orbit mode so user can see inside
-      if (this.ceilingGroup) this.ceilingGroup.visible = false;
-      const { cx, cz, minX, maxX, minZ, maxZ } = this.bounds;
-      const radius = Math.max(6, Math.hypot(maxX - minX, maxZ - minZ) * 0.85);
-      this.orbit.target.set(cx, 0.8, cz);
-      this.camera.position.set(cx + radius * 0.65, radius * 0.78, cz + radius * 0.65);
-      this.orbit.update();
-      this.onDoorPrompt(null);
-      this.updateSelectionHighlight();
-    } else {
-      this.orbit.enabled = false;
-      if (this.ceilingGroup) {
-        this.ceilingGroup.visible = this.store.state.settings.showCeiling;
+      placeFurniture(f.obj, item);
+    }
+    for (const [id, f] of this.furnitureObjects) if (!live.has(id)) { this.furnitureGroup.remove(f.obj); this.furnitureObjects.delete(id); }
+    this.refreshColliders();
+    this.updateVisibility();
+    this.invalidate();
+  }
+
+  refreshColliders() { this.furnitureColliderList = this.store.state.furniture.flatMap(furnitureColliders); }
+
+  setExteriorView(cx, cz, r) {
+    if (this.exterior) { this.scene.remove(this.exterior); this.exterior.geometry.dispose(); this.exterior.material.dispose(); this.exterior = null; }
+    const url = this.store.state.roomPhotos?.exteriorViewUrl;
+    if (!url) return;
+    const tex = new THREE.TextureLoader().load(url, () => this.invalidate());
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.repeat.set(3, 1);
+    const R = Math.max(26, r * 4);
+    this.exterior = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 26, 48, 1, true), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide }));
+    this.exterior.position.set(cx, 7.5, cz);
+    this.exterior.visible = this.store.state.cameraMode3D === 'walk';
+    this.scene.add(this.exterior);
+  }
+
+  // ------------------------------------------------------------------ camera, cutaway
+
+  setFocusRoom(id) {
+    this.store.state.focusRoom = id;
+    const sel = this.store.state.selected;
+    const item = sel?.type === 'furniture' && this.store.getFurniture(sel.id);
+    if (!item || (this.focus && !pointInPolygon(item.x, item.y, this.focus.outer))) this.store.state.selected = null;
+    this.updateVisibility();
+    this.frame();
+    this.onRooms(this.rooms);
+    this.store.emit('selection');
+  }
+
+  updateVisibility() {
+    if (!this.houseRoot) return;
+    const walk = this.store.state.cameraMode3D === 'walk';
+    const room = walk ? null : this.focus;
+    for (const m of this.houseRoot.getObjectByName('Floor').children) m.visible = !room || m.userData.roomId === room.id;
+    for (const [id, { obj }] of this.furnitureObjects) {
+      const f = this.store.getFurniture(id);
+      obj.visible = !room || (f && pointInPolygon(f.x, f.y, room.outer));
+    }
+    if (this.ceilingGroup) this.ceilingGroup.visible = walk && this.store.state.settings.showCeiling;
+    if (this.exterior) this.exterior.visible = walk;
+    this.invalidate();
+  }
+
+  /** Lowers walls that stand between the camera and the room. Returns true while still moving. */
+  updateCutaway(instant = false) {
+    const walk = this.store.state.cameraMode3D === 'walk';
+    const room = walk ? null : this.focus;
+    const full = this.bounds.maxWallH + 1;
+    const c = this.camera.position;
+    let moving = false;
+    for (const p of this.cutPieces) {
+      const mine = room ? p.sides.filter((s) => s.room === room.id) : p.sides;
+      const shown = !room || mine.length > 0;
+      let target = full;
+      if (!walk && this.wallMode === 'low') target = 1.05;
+      else if (!walk && this.wallMode === 'auto' && mine.length === 1 && !mine[0].inside) {
+        const s = mine[0];
+        if ((c.x - s.mx) * s.nx + (c.z - s.my) * s.ny > 0.05) target = STUB;
       }
-      this.updateSelectionHighlight();
-      if (resetPosition) {
-        this.resetToSpawn();
+      if (instant) p.height = target;
+      else if (Math.abs(p.height - target) > 0.01) { p.height += (target - p.height) * 0.24; moving = true; } else p.height = target;
+      const { y1, y2, opening } = p.cut;
+      if (opening) p.obj.visible = shown && p.height > 2.2;
+      else {
+        const top = Math.min(y2, p.height);
+        p.obj.visible = shown && top - y1 > 0.004;
+        const k = Math.max(0.001, (top - y1) / (y2 - y1));
+        p.obj.scale.y = k;
+        p.obj.position.y = y1 + ((y2 - y1) * k) / 2;
       }
     }
+    // Pictures and wall shelves vanish with the wall they hang on
+    if (!walk) for (const [id, { obj }] of this.furnitureObjects) {
+      const f = this.store.getFurniture(id);
+      if (!f || mountOf(f) !== 'wall' || (room && !pointInPolygon(f.x, f.y, room.outer))) continue;
+      const facing = (c.x - f.x) * -Math.sin(f.rotation || 0) + (c.z - f.y) * Math.cos(f.rotation || 0) > 0;
+      obj.visible = this.wallMode !== 'auto' || facing;
+    }
+    if (moving) this.invalidate();
+    return moving;
+  }
+
+  /** Frames the focused room or the whole home. view: 'corner' | 'top' */
+  frame(view = 'corner', animate = true) {
+    const r = this.focus;
+    const b = r ? { minX: r.bounds.minX, maxX: r.bounds.maxX, minZ: r.bounds.minY, maxZ: r.bounds.maxY } : this.bounds;
+    const w = b.maxX - b.minX;
+    const d = b.maxZ - b.minZ;
+    const target = new THREE.Vector3((b.minX + b.maxX) / 2, view === 'top' ? 0 : 0.75, (b.minZ + b.maxZ) / 2);
+    const v = THREE.MathUtils.degToRad(this.camera.fov / 2);
+    let pos;
+    if (view === 'top') {
+      const dist = Math.max((d / 2 + 0.9) / Math.tan(v), (w / 2 + 0.9) / (Math.tan(v) * this.camera.aspect)) + this.bounds.maxWallH * 0.7;
+      pos = target.clone().add(new THREE.Vector3(0, dist, dist * 0.002));
+    } else {
+      // Step back until every corner of the room fits
+      const dir = new THREE.Vector3(0.62, r ? 0.62 : 0.85, 0.9).normalize();
+      const cam = this.camera.clone();
+      let dist = 3;
+      for (; dist < 55; dist *= 1.05) {
+        cam.position.copy(target).addScaledVector(dir, dist);
+        cam.lookAt(target);
+        cam.updateMatrixWorld();
+        const fits = [[b.minX, b.minZ], [b.maxX, b.minZ], [b.maxX, b.maxZ], [b.minX, b.maxZ]].every(([x, z], i) => [0, i === 2 ? 0 : this.bounds.maxWallH].every((y) => { const q = new THREE.Vector3(x, y, z).project(cam); return Math.abs(q.x) < 0.88 && Math.abs(q.y) < 0.84; }));
+        if (fits) break;
+      }
+      pos = target.clone().addScaledVector(dir, dist);
+    }
+    if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) this.fly = { t: 0, p0: this.camera.position.clone(), t0: this.orbit.target.clone(), p1: pos, t1: target };
+    else { this.fly = null; this.camera.position.copy(pos); this.orbit.target.copy(target); this.orbit.update(); this.updateCutaway(true); }
+    this.invalidate();
+  }
+
+  zoomBy(f) {
+    const v = this.camera.position.clone().sub(this.orbit.target);
+    v.setLength(Math.max(this.orbit.minDistance, Math.min(this.orbit.maxDistance, v.length() / f)));
+    this.camera.position.copy(this.orbit.target).add(v);
+    this.invalidate();
+  }
+
+  applyCameraMode(mode, resetPosition = false, animate = false) {
+    this.setFov();
+    this.updateVisibility();
+    this.applyDaylight();
+    if (mode === 'orbit') {
+      if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
+      this.orbit.enabled = true;
+      this.frame('corner', animate);
+      this.onDoorPrompt(null);
+    } else {
+      this.orbit.enabled = false;
+      this.fly = null;
+      this.updateCutaway(true);
+      const r = this.focus;
+      const { x, y } = this.store.state.spawn;
+      if (r && !pointInPolygon(x, y, r.poly)) this.enterRoom(r);
+      else if (r) this.resetToSpawn();
+      else if (resetPosition || !this.walked) this.resetToSpawn();
+      this.walked = true;
+    }
+    this.invalidate();
+  }
+
+  /** Stand near one end of a room, looking down its length. */
+  enterRoom(r) {
+    const blocked = (x, y) => { const q = this.resolveCollisions(x, y); return Math.hypot(q.x - x, q.z - y) > 0.01 || !pointInPolygon(x, y, r.poly); };
+    const long = r.width >= r.depth;
+    let best = { x: r.center.x, y: r.center.y, s: -1 };
+    for (let x = r.bounds.minX + 0.35; x < r.bounds.maxX; x += 0.2) for (let y = r.bounds.minY + 0.35; y < r.bounds.maxY; y += 0.2) {
+      if (blocked(x, y)) continue;
+      const s = Math.hypot(x - r.center.x, y - r.center.y) + (long ? Math.abs(x - r.center.x) : Math.abs(y - r.center.y)) * 0.5;
+      if (s > best.s) best = { x, y, s };
+    }
+    this.camera.position.set(best.x, this.eyeHeight, best.y);
+    this.yaw = Math.atan2(best.x - r.center.x, best.y - r.center.y);
+    this.pitch = -0.1;
+    this.updateFirstPersonCameraRotation();
   }
 
   resetToSpawn() {
     const { spawn } = this.store.state;
+    this.setFov();
     this.camera.position.set(spawn.x, this.eyeHeight, spawn.y);
     // 2D angle 0 = +X, Three.js yaw 0 = -Z, so convert cleanly:
     this.yaw = -(spawn.angle || 0) - Math.PI / 2;
@@ -492,26 +762,135 @@ export class Walkthrough3D {
   loop() {
     if (!this.running) return;
     requestAnimationFrame(() => this.loop());
-
     const dt = Math.min(this.clock.getDelta(), 0.05);
 
-    // Animate single, double, and sliding closet doors smoothly
     for (const door of this.doorControllers) {
       const diff = door.targetOpen - door.currentOpen;
       if (Math.abs(diff) > 0.002) {
         door.currentOpen += diff * Math.min(1, dt * 8.5);
         door.applyProgress(door.currentOpen);
+        this.dirty = true;
       }
     }
-
     if (this.store.state.cameraMode3D === 'orbit') {
+      if (this.fly) {
+        const f = this.fly;
+        f.t = Math.min(1, f.t + dt / 0.6);
+        const k = 1 - (1 - f.t) ** 3;
+        this.camera.position.lerpVectors(f.p0, f.p1, k);
+        this.orbit.target.lerpVectors(f.t0, f.t1, k);
+        if (f.t >= 1) this.fly = null;
+        this.dirty = true;
+      }
       this.orbit.update();
     } else {
       this.updateFirstPerson(dt);
       this.updateDoorRaycast();
+      this.dirty = true;
+    }
+    if (this.dirty) this.renderNow();
+  }
+
+  renderNow() {
+    this.dirty = false;
+    if (this.store.state.cameraMode3D === 'orbit') this.updateCutaway();
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
+    this.drawOverlay();
+  }
+
+  /** A PNG of the current view, without the measurement overlay. */
+  snapshot() {
+    this.renderNow();
+    return new Promise((res) => this.renderer.domElement.toBlob(res, 'image/png'));
+  }
+
+  // ------------------------------------------------------------------ measurements
+
+  drawOverlay() {
+    const { state } = this.store;
+    const svg = this.overlay;
+    if (state.cameraMode3D !== 'orbit') { svg.replaceChildren(); return; }
+    const W = this.container.clientWidth;
+    const H = this.container.clientHeight;
+    const u = state.settings.units;
+    const out = [];
+    const px = (x, y, z) => {
+      const v = new THREE.Vector3(x, y, z).project(this.camera);
+      return v.z > 1 ? null : [((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H];
+    };
+    const el = (tag, attrs, text) => { const n = document.createElementNS(SVG, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text !== undefined) n.textContent = text; out.push(n); return n; };
+    const placed = [];
+    const label = (x, y, text, cls) => {
+      const w = text.length * 7 + 14;
+      // Skip a label that would sit on one already drawn
+      if (placed.some((q) => Math.abs(q.x - x) < (q.w + w) / 2 && Math.abs(q.y - y) < 20)) return;
+      placed.push({ x, y, w });
+      el('rect', { x: x - w / 2, y: y - 10, width: w, height: 20, rx: 5, class: cls });
+      el('text', { x, y: y + 4.5, class: cls }, text);
+    };
+    const dim = (a, b, text, cls) => {
+      const p = px(...a);
+      const q = px(...b);
+      if (!p || !q) return;
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (l < 10) return;
+      const nx = (-(q[1] - p[1]) / l) * 5;
+      const ny = ((q[0] - p[0]) / l) * 5;
+      el('path', { d: `M${p}L${q}M${p[0] - nx},${p[1] - ny}L${p[0] + nx},${p[1] + ny}M${q[0] - nx},${q[1] - ny}L${q[0] + nx},${q[1] + ny}`, class: cls });
+      label((p[0] + q[0]) / 2, (p[1] + q[1]) / 2, text, cls);
+    };
+
+    const sel = state.selected?.type === 'furniture' && this.store.getFurniture(state.selected.id);
+    const obj = sel && this.furnitureObjects.get(sel.id)?.obj;
+    if (sel && obj?.visible) {
+      const c = corners(sel, 0.01);
+      const e = sel.elevation || 0;
+      const top = e + sel.height;
+      const bad = findConflicts(sel, state).length > 0;
+      const low = c.map((p) => px(p.x, e + 0.004, p.y));
+      const high = c.map((p) => px(p.x, top, p.y));
+      if (low.every(Boolean) && high.every(Boolean)) {
+        const loop = (r) => `M${r.map((p) => p.join(',')).join('L')}Z`;
+        el('path', { d: loop(low), class: bad ? 'ring bad' : 'ring' });
+        el('path', { d: loop(high) + low.map((p, i) => `M${p}L${high[i]}`).join(''), class: bad ? 'cage bad' : 'cage' });
+        const all = [...low, ...high];
+        this.onAnchor({ x: (Math.min(...all.map((p) => p[0])) + Math.max(...all.map((p) => p[0]))) / 2, y: Math.min(...all.map((p) => p[1])) });
+      }
+      if (this.showDims) {
+        const cam = this.camera.position;
+        const dist = (p) => Math.hypot(cam.x - p.x, cam.z - p.y);
+        const g = corners(sel, 0.09);
+        // Measure along the edges that face the camera
+        const front = dist(mid(c[2], c[3])) < dist(mid(c[0], c[1])) ? [g[3], g[2]] : [g[0], g[1]];
+        const side = dist(mid(c[1], c[2])) < dist(mid(c[0], c[3])) ? [g[1], g[2]] : [g[0], g[3]];
+        dim([front[0].x, e, front[0].y], [front[1].x, e, front[1].y], `W ${fmt(sel.width, u)}`, 'size');
+        dim([side[0].x, e, side[0].y], [side[1].x, e, side[1].y], `D ${fmt(sel.depth, u)}`, 'size');
+        const up = [...c].sort((a, b) => px(a.x, 0, a.y)?.[0] - px(b.x, 0, b.y)?.[0])[0];
+        if (sel.height > 0.05) dim([up.x, e, up.y], [up.x, top, up.y], `H ${fmt(sel.height, u)}`, 'size');
+        if (!isFlat(sel)) for (const k of clearances(sel, state)) if (k.dist > 0.015) dim([k.x1, 0.02 + e, k.y1], [k.x2, 0.02 + e, k.y2], fmt(k.dist, u), 'gap');
+      }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    const room = this.focus;
+    if (this.showDims && room && !sel) {
+      const b = room.bounds;
+      const cam = this.camera.position;
+      const z = Math.abs(cam.z - b.maxY) < Math.abs(cam.z - b.minY) ? b.maxY + 0.42 : b.minY - 0.42;
+      const x = Math.abs(cam.x - b.maxX) < Math.abs(cam.x - b.minX) ? b.maxX + 0.42 : b.minX - 0.42;
+      dim([b.minX, 0, z], [b.maxX, 0, z], fmt(room.width, u), 'room');
+      dim([x, 0, b.minY], [x, 0, b.maxY], fmt(room.depth, u), 'room');
+    }
+    if (this.showDims && !room && !sel) {
+      const names = roomNames(this.rooms, state);
+      for (const r of this.rooms) {
+        const p = px(r.center.x, 0.05, r.center.y);
+        if (!p || r.area < 1.2) continue;
+        label(p[0], p[1], names.get(r.id), 'name');
+        el('text', { x: p[0], y: p[1] + 25, class: 'area' }, fmtDims([r.width, r.depth], u));
+      }
+    }
+    svg.replaceChildren(...out);
   }
 
   updateFirstPersonCameraRotation() {
@@ -564,7 +943,7 @@ export class Walkthrough3D {
     const r = this.playerRadius;
 
     // Combine static wall colliders + currently closed doors
-    const activeColliders = [...this.colliders];
+    const activeColliders = [...this.wallColliders, ...this.furnitureColliderList];
     for (const door of this.doorControllers) {
       // Allow walking through once door is at least ~55% open
       if (door.currentOpen < 0.55) {
@@ -685,6 +1064,8 @@ export class Walkthrough3D {
     return this.houseRoot;
   }
 }
+
+const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
 function isTypingTarget(el) {
   return (

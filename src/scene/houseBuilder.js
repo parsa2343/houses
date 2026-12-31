@@ -1,299 +1,91 @@
 /**
- * Procedural 3D House Builder using Three.js.
- * Converts 2D walls, doors, and windows into clean, manifold 3D meshes
- * with true geometric window/door cutouts, glass panes, frames, hinged doors,
- * procedural canvas PBR textures, and 2D collision segments.
+ * Converts 2D walls, doors and windows into 3D: wall pieces with true openings, room-shaped floors and
+ * ceilings, hinged and sliding doors, furniture, and 2D collision segments.
+ * Every wall piece carries userData.cut so the viewer can slice away whatever hides the room.
  */
 
 import * as THREE from 'three';
 import { buildFurnitureGroup } from './furnitureBuilder.js';
+import { floorMaterial, wallMaterial, slotMaterial, imageTexture } from './materials.js';
+import { metricUV } from './partMesh.js';
+import { buildWallGraph, detectRooms, pointInPolygon } from '../geometry/rooms.js';
 
-const textureCache = new Map();
+/** Saved name and finishes for a detected room, matched by the point they were set at. */
+export const roomMeta = (state, room) => (state.roomMeta || []).find((m) => pointInPolygon(m.x, m.y, room.poly)) || null;
 
-function getProceduralTexture(kind) {
-  if (textureCache.has(kind)) return textureCache.get(kind);
-
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-
-  if (kind === 'oak' || kind === 'walnut') {
-    const isWalnut = kind === 'walnut';
-    ctx.fillStyle = isWalnut ? '#6E4B35' : '#C9A478';
-    ctx.fillRect(0, 0, 512, 512);
-    const planks = 8;
-    const ph = 512 / planks;
-    for (let i = 0; i < planks; i++) {
-      const y = i * ph;
-      const shade = (i % 3 - 1) * 8;
-      ctx.fillStyle = isWalnut
-        ? `rgb(${108 + shade}, ${74 + shade}, ${52 + shade})`
-        : `rgb(${198 + shade}, ${161 + shade}, ${117 + shade})`;
-      ctx.fillRect(0, y, 512, ph - 2);
-      // Wood grain streaks
-      ctx.strokeStyle = isWalnut ? 'rgba(40,22,12,0.12)' : 'rgba(115,82,45,0.12)';
-      ctx.lineWidth = 1.5;
-      for (let g = 0; g < 6; g++) {
-        ctx.beginPath();
-        const gy = y + 6 + g * (ph / 7);
-        ctx.moveTo(0, gy);
-        ctx.bezierCurveTo(170, gy + (g % 2 ? 3 : -3), 340, gy + (g % 2 ? -2 : 2), 512, gy);
-        ctx.stroke();
-      }
-      // Plank seam
-      ctx.fillStyle = isWalnut ? 'rgba(30,18,10,0.45)' : 'rgba(100,72,40,0.32)';
-      ctx.fillRect(0, y + ph - 2, 512, 2);
-      // Staggered vertical joint
-      const jx = ((i * 193) % 440) + 36;
-      ctx.fillRect(jx, y, 2, ph);
-    }
-  } else if (kind === 'tile') {
-    ctx.fillStyle = '#D9D6CE';
-    ctx.fillRect(0, 0, 512, 512);
-    const step = 128;
-    for (let y = 0; y < 512; y += step) {
-      for (let x = 0; x < 512; x += step) {
-        const v = 232 + ((x / step + y / step) % 2) * 5;
-        ctx.fillStyle = `rgb(${v},${v - 2},${v - 6})`;
-        ctx.fillRect(x + 2, y + 2, step - 4, step - 4);
-      }
-    }
-  } else if (kind === 'concrete') {
-    ctx.fillStyle = '#B9B7B1';
-    ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 6000; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
-      const a = 0.015 + Math.random() * 0.025;
-      ctx.fillStyle = i % 2 ? `rgba(255,255,255,${a})` : `rgba(40,40,40,${a})`;
-      ctx.fillRect(x, y, 2, 2);
-    }
-  } else if (kind === 'brick') {
-    ctx.fillStyle = '#CFC8BC';
-    ctx.fillRect(0, 0, 512, 512);
-    const bh = 32;
-    const bw = 64;
-    for (let row = 0; row < 512 / bh; row++) {
-      const offset = (row % 2) * (bw / 2);
-      for (let col = -1; col <= 512 / bw; col++) {
-        const tone = ((row * 7 + col * 13) % 16) - 8;
-        ctx.fillStyle = `rgb(${168 + tone}, ${88 + Math.round(tone * 0.5)}, ${66 + Math.round(tone * 0.4)})`;
-        ctx.fillRect(col * bw + offset + 2, row * bh + 2, bw - 4, bh - 4);
-      }
-    }
-  } else {
-    // Smooth architectural matte plaster with ultra-fine organic grain
-    ctx.fillStyle = '#F2EFE9';
-    ctx.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 5000; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
-      const a = 0.01 + Math.random() * 0.02;
-      ctx.fillStyle = i % 2 ? `rgba(255,255,255,${a})` : `rgba(120,112,100,${a})`;
-      ctx.fillRect(x, y, 2, 2);
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  textureCache.set(kind, tex);
-  return tex;
-}
-
-const dataUrlTextureCache = new Map();
-const textureLoader = new THREE.TextureLoader();
-
-function getDataUrlTexture(dataUrl, { wrap = true, repeatX = 1, repeatY = 1 } = {}) {
-  let base = dataUrlTextureCache.get(dataUrl);
-  if (!base) {
-    base = textureLoader.load(dataUrl);
-    base.colorSpace = THREE.SRGBColorSpace;
-    dataUrlTextureCache.set(dataUrl, base);
-  }
-  const tex = base.clone();
-  tex.needsUpdate = true;
-  if (wrap) {
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(repeatX, repeatY);
-  } else {
-    tex.wrapS = THREE.ClampToEdgeWrapping;
-    tex.wrapT = THREE.ClampToEdgeWrapping;
-  }
-  return tex;
-}
-
-function createMaterials(settings, roomPhotos) {
-  const useRoom = Boolean(roomPhotos && roomPhotos.enabled);
-
-  // Wall material (explicit user wallColor overrides roomPhotos/preset)
-  let wallMat;
-  if (settings.wallColor) {
-    const tex = getProceduralTexture('plaster').clone();
-    tex.needsUpdate = true;
-    wallMat = new THREE.MeshStandardMaterial({
-      map: tex,
-      color: new THREE.Color(settings.wallColor),
-      roughness: 0.85,
-      metalness: 0.0,
-    });
-  } else if (useRoom && roomPhotos.useTextures && roomPhotos.wallTextureUrl) {
-    const tex = getDataUrlTexture(roomPhotos.wallTextureUrl, { wrap: true, repeatX: 1.5, repeatY: 1.5 });
-    wallMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.86, metalness: 0.02 });
-  } else if (useRoom && roomPhotos.wallColor) {
-    const tex = getProceduralTexture('plaster').clone();
-    tex.needsUpdate = true;
-    wallMat = new THREE.MeshStandardMaterial({
-      map: tex,
-      color: new THREE.Color(roomPhotos.wallColor),
-      roughness: 0.86,
-      metalness: 0.0,
-    });
-  } else if (settings.wallStyle === 'brick') {
-    const tex = getProceduralTexture('brick').clone();
-    tex.needsUpdate = true;
-    tex.repeat.set(1.2, 1.2);
-    wallMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, metalness: 0.02 });
-  } else if (settings.wallStyle === 'concrete') {
-    const tex = getProceduralTexture('concrete').clone();
-    tex.needsUpdate = true;
-    wallMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.04 });
-  } else if (settings.wallStyle === 'warm-stone') {
-    wallMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.82, metalness: 0.02 });
-  } else {
-    const tex = getProceduralTexture('plaster').clone();
-    tex.needsUpdate = true;
-    wallMat = new THREE.MeshStandardMaterial({ map: tex, color: 0xf6f4ef, roughness: 0.86, metalness: 0.0 });
-  }
-
-  // Floor material (explicit user floorColor overrides roomPhotos/preset)
-  let floorMat;
-  if (settings.floorColor) {
-    const floorTex = getProceduralTexture('concrete').clone();
-    floorTex.needsUpdate = true;
-    floorTex.repeat.set(6, 6);
-    floorMat = new THREE.MeshStandardMaterial({
-      map: floorTex,
-      color: new THREE.Color(settings.floorColor),
-      roughness: settings.floorStyle === 'tile' ? 0.38 : 0.62,
-      metalness: 0.04,
-    });
-  } else if (useRoom && roomPhotos.useTextures && roomPhotos.floorTextureUrl) {
-    const floorTex = getDataUrlTexture(roomPhotos.floorTextureUrl, { wrap: true, repeatX: 5, repeatY: 5 });
-    floorMat = new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: roomPhotos.floorRoughness ?? 0.62,
-      metalness: 0.04,
-    });
-  } else if (useRoom && roomPhotos.floorColor) {
-    const floorTex = getProceduralTexture(settings.floorStyle || 'oak').clone();
-    floorTex.needsUpdate = true;
-    floorTex.repeat.set(6, 6);
-    floorMat = new THREE.MeshStandardMaterial({
-      map: floorTex,
-      color: new THREE.Color(roomPhotos.floorColor),
-      roughness: roomPhotos.floorRoughness ?? 0.62,
-      metalness: 0.04,
-    });
-  } else {
-    const floorTex = getProceduralTexture(settings.floorStyle || 'oak').clone();
-    floorTex.needsUpdate = true;
-    floorTex.repeat.set(6, 6);
-    floorMat = new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: settings.floorStyle === 'tile' ? 0.38 : 0.65,
-      metalness: 0.04,
-    });
-  }
-
-  const ceilingMat = new THREE.MeshStandardMaterial({
-    color: useRoom && roomPhotos.ceilingColor ? new THREE.Color(roomPhotos.ceilingColor) : 0xfaf9f6,
-    roughness: 0.92,
-    side: THREE.DoubleSide,
-  });
-
-  const frameMat = new THREE.MeshStandardMaterial({
-    color: 0x2c3036,
-    roughness: 0.45,
-    metalness: 0.15,
-  });
-
-  const doorFrameMat = new THREE.MeshStandardMaterial({
-    color: 0xf0ede6,
-    roughness: 0.6,
-  });
-
-  const doorLeafMat = new THREE.MeshStandardMaterial({
-    color: 0x8f6240,
-    roughness: 0.55,
-    metalness: 0.04,
-  });
-
-  const handleMat = new THREE.MeshStandardMaterial({
-    color: 0xd4af37,
-    roughness: 0.25,
-    metalness: 0.85,
-  });
-
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xd8eef8,
-    transparent: true,
-    opacity: 0.34,
-    roughness: 0.08,
-    metalness: 0.1,
-    reflectivity: 0.9,
-    depthWrite: false,
-  });
-
-  const baseboardMat = new THREE.MeshStandardMaterial({
-    color: 0xe8e5de,
-    roughness: 0.65,
-  });
-
+function createMaterials(settings, photos) {
+  const photo = photos?.enabled ? photos : null;
+  const photoMat = (url, metres, roughness) => new THREE.MeshStandardMaterial({ map: imageTexture(url, metres), roughness });
   return {
-    wallMat,
-    floorMat,
-    ceilingMat,
-    frameMat,
-    doorFrameMat,
-    doorLeafMat,
-    handleMat,
-    glassMat,
-    baseboardMat,
+    wallMat: !settings.wallColor && photo?.useTextures && photo.wallTextureUrl
+      ? photoMat(photo.wallTextureUrl, 1.2, 0.9)
+      : wallMaterial(settings.wallStyle, settings.wallColor || photo?.wallColor),
+    floorMat: !settings.floorColor && photo?.useTextures && photo.floorTextureUrl
+      ? photoMat(photo.floorTextureUrl, 1.2, photo.floorRoughness ?? 0.62)
+      : floorMaterial(settings.floorStyle, settings.floorColor || photo?.floorColor),
+    ceilingMat: new THREE.MeshStandardMaterial({ color: photo?.ceilingColor || '#faf9f6', roughness: 0.95, side: THREE.DoubleSide }),
+    frameMat: slotMaterial({ kind: 'painted', color: '#34383c' }),
+    doorFrameMat: slotMaterial({ kind: 'painted', color: '#f3f0ea' }),
+    doorLeafMat: slotMaterial({ kind: 'painted', color: '#efebe3' }),
+    handleMat: slotMaterial({ kind: 'metal', color: '#4a4640' }),
+    glassMat: slotMaterial({ kind: 'glass', color: '#dcecf0' }),
+    baseboardMat: slotMaterial({ kind: 'painted', color: '#f3f0ea' }),
   };
 }
 
+/** How far to run a wall past its end so that corners close, for walls meeting at any angle. */
+function cornerExtension(wall, atEnd, walls) {
+  const [x, y, ox, oy] = atEnd ? [wall.x2, wall.y2, wall.x1, wall.y1] : [wall.x1, wall.y1, wall.x2, wall.y2];
+  const len = Math.hypot(x - ox, y - oy) || 1;
+  const d = [(x - ox) / len, (y - oy) / len];
+  let ext = 0;
+  for (const w of walls) {
+    if (w === wall) continue;
+    for (const [ax, ay, bx, by] of [[w.x1, w.y1, w.x2, w.y2], [w.x2, w.y2, w.x1, w.y1]]) {
+      if (Math.hypot(ax - x, ay - y) > 0.06) continue;
+      const l = Math.hypot(bx - ax, by - ay) || 1;
+      const turn = Math.acos(Math.max(-1, Math.min(1, (d[0] * (bx - ax)) / l + (d[1] * (by - ay)) / l)));
+      ext = Math.max(ext, Math.min(1.2, Math.tan(turn / 2)) * ((w.thickness || 0.18) / 2));
+    }
+  }
+  return ext;
+}
+
+function flatGeometry(poly, y, faceDown = false) {
+  const shape = new THREE.Shape(poly.map((p) => new THREE.Vector2(p.x, p.y)));
+  const g = new THREE.ShapeGeometry(shape); // UVs are x, y in metres
+  g.rotateX(Math.PI / 2);
+  g.translate(0, y, 0);
+  if (!faceDown) { const i = g.index.array; for (let k = 0; k < i.length; k += 3) [i[k], i[k + 1]] = [i[k + 1], i[k]]; }
+  g.computeVertexNormals();
+  return g;
+}
+
 /**
- * Builds the entire 3D house group, collision segments, and interactive door controllers.
+ * Builds the house group, collision segments, door controllers and detected rooms.
  */
-export function buildHouse3D(state) {
+const capMats = new WeakMap();
+
+export function buildHouse3D(state, { furniture = true, onReady } = {}) {
   const { walls, doors, windows, settings, roomPhotos } = state;
   const mats = createMaterials(settings, roomPhotos);
 
   const root = new THREE.Group();
   root.name = 'HouseModel';
-
-  const wallsGroup = new THREE.Group();
-  wallsGroup.name = 'Walls';
-  const doorsGroup = new THREE.Group();
-  doorsGroup.name = 'Doors';
-  const windowsGroup = new THREE.Group();
-  windowsGroup.name = 'Windows';
-  const floorGroup = new THREE.Group();
-  floorGroup.name = 'Floor';
-  const ceilingGroup = new THREE.Group();
-  ceilingGroup.name = 'Ceiling';
-
-  root.add(wallsGroup, doorsGroup, windowsGroup, floorGroup, ceilingGroup);
+  const group = (name) => { const g = new THREE.Group(); g.name = name; root.add(g); return g; };
+  const wallsGroup = group('Walls');
+  const doorsGroup = group('Doors');
+  const windowsGroup = group('Windows');
+  const floorGroup = group('Floor');
+  const ceilingGroup = group('Ceiling');
 
   const colliders = []; // { x1, z1, x2, z2, halfThick }
   const doorControllers = [];
+  const { cuts } = buildWallGraph(walls);
+  const rooms = detectRooms(walls);
 
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  let maxWallH = settings.wallHeight || 2.8;
+  let maxWallH = walls.length ? 0 : settings.wallHeight || 2.8;
 
   for (const wall of walls) {
     minX = Math.min(minX, wall.x1, wall.x2);
@@ -306,25 +98,6 @@ export function buildHouse3D(state) {
     const len = Math.hypot(dx, dz);
     if (len < 0.08) continue;
 
-    // Optional per-wall photo texture or per-wall accent paint color
-    let activeWallMat = mats.wallMat;
-    if (wall.photoUrl) {
-      activeWallMat = new THREE.MeshStandardMaterial({
-        map: getDataUrlTexture(wall.photoUrl, { wrap: false }),
-        roughness: 0.78,
-        metalness: 0.02,
-      });
-    } else if (wall.color) {
-      const tex = getProceduralTexture('plaster').clone();
-      tex.needsUpdate = true;
-      activeWallMat = new THREE.MeshStandardMaterial({
-        map: tex,
-        color: new THREE.Color(wall.color),
-        roughness: 0.85,
-        metalness: 0.0,
-      });
-    }
-
     const ux = dx / len;
     const uz = dz / len;
     const angleY = -Math.atan2(dz, dx);
@@ -332,196 +105,133 @@ export function buildHouse3D(state) {
     const thick = wall.thickness || settings.wallThickness || 0.18;
     maxWallH = Math.max(maxWallH, wallH);
 
-    // Collect all openings on this wall in local U coordinates [0..len]
+    let bodyMat = mats.wallMat;
+    if (wall.photoUrl) bodyMat = new THREE.MeshStandardMaterial({ map: imageTexture(wall.photoUrl), roughness: 0.85 });
+    else if (wall.color) bodyMat = wallMaterial('plaster', wall.color);
+
+    // Openings in local wall coordinates [0..len]
     const openings = [];
     for (const d of doors) {
       if (d.wallId !== wall.id) continue;
-      const center = d.t * len;
       const half = Math.min(d.width / 2, len / 2 - 0.04);
-      openings.push({
-        kind: 'door',
-        data: d,
-        u1: Math.max(0.02, center - half),
-        u2: Math.min(len - 0.02, center + half),
-        bottom: 0,
-        top: Math.min(d.height || 2.1, wallH - 0.08),
-      });
+      openings.push({ kind: 'door', data: d, u1: Math.max(0.02, d.t * len - half), u2: Math.min(len - 0.02, d.t * len + half), bottom: 0, top: Math.min(d.height || 2.1, wallH - 0.08) });
     }
     for (const w of windows) {
       if (w.wallId !== wall.id) continue;
-      const center = w.t * len;
       const half = Math.min(w.width / 2, len / 2 - 0.04);
       const sill = Math.max(0.05, Math.min(w.sillHeight ?? 0.9, wallH - 0.4));
-      const top = Math.min(sill + (w.height || 1.35), wallH - 0.08);
-      openings.push({
-        kind: 'window',
-        data: w,
-        u1: Math.max(0.02, center - half),
-        u2: Math.min(len - 0.02, center + half),
-        bottom: sill,
-        top,
-      });
+      openings.push({ kind: 'window', data: w, u1: Math.max(0.02, w.t * len - half), u2: Math.min(len - 0.02, w.t * len + half), bottom: sill, top: Math.min(sill + (w.height || 1.35), wallH - 0.08) });
     }
-
     openings.sort((a, b) => a.u1 - b.u1);
 
-    // Helper to place a box aligned with this wall in local (uCenter, yCenter, widthU, heightY, depthZ)
-    const addWallBox = (uStart, uEnd, yBottom, yTop, targetGroup, material, depth = thick, name = 'WallSeg') => {
-      const segW = uEnd - uStart;
-      const segH = yTop - yBottom;
-      if (segW < 0.015 || segH < 0.015) return null;
-      const uMid = (uStart + uEnd) / 2;
-      const yMid = (yBottom + yTop) / 2;
-      const geo = new THREE.BoxGeometry(segW, segH, depth);
-      const mesh = new THREE.Mesh(geo, material === mats.wallMat ? activeWallMat : material);
-      mesh.name = name;
+    const addBox = (u1, u2, y1, y2, mat, depth, kind) => {
+      if (u2 - u1 < 0.004 || y2 - y1 < 0.004) return;
+      const uMid = (u1 + u2) / 2;
+      const yMid = (y1 + y2) / 2;
+      const geo = metricUV(new THREE.BoxGeometry(u2 - u1 + 0.004, y2 - y1, depth), 0); // overlaps its neighbours by 2 mm
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i) + uMid;
+        const v = uv.getY(i) + yMid;
+        if (wall.photoUrl && mat === bodyMat) uv.setXY(i, u / len, v / wallH);
+        else uv.setXY(i, u, v);
+      }
+      // End faces lose depth ties with the neighbouring piece, or they flicker through at every joint
+      geo.clearGroups();
+      geo.addGroup(12, 24, 0);
+      geo.addGroup(0, 12, 1);
+      let cap = capMats.get(mat);
+      if (!cap) { cap = mat.clone(); Object.assign(cap, { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 60 }); capMats.set(mat, cap); }
+      const mesh = new THREE.Mesh(geo, [mat, cap]);
+      mesh.name = kind;
       mesh.position.set(wall.x1 + ux * uMid, yMid, wall.y1 + uz * uMid);
       mesh.rotation.y = angleY;
-      mesh.castShadow = true;
+      mesh.castShadow = kind !== 'Baseboard';
       mesh.receiveShadow = true;
       mesh.userData.entity = { type: 'wall', id: wall.id };
-      targetGroup.add(mesh);
-      return mesh;
+      mesh.userData.cut = { wallId: wall.id, u: Math.max(0.01, Math.min(len - 0.01, uMid)), y1, y2 };
+      wallsGroup.add(mesh);
+    };
+    const collide = (u1, u2) => colliders.push({ x1: wall.x1 + ux * u1, z1: wall.y1 + uz * u1, x2: wall.x1 + ux * u2, z2: wall.y1 + uz * u2, halfThick: thick / 2 });
+    const splits = cuts.get(wall.id) || [];
+    const extA = cornerExtension(wall, false, walls);
+    const extB = cornerExtension(wall, true, walls);
+
+    // A full-height run, split where other walls meet it so each room can be cut away on its own
+    const solid = (a, b) => {
+      if (b - a < 0.004) return;
+      const at = [a, ...splits.filter((u) => u > a + 0.03 && u < b - 0.03), b];
+      for (let i = 1; i < at.length; i++) {
+        const u1 = at[i - 1] <= 0.001 ? -extA : at[i - 1];
+        const u2 = at[i] >= len - 0.001 ? len + extB : at[i];
+        addBox(u1, u2, 0, wallH, bodyMat, thick, 'Wall');
+        addBox(at[i - 1], at[i], 0, 0.09, mats.baseboardMat, thick + 0.024, 'Baseboard');
+      }
+      collide(a, b);
     };
 
-    // Walk along wall U from 0 to len
     let cursor = 0;
     for (const op of openings) {
       const start = Math.max(cursor, op.u1);
       const end = Math.max(start, op.u2);
-
-      // Solid wall segment before this opening
-      if (start - cursor > 0.02) {
-        addWallBox(cursor, start, 0, wallH, wallsGroup, mats.wallMat, thick, 'Wall');
-        addWallBox(cursor, start, 0, 0.09, wallsGroup, mats.baseboardMat, thick + 0.02, 'Baseboard');
-        colliders.push({
-          x1: wall.x1 + ux * cursor,
-          z1: wall.y1 + uz * cursor,
-          x2: wall.x1 + ux * start,
-          z2: wall.y1 + uz * start,
-          halfThick: thick / 2,
-        });
-      }
-
-      // Header / lintel above opening
-      if (wallH - op.top > 0.02) {
-        addWallBox(start, end, op.top, wallH, wallsGroup, mats.wallMat, thick, 'Lintel');
-      }
-
+      solid(cursor, start);
+      addBox(start, end, op.top, wallH, bodyMat, thick, 'Lintel');
+      const cut = { wallId: wall.id, u: (start + end) / 2, opening: true };
       if (op.kind === 'window') {
-        // Sill wall below window
-        if (op.bottom > 0.02) {
-          addWallBox(start, end, 0, op.bottom, wallsGroup, mats.wallMat, thick, 'SillWall');
-          addWallBox(start, end, 0, 0.09, wallsGroup, mats.baseboardMat, thick + 0.02, 'Baseboard');
-        }
-        // Windows are solid colliders so you can't walk through glass
-        colliders.push({
-          x1: wall.x1 + ux * start,
-          z1: wall.y1 + uz * start,
-          x2: wall.x1 + ux * end,
-          z2: wall.y1 + uz * end,
-          halfThick: thick / 2,
-        });
-
-        buildWindowAssembly(
-          windowsGroup,
-          wall,
-          ux,
-          uz,
-          angleY,
-          start,
-          end,
-          op.bottom,
-          op.top,
-          thick,
-          mats,
-          op.data.id
-        );
-      } else if (op.kind === 'door') {
-        const ctrl = buildDoorAssembly(
-          doorsGroup,
-          wall,
-          ux,
-          uz,
-          angleY,
-          start,
-          end,
-          op.top,
-          thick,
-          op.data,
-          mats
-        );
+        addBox(start, end, 0, op.bottom, bodyMat, thick, 'SillWall');
+        addBox(start, end, 0, 0.09, mats.baseboardMat, thick + 0.024, 'Baseboard');
+        collide(start, end);
+        const g = buildWindowAssembly(windowsGroup, wall, ux, uz, angleY, start, end, op.bottom, op.top, thick, mats, op.data.id);
+        if (g) g.userData.cut = cut;
+      } else {
+        const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, op.data, mats);
+        ctrl.root.userData.cut = cut;
         doorControllers.push(ctrl);
       }
-
       cursor = Math.max(cursor, end);
     }
-
-    // Remaining solid wall after last opening
-    if (len - cursor > 0.02) {
-      addWallBox(cursor, len, 0, wallH, wallsGroup, mats.wallMat, thick, 'Wall');
-      addWallBox(cursor, len, 0, 0.09, wallsGroup, mats.baseboardMat, thick + 0.02, 'Baseboard');
-      colliders.push({
-        x1: wall.x1 + ux * cursor,
-        z1: wall.y1 + uz * cursor,
-        x2: wall.x1 + ux * len,
-        z2: wall.y1 + uz * len,
-        halfThick: thick / 2,
-      });
-    }
+    solid(cursor, len);
   }
 
-  // Floor & Ceiling slabs covering the building footprint
+  // Floors and ceilings follow the rooms; a plan with no closed room falls back to its bounding box
   if (Number.isFinite(minX)) {
-    const pad = 0.11;
-    const fw = Math.max(2, maxX - minX + pad * 2);
-    const fd = Math.max(2, maxZ - minZ + pad * 2);
-    const cx = (minX + maxX) / 2;
-    const cz = (minZ + maxZ) / 2;
-
-    if (mats.floorMat.map) {
-      mats.floorMat.map.repeat.set(Math.max(1, fw / 2.2), Math.max(1, fd / 2.2));
+    const areas = rooms.length ? rooms : [{ id: null, outer: [{ x: minX, y: minZ }, { x: maxX, y: minZ }, { x: maxX, y: maxZ }, { x: minX, y: maxZ }] }];
+    for (const r of areas) {
+      const meta = r.id && roomMeta(state, r);
+      const mat = meta?.floorStyle || meta?.floorColor ? floorMaterial(meta.floorStyle || settings.floorStyle, meta.floorColor) : mats.floorMat;
+      const floor = new THREE.Mesh(flatGeometry(r.outer, 0), mat);
+      floor.name = 'Floor';
+      floor.receiveShadow = true;
+      floor.userData.entity = { type: 'floor', id: r.id || 'floor' };
+      floor.userData.roomId = r.id;
+      floorGroup.add(floor);
+      const ceiling = new THREE.Mesh(flatGeometry(r.outer, maxWallH, true), mats.ceilingMat);
+      ceiling.name = 'Ceiling';
+      ceiling.castShadow = true;
+      ceilingGroup.add(ceiling);
     }
-
-    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(fw, 0.12, fd), mats.floorMat);
-    floorMesh.name = 'FloorSlab';
-    floorMesh.position.set(cx, -0.06, cz);
-    floorMesh.receiveShadow = true;
-    floorMesh.userData.entity = { type: 'floor', id: 'floor' };
-    floorGroup.add(floorMesh);
-
-    const ceilingMesh = new THREE.Mesh(new THREE.BoxGeometry(fw, 0.1, fd), mats.ceilingMat);
-    ceilingMesh.name = 'CeilingSlab';
-    ceilingMesh.position.set(cx, maxWallH + 0.05, cz);
-    ceilingMesh.receiveShadow = true;
-    ceilingGroup.add(ceilingMesh);
     ceilingGroup.visible = settings.showCeiling;
   }
 
-  // True-scale 3D furniture & solid colliders
-  if (state.furniture && state.furniture.length > 0) {
-    const builtFurn = buildFurnitureGroup(state.furniture);
-    root.add(builtFurn.group);
-    colliders.push(...builtFurn.colliders);
+  let furnitureGroup = null;
+  if (furniture) {
+    const built = buildFurnitureGroup(state.furniture, onReady);
+    furnitureGroup = built.group;
+    root.add(furnitureGroup);
+    colliders.push(...built.colliders);
   }
 
   const bounds = Number.isFinite(minX)
     ? { minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, maxWallH }
     : { minX: -4, maxX: 4, minZ: -4, maxZ: 4, cx: 0, cz: 0, maxWallH: 2.8 };
 
-  return {
-    root,
-    ceilingGroup,
-    colliders,
-    doorControllers,
-    bounds,
-  };
+  return { root, ceilingGroup, furnitureGroup, colliders, doorControllers, bounds, rooms };
 }
 
 function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom, yTop, thick, mats, winId) {
   const width = u2 - u1;
   const height = yTop - yBottom;
-  if (width < 0.1 || height < 0.1) return;
+  if (width < 0.1 || height < 0.1) return null;
 
   const winGroup = new THREE.Group();
   winGroup.name = 'Window';
@@ -530,7 +240,7 @@ function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom,
   winGroup.position.set(wall.x1 + ux * uMid, yBottom + height / 2, wall.y1 + uz * uMid);
   winGroup.rotation.y = angleY;
 
-  const frameThick = 0.055;
+  const frameThick = 0.045;
   const frameDepth = thick + 0.03;
 
   // Bottom sill ledge (slightly wider & deeper)
@@ -573,6 +283,7 @@ function buildWindowAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yBottom,
   winGroup.add(glass);
 
   targetGroup.add(winGroup);
+  return winGroup;
 }
 
 function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thick, doorData, mats) {
@@ -614,6 +325,18 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
     leaf.userData.doorId = doorData.id;
     parent.add(leaf);
     interactMeshes.push(leaf);
+    // Two recessed panels on each face
+    const px = Math.min(0.12, leafW * 0.17);
+    for (const [y0, y1] of [[0.16, leafH * 0.4], [leafH * 0.47, leafH - 0.13]]) {
+      for (const side of [-1, 1]) {
+        for (const [w, h, ox, oy] of [[leafW - px * 2, 0.014, 0, y0], [leafW - px * 2, 0.014, 0, y1], [0.014, y1 - y0, -(leafW / 2 - px), (y0 + y1) / 2], [0.014, y1 - y0, leafW / 2 - px, (y0 + y1) / 2]]) {
+          const bead = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.008), mat);
+          bead.position.set((leafW / 2) * leafDir + ox, oy, side * (leafThick / 2 + 0.003));
+          bead.receiveShadow = true;
+          parent.add(bead);
+        }
+      }
+    }
 
     const handleOffsetX = Math.max(0.08, leafW - 0.1) * leafDir;
     const handleGeo = new THREE.BoxGeometry(0.1, 0.024, 0.024);
@@ -636,7 +359,7 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
 
   if (style === 'closet') {
     // Sliding bypass closet doors: top metal track + 2 overlapping offset panels with recessed pulls
-    const closetMat = new THREE.MeshStandardMaterial({ color: 0xebe7df, roughness: 0.58 });
+    const closetMat = mats.doorLeafMat;
     const track = new THREE.Mesh(new THREE.BoxGeometry(innerW, 0.035, 0.095), mats.frameMat);
     track.position.set(0, height - jambW - 0.018, 0);
     doorRoot.add(track);
@@ -733,6 +456,7 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
   };
 
   return {
+    root: doorRoot,
     id: doorData.id,
     style,
     interactMeshes,

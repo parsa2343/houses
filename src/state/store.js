@@ -6,6 +6,9 @@
  *   3D Y -> elevation (up)
  */
 
+import { LEGACY, MODELS } from '../furniture/catalog.js';
+import { assetsFor, loadAssets, putAsset } from './assets.js';
+
 let nextId = 1;
 export function genId(prefix = 'id') {
   return `${prefix}_${nextId++}_${Math.random().toString(36).slice(2, 6)}`;
@@ -13,8 +16,8 @@ export function genId(prefix = 'id') {
 
 export function createDefaultState() {
   return {
-    mode: '2d', // '2d' | '3d'
-    cameraMode3D: 'walk', // 'walk' | 'orbit'
+    mode: '3d', // '2d' | '3d'
+    cameraMode3D: 'orbit', // 'walk' | 'orbit'
     tool: 'select', // 'select' | 'wall' | 'door' | 'window' | 'calibrate' | 'spawn' | 'pan'
     doorStyle: 'single', // 'single' | 'double' | 'closet'
     selected: null, // { type: 'wall'|'door'|'window'|'furniture', id: string } | null
@@ -22,8 +25,12 @@ export function createDefaultState() {
     doors: [],
     windows: [],
     furniture: [],
+    roomMeta: [], // [{ x, y, name, floorStyle, floorColor }] anchored to a point inside the room
+    focusRoom: null, // room id shown alone in 3D, or null for the whole home
     spawn: { x: 0, y: 0, angle: 0 },
     settings: {
+      units: 'cm', // 'cm' | 'in'
+      evening: false,
       wallHeight: 2.8,
       wallThickness: 0.18,
       showCeiling: true,
@@ -63,6 +70,27 @@ export function createDefaultState() {
   };
 }
 
+/** Fills in a furniture record; also upgrades pieces from projects saved before the catalogue existed. */
+function normaliseItem(f) {
+  const item = {
+    id: f.id, name: f.name || 'Furniture', category: f.category || 'solid', x: f.x ?? 0, y: f.y ?? 0,
+    width: f.width ?? 1, depth: f.depth ?? 0.6, height: f.height ?? 0.75, rotation: f.rotation ?? 0, elevation: f.elevation ?? 0,
+    color: f.color || null, options: { ...f.options }, slots: JSON.parse(JSON.stringify(f.slots || {})), textureUrl: f.textureUrl || null,
+  };
+  if (f.glb || f.glbDataUrl) item.glb = f.glb || putAsset(genId('glb'), f.glbDataUrl);
+  else if (f.spec) { item.spec = f.spec; item.specId = f.specId || genId('spec'); }
+  else {
+    item.model = MODELS.has(f.model) ? f.model : LEGACY[f.category] || 'sofa';
+    const m = MODELS.get(item.model);
+    if (!f.model && f.color) item.slots[Object.keys(m.slots)[0]] = { color: f.color };
+    item.category = m.category;
+    item.options = { ...m.set, ...item.options };
+  }
+  if (item.glb && f.glbDataUrl) item.category = 'solid';
+  if (f.source) item.source = f.source;
+  return item;
+}
+
 export class Store {
   constructor() {
     this.state = createDefaultState();
@@ -89,6 +117,7 @@ export class Store {
       doors: this.state.doors,
       windows: this.state.windows,
       furniture: this.state.furniture,
+      roomMeta: this.state.roomMeta,
       spawn: this.state.spawn,
       settings: this.state.settings,
     });
@@ -268,24 +297,26 @@ export class Store {
 
   addFurniture(opts = {}) {
     this.pushHistory();
-    const item = {
-      id: genId('furn'),
-      name: opts.name || 'Furniture',
-      category: opts.category || 'sofa',
-      x: opts.x ?? 0,
-      y: opts.y ?? 0,
-      width: opts.width ?? 1.8,
-      depth: opts.depth ?? 0.9,
-      height: opts.height ?? 0.8,
-      rotation: opts.rotation ?? 0,
-      color: opts.color || '#7d756d',
-      textureUrl: opts.textureUrl || null,
-      glbDataUrl: opts.glbDataUrl || null,
-    };
+    const item = normaliseItem({ ...opts, id: genId('furn') });
     this.state.furniture.push(item);
     this.state.selected = { type: 'furniture', id: item.id };
     this.emit('geometry');
     return item;
+  }
+
+  duplicateSelected() {
+    const f = this.state.selected?.type === 'furniture' && this.getFurniture(this.state.selected.id);
+    if (!f) return null;
+    return this.addFurniture({ ...f, x: f.x + Math.min(0.4, f.width / 2), y: f.y + Math.min(0.4, f.depth / 2) });
+  }
+
+  /** Name or finishes for one room, stored at its centre so it survives wall edits. */
+  setRoomMeta(room, patch, inside) {
+    this.pushHistory();
+    let m = this.state.roomMeta.find((e) => inside(e));
+    if (!m) { m = { x: room.center.x, y: room.center.y }; this.state.roomMeta.push(m); }
+    Object.assign(m, patch);
+    this.emit('geometry');
   }
 
   deleteSelected() {
@@ -344,20 +375,10 @@ export class Store {
         height: w.height ?? 1.35,
         sillHeight: w.sillHeight ?? 0.9,
       }));
-    this.state.furniture = (data.furniture || []).map((f) => ({
-      id: f.id || genId('furn'),
-      name: f.name || 'Furniture',
-      category: f.category || 'sofa',
-      x: f.x ?? 0,
-      y: f.y ?? 0,
-      width: f.width ?? 1.8,
-      depth: f.depth ?? 0.9,
-      height: f.height ?? 0.8,
-      rotation: f.rotation ?? 0,
-      color: f.color || '#7d756d',
-      textureUrl: f.textureUrl || null,
-      glbDataUrl: f.glbDataUrl || null,
-    }));
+    loadAssets(data.assets);
+    this.state.furniture = (data.furniture || []).map((f) => normaliseItem({ ...f, id: f.id || genId('furn') }));
+    this.state.roomMeta = (data.roomMeta || []).map((m) => ({ ...m }));
+    this.state.focusRoom = data.focusRoom ?? null;
     if (data.spawn) {
       this.state.spawn = { ...data.spawn };
     } else {
@@ -405,6 +426,8 @@ export class Store {
     this.state.doors = [];
     this.state.windows = [];
     this.state.furniture = [];
+    this.state.roomMeta = [];
+    this.state.focusRoom = null;
     this.state.selected = null;
     this.emit('geometry');
   }
@@ -418,7 +441,7 @@ export class Store {
       w.x2 *= factor;
       w.y2 *= factor;
     }
-    for (const f of this.state.furniture) {
+    for (const f of [...this.state.furniture, ...this.state.roomMeta]) {
       f.x *= factor;
       f.y *= factor;
     }
@@ -431,11 +454,14 @@ export class Store {
   exportProjectJSON() {
     return JSON.stringify(
       {
-        version: 2,
+        version: 3,
         walls: this.state.walls,
         doors: this.state.doors,
         windows: this.state.windows,
         furniture: this.state.furniture,
+        assets: assetsFor(this.state.furniture),
+        roomMeta: this.state.roomMeta,
+        focusRoom: this.state.focusRoom,
         spawn: this.state.spawn,
         settings: this.state.settings,
       },

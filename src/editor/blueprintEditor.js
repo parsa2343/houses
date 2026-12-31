@@ -5,12 +5,23 @@
  * and spawn placement.
  */
 
+import { footprint } from '../furniture/parts.js';
+import { itemParts, itemSlots } from '../furniture/catalog.js';
+import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
+import { roomNames, roomsOf } from '../geometry/rooms.js';
+import { fmt, fmtArea, fmtDims } from '../utils/units.js';
+
+const ACCENT = '#14573f';
+const BAD = '#c22f2f';
+const FONT = '"DM Sans", system-ui, sans-serif';
+
 export class BlueprintEditor {
   constructor(canvas, store, callbacks = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.store = store;
     this.onCalibrateComplete = callbacks.onCalibrateComplete || (() => {});
+    this.onAnchor = callbacks.onAnchor || (() => {});
     this.onStatusChange = callbacks.onStatusChange || (() => {});
 
     // Camera transform: screen = world * zoom + pan
@@ -206,7 +217,7 @@ export class BlueprintEditor {
 
     const spanX = Math.max(2, maxX - minX);
     const spanY = Math.max(2, maxY - minY);
-    const pad = 90;
+    const pad = Math.min(90, this.width * 0.08);
     const zx = (this.width - pad * 2) / spanX;
     const zy = (this.height - pad * 2) / spanY;
     this.zoom = Math.max(14, Math.min(180, Math.min(zx, zy)));
@@ -298,7 +309,7 @@ export class BlueprintEditor {
 
   hitTest(wx, wy) {
     const tol = Math.max(0.18, 12 / this.zoom);
-    const { walls, doors, windows, spawn, selected } = this.store.state;
+    const { walls, doors, windows, spawn, selected, furniture = [] } = this.store.state;
 
     // 1. If a wall is selected, test its endpoints first for dragging
     if (selected && selected.type === 'wall') {
@@ -340,19 +351,20 @@ export class BlueprintEditor {
       }
     }
 
-    // 5. Test walls
-    const closest = this.findClosestWall(wx, wy, Math.max(0.22, 12 / this.zoom));
+    // 5. Test walls (only their real thickness when furniture stands against them)
+    const closest = this.findClosestWall(wx, wy, furniture.length ? 0.12 : Math.max(0.22, 12 / this.zoom));
     if (closest) {
       return { kind: 'wall', wall: closest.wall };
     }
 
     // 6. Test furniture (non-rugs first so items on top of rugs are selectable first)
-    const furniture = this.store.state.furniture || [];
     const ordered = [
       ...furniture.filter((f) => f.category !== 'rug'),
       ...furniture.filter((f) => f.category === 'rug'),
     ];
-    for (let i = ordered.length - 1; i >= 0; i--) {
+    // Smallest first, so a lamp on a table stays reachable
+    ordered.sort((a, b) => (a.category === 'rug') - (b.category === 'rug') || a.width * a.depth - b.width * b.depth);
+    for (let i = 0; i < ordered.length; i++) {
       const f = ordered[i];
       const dx = wx - f.x;
       const dy = wy - f.y;
@@ -584,9 +596,11 @@ export class BlueprintEditor {
         this.store.emit('geometry');
       } else if (this.dragTarget.kind === 'furniture') {
         const { item, offsetX, offsetY } = this.dragTarget;
-        item.x = Math.round((wpt.x - offsetX) * 20) / 20;
-        item.y = Math.round((wpt.y - offsetY) * 20) / 20;
-        this.store.emit('geometry');
+        const want = { ...item, x: wpt.x - offsetX, y: wpt.y - offsetY };
+        const to = e.altKey || isFlat(item) ? want : snapItem(want, this.store.state);
+        item.x = Math.round(to.x * 1000) / 1000;
+        item.y = Math.round(to.y * 1000) / 1000;
+        this.store.emit('move');
       } else if (this.dragTarget.kind === 'spawn') {
         this.store.state.spawn.x = Math.round(wpt.x * 20) / 20;
         this.store.state.spawn.y = Math.round(wpt.y * 20) / 20;
@@ -621,9 +635,19 @@ export class BlueprintEditor {
   }
 
   onMouseUp() {
+    const dragged = this.dragTarget?.kind === 'furniture';
     this.isPanning = false;
     this.dragTarget = null;
+    if (dragged) this.store.emit('geometry');
     this.updateCursor();
+  }
+
+  zoomBy(f) {
+    const c = this.screenToWorld(this.width / 2, this.height / 2);
+    this.zoom = Math.max(12, Math.min(260, this.zoom * f));
+    this.panX = this.width / 2 - c.x * this.zoom;
+    this.panY = this.height / 2 - c.y * this.zoom;
+    this.render();
   }
 
   onWheel(e) {
@@ -647,7 +671,7 @@ export class BlueprintEditor {
     const { walls, doors, windows, spawn, selected, blueprint, settings, tool } = this.store.state;
 
     // Drafting paper background
-    ctx.fillStyle = '#F6F5F1';
+    ctx.fillStyle = '#F0F4F2';
     ctx.fillRect(0, 0, this.width, this.height);
 
     // Subtle architectural 1m drafting ticks / grid
@@ -664,6 +688,9 @@ export class BlueprintEditor {
       ctx.restore();
     }
 
+    this.selectionLabels = null;
+    this.drawRooms(ctx);
+
     // Furniture (rugs first, then solid items, drawn cleanly beneath walls)
     const furniture = this.store.state.furniture || [];
     for (const item of furniture) {
@@ -671,7 +698,8 @@ export class BlueprintEditor {
       const isSelected = selected && selected.type === 'furniture' && selected.id === item.id;
       this.drawFurniture(ctx, item, isSelected);
     }
-    for (const item of furniture) {
+    const heightOf = (f) => (f.elevation || 0) + f.height;
+    for (const item of [...furniture].sort((a, b) => heightOf(a) - heightOf(b))) {
       if (item.category === 'rug') continue;
       const isSelected = selected && selected.type === 'furniture' && selected.id === item.id;
       this.drawFurniture(ctx, item, isSelected);
@@ -716,7 +744,7 @@ export class BlueprintEditor {
       const p1 = this.worldToScreen(this.drawStart.x, this.drawStart.y);
       const p2 = this.worldToScreen(this.hoverSnap.x, this.hoverSnap.y);
       ctx.save();
-      ctx.strokeStyle = '#C85A32';
+      ctx.strokeStyle = '#14573F';
       ctx.lineWidth = Math.max(3, settings.wallThickness * this.zoom);
       ctx.lineCap = 'square';
       ctx.globalAlpha = 0.65;
@@ -728,7 +756,7 @@ export class BlueprintEditor {
 
       const dist = Math.hypot(this.hoverSnap.x - this.drawStart.x, this.hoverSnap.y - this.drawStart.y);
       if (dist > 0.05) {
-        this.drawDimensionPill(ctx, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - 14, `${dist.toFixed(2)} m`);
+        this.drawDimensionPill(ctx, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - 14, fmt(dist, settings.units));
       }
     }
 
@@ -736,7 +764,7 @@ export class BlueprintEditor {
     if (tool === 'wall' && this.hoverSnap) {
       const sp = this.worldToScreen(this.hoverSnap.x, this.hoverSnap.y);
       ctx.save();
-      ctx.fillStyle = this.hoverSnap.snapped === 'endpoint' ? '#C85A32' : '#18191B';
+      ctx.fillStyle = this.hoverSnap.snapped === 'endpoint' ? '#14573F' : '#18191B';
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, this.hoverSnap.snapped === 'endpoint' ? 6 : 4, 0, Math.PI * 2);
       ctx.fill();
@@ -748,7 +776,7 @@ export class BlueprintEditor {
       const p1 = this.worldToScreen(this.calibrateStart.x, this.calibrateStart.y);
       const p2 = this.mouseScreen;
       ctx.save();
-      ctx.strokeStyle = '#C85A32';
+      ctx.strokeStyle = '#14573F';
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
@@ -756,12 +784,20 @@ export class BlueprintEditor {
       ctx.lineTo(p2.x, p2.y);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#C85A32';
+      ctx.fillStyle = '#14573F';
       ctx.beginPath();
       ctx.arc(p1.x, p1.y, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
+
+    this.roomLabels();
+    const sel = selected?.type === 'furniture' && this.store.getFurniture(selected.id);
+    if (sel) {
+      const pts = corners(sel).map((c) => this.worldToScreen(c.x, c.y));
+      this.onAnchor({ x: (Math.min(...pts.map((q) => q.x)) + Math.max(...pts.map((q) => q.x))) / 2, y: Math.min(...pts.map((q) => q.y)) });
+    }
+    this.selectionLabels?.();
 
     // Spawn marker
     this.drawSpawn(ctx, spawn);
@@ -809,7 +845,7 @@ export class BlueprintEditor {
 
     ctx.save();
     ctx.lineCap = 'square';
-    ctx.strokeStyle = isSelected ? '#C85A32' : '#23262B';
+    ctx.strokeStyle = isSelected ? '#14573F' : '#23262B';
     ctx.lineWidth = thickPx;
     ctx.beginPath();
     ctx.moveTo(p1.x, p1.y);
@@ -817,7 +853,7 @@ export class BlueprintEditor {
     ctx.stroke();
 
     // Inner core line for crisp architectural drafting feel
-    ctx.strokeStyle = isSelected ? '#E8845E' : '#3C4048';
+    ctx.strokeStyle = isSelected ? '#3F8A6C' : '#3C4048';
     ctx.lineWidth = Math.max(1, thickPx - 3);
     ctx.beginPath();
     ctx.moveTo(p1.x, p1.y);
@@ -830,7 +866,7 @@ export class BlueprintEditor {
       for (const pt of [p1, p2]) {
         ctx.save();
         ctx.fillStyle = '#FFFFFF';
-        ctx.strokeStyle = '#C85A32';
+        ctx.strokeStyle = '#14573F';
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
@@ -839,7 +875,7 @@ export class BlueprintEditor {
         ctx.restore();
       }
       const len = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1);
-      this.drawDimensionPill(ctx, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - 16, `${len.toFixed(2)} m`);
+      this.drawDimensionPill(ctx, (p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - 16, fmt(len, this.store.state.settings.units));
     }
   }
 
@@ -863,7 +899,7 @@ export class BlueprintEditor {
     if (isPreview) ctx.globalAlpha = 0.7;
 
     // Clear wall opening
-    ctx.strokeStyle = '#F6F5F1';
+    ctx.strokeStyle = '#F0F4F2';
     ctx.lineWidth = thickPx + 2;
     ctx.lineCap = 'butt';
     ctx.beginPath();
@@ -875,7 +911,7 @@ export class BlueprintEditor {
     const nx = -uy;
     const ny = ux;
     const off = thickPx * 0.34;
-    ctx.strokeStyle = isSelected ? '#C85A32' : '#2B6CB0';
+    ctx.strokeStyle = isSelected ? '#14573F' : '#2B6CB0';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(a.x + nx * off, a.y + ny * off);
@@ -885,7 +921,7 @@ export class BlueprintEditor {
     ctx.stroke();
 
     // Center glass pane line
-    ctx.strokeStyle = isSelected ? '#C85A32' : '#63B3ED';
+    ctx.strokeStyle = isSelected ? '#14573F' : '#63B3ED';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
@@ -922,7 +958,7 @@ export class BlueprintEditor {
     if (isPreview) ctx.globalAlpha = 0.7;
 
     // Clear wall opening
-    ctx.strokeStyle = '#F6F5F1';
+    ctx.strokeStyle = '#F0F4F2';
     ctx.lineWidth = thickPx + 2;
     ctx.lineCap = 'butt';
     ctx.beginPath();
@@ -940,7 +976,7 @@ export class BlueprintEditor {
       while (diff < -Math.PI) diff += Math.PI * 2;
       const anticlockwise = diff < 0;
 
-      ctx.strokeStyle = isSelected ? '#C85A32' : '#8B5E3C';
+      ctx.strokeStyle = isSelected ? '#14573F' : '#8B5E3C';
       ctx.lineWidth = 1.4;
       ctx.setLineDash([4, 4]);
       ctx.beginPath();
@@ -948,7 +984,7 @@ export class BlueprintEditor {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.strokeStyle = isSelected ? '#C85A32' : '#7A4B2A';
+      ctx.strokeStyle = isSelected ? '#14573F' : '#7A4B2A';
       ctx.lineWidth = 3;
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -967,7 +1003,7 @@ export class BlueprintEditor {
       const leftEnd = this.worldToScreen(midPt.x + ux * overlap, midPt.y + uy * overlap);
       const rightStart = this.worldToScreen(midPt.x - ux * overlap, midPt.y - uy * overlap);
 
-      ctx.strokeStyle = isSelected ? '#C85A32' : '#6B4F3B';
+      ctx.strokeStyle = isSelected ? '#14573F' : '#6B4F3B';
       ctx.lineWidth = 3;
       ctx.lineCap = 'butt';
       // Back sliding panel
@@ -993,7 +1029,7 @@ export class BlueprintEditor {
     if (isSelected && !isPreview) {
       const cScr = this.worldToScreen(cx, cy);
       ctx.fillStyle = '#FFFFFF';
-      ctx.strokeStyle = '#C85A32';
+      ctx.strokeStyle = '#14573F';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(cScr.x, cScr.y, 6, 0, Math.PI * 2);
@@ -1004,76 +1040,98 @@ export class BlueprintEditor {
     ctx.restore();
   }
 
+  /** Rooms: soft fill, name, clear width x depth and area. */
+  drawRooms(ctx) {
+    const { state } = this.store;
+    const rooms = roomsOf(state);
+    const u = state.settings.units;
+    const names = roomNames(rooms, state);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const r of rooms) {
+      ctx.fillStyle = state.focusRoom === r.id ? '#e8f2ed' : '#ffffff';
+      ctx.globalAlpha = state.blueprint.image && state.blueprint.visible ? 0.25 : 1;
+      ctx.beginPath();
+      r.poly.forEach((q, i) => { const p = this.worldToScreen(q.x, q.y); if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); });
+      ctx.fill();
+    }
+    ctx.restore();
+    this.roomLabels = () => {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      for (const r of rooms) {
+        const p = this.worldToScreen(r.center.x, r.center.y);
+        const wide = r.width * this.zoom;
+        if (wide < 60) continue;
+        const text = (t, y, font, color) => { ctx.font = font; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 4; ctx.strokeText(t, p.x, y); ctx.fillStyle = color; ctx.fillText(t, p.x, y); };
+        text(names.get(r.id), p.y - 9, `600 14px ${FONT}`, '#15181c');
+        text(wide > 150 ? `${fmtDims([r.width, r.depth], u)} · ${fmtArea(r.area, u)}` : fmtArea(r.area, u), p.y + 9, `500 13px ${FONT}`, '#4b525b');
+      }
+      ctx.restore();
+    };
+  }
+
+  /** The piece seen from above, drawn from the same parts as its 3D model. */
   drawFurniture(ctx, item, isSelected) {
     const p = this.worldToScreen(item.x, item.y);
-    const wPx = item.width * this.zoom;
-    const dPx = item.depth * this.zoom;
-
+    const z = this.zoom;
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(item.rotation || 0);
-
-    const fill = item.color || '#8c837a';
-    const isRug = item.category === 'rug';
-    const isRound = item.category === 'round-table';
-
-    ctx.fillStyle = fill;
-    ctx.globalAlpha = isRug ? 0.32 : 0.72;
-    ctx.strokeStyle = isSelected ? '#C85A32' : '#2E3136';
-    ctx.lineWidth = isSelected ? 2.4 : 1.2;
-
-    if (isRound) {
-      ctx.beginPath();
-      ctx.ellipse(0, 0, wPx / 2, dPx / 2, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.stroke();
+    const hung = (item.elevation || 0) > 1.2 && item.height > 0.05;
+    ctx.globalAlpha = hung ? 0.45 : item.category === 'rug' ? 0.75 : 1;
+    ctx.strokeStyle = 'rgba(20,22,26,.42)';
+    ctx.lineWidth = 0.8;
+    if (item.glb) {
+      ctx.fillStyle = '#d5d8dc';
+      ctx.fillRect((-item.width / 2) * z, (-item.depth / 2) * z, item.width * z, item.depth * z);
+      ctx.strokeRect((-item.width / 2) * z, (-item.depth / 2) * z, item.width * z, item.depth * z);
     } else {
-      if (isRug) ctx.setLineDash([5, 3]);
-      ctx.beginPath();
-      ctx.roundRect(-wPx / 2, -dPx / 2, wPx, dPx, 3);
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.stroke();
-      ctx.setLineDash([]);
+      const { shapes, box } = planShapes(item);
+      const kx = (item.width / (box.x1 - box.x0 || 1)) * z;
+      const ky = (item.depth / (box.y1 - box.y0 || 1)) * z;
+      const cx = (box.x0 + box.x1) / 2;
+      const cy = (box.y0 + box.y1) / 2;
+      const slots = itemSlots(item);
+      for (const f of shapes) {
+        ctx.fillStyle = slots[f.m]?.color || '#c9c4bb';
+        ctx.beginPath();
+        f.poly.forEach(([x, y], i) => { if (i) ctx.lineTo((x - cx) * kx, (y - cy) * ky); else ctx.moveTo((x - cx) * kx, (y - cy) * ky); });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
     }
-
-    // Architectural top-down detail cues (backrest / pillows / front edge)
-    ctx.strokeStyle = 'rgba(24, 25, 27, 0.35)';
-    ctx.lineWidth = 1;
-    if (item.category === 'sofa' || item.category === 'chair') {
-      const backH = Math.min(dPx * 0.28, 16);
-      ctx.strokeRect(-wPx / 2 + 2, -dPx / 2 + 2, wPx - 4, backH);
-    } else if (item.category === 'sectional') {
-      const backH = Math.min(dPx * 0.2, 16);
-      ctx.strokeRect(-wPx / 2 + 2, -dPx / 2 + 2, wPx - 4, backH);
-      ctx.strokeRect(-wPx / 2 + 2, -dPx / 2 + 2, wPx * 0.38, dPx - 4);
-    } else if (item.category === 'bed') {
-      const pillowH = Math.min(dPx * 0.22, 20);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-      ctx.fillRect(-wPx * 0.42, -dPx / 2 + 4, wPx * 0.38, pillowH);
-      ctx.fillRect(wPx * 0.04, -dPx / 2 + 4, wPx * 0.38, pillowH);
-    }
-
-    // Label when big enough on screen
-    if (wPx > 34 && dPx > 18) {
-      ctx.fillStyle = isSelected ? '#C85A32' : '#18191B';
-      ctx.font = '600 10px "Inter", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(item.name || item.category, 0, 0, wPx - 6);
-    }
-
     ctx.restore();
+    if (!isSelected) return;
 
-    if (isSelected) {
-      this.drawDimensionPill(
-        ctx,
-        p.x,
-        p.y - Math.max(wPx, dPx) / 2 - 14,
-        `${item.width.toFixed(2)} × ${item.depth.toFixed(2)} m`
-      );
+    const { state } = this.store;
+    const u = state.settings.units;
+    const color = findConflicts(item, state).length ? BAD : ACCENT;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    corners(item, 3 / z).forEach((c, i) => { const q = this.worldToScreen(c.x, c.y); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); });
+    ctx.closePath();
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#5b636d';
+    ctx.setLineDash([4, 3]);
+    const gaps = isFlat(item) ? [] : clearances(item, state).filter((c) => c.dist > 0.015);
+    for (const c of gaps) {
+      const a = this.worldToScreen(c.x1, c.y1);
+      const b = this.worldToScreen(c.x2, c.y2);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
     }
+    ctx.restore();
+    this.selectionLabels = () => {
+      for (const c of gaps) if (c.dist * z > 34) { const m = this.worldToScreen((c.x1 + c.x2) / 2, (c.y1 + c.y2) / 2); this.drawDimensionPill(ctx, m.x, m.y, fmt(c.dist, u), '#ffffff', '#30363d'); }
+      this.drawDimensionPill(ctx, p.x, p.y, fmtDims([item.width, item.depth], u), color);
+    };
   }
 
   drawSpawn(ctx, spawn) {
@@ -1084,7 +1142,7 @@ export class BlueprintEditor {
     ctx.rotate(angle);
 
     // View cone
-    ctx.fillStyle = 'rgba(200, 90, 50, 0.16)';
+    ctx.fillStyle = 'rgba(20, 87, 63, 0.16)';
     ctx.beginPath();
     ctx.moveTo(0, 0);
     ctx.arc(0, 0, 26, -0.42, 0.42);
@@ -1092,7 +1150,7 @@ export class BlueprintEditor {
     ctx.fill();
 
     // Pin circle
-    ctx.fillStyle = '#C85A32';
+    ctx.fillStyle = '#14573F';
     ctx.strokeStyle = '#FFFFFF';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -1111,17 +1169,17 @@ export class BlueprintEditor {
     ctx.restore();
   }
 
-  drawDimensionPill(ctx, x, y, text) {
+  drawDimensionPill(ctx, x, y, text, bg = '#15181c', ink = '#ffffff') {
     ctx.save();
-    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.font = '600 13px "DM Sans", system-ui, sans-serif';
     const metrics = ctx.measureText(text);
     const w = metrics.width + 12;
-    const h = 20;
-    ctx.fillStyle = '#18191B';
+    const h = 22;
+    ctx.fillStyle = bg;
     ctx.beginPath();
     ctx.roundRect(x - w / 2, y - h / 2, w, h, 4);
     ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = ink;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text, x, y + 0.5);
@@ -1153,11 +1211,26 @@ export class BlueprintEditor {
     ctx.stroke();
 
     ctx.fillStyle = '#18191B';
-    ctx.font = '600 11px "JetBrains Mono", monospace';
+    ctx.font = '600 13px "DM Sans", system-ui, sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(`${meters} m`, x, y - 8);
+    ctx.fillText(this.store.state.settings.units === 'in' ? fmt(meters, 'in') : `${meters} m`, x, y - 8);
     ctx.restore();
   }
+}
+
+const planCache = new WeakMap();
+/** Top-view polygons of a piece, lowest first, with their overall bounds. */
+function planShapes(item) {
+  const parts = itemParts(item);
+  let out = planCache.get(parts);
+  if (!out) {
+    const shapes = parts.map(footprint).filter((f) => f.poly.length > 2).sort((a, b) => a.top - b.top);
+    const xs = shapes.flatMap((f) => f.poly.map((q) => q[0]));
+    const ys = shapes.flatMap((f) => f.poly.map((q) => q[1]));
+    out = { shapes, box: { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) } };
+    planCache.set(parts, out);
+  }
+  return out;
 }
 
 export function projectPointToSegment(px, py, x1, y1, x2, y2) {

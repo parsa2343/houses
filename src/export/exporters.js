@@ -9,33 +9,26 @@ import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { buildHouse3D } from '../scene/houseBuilder.js';
 
-export function exportGLB(state, filename = 'floorplan-house.glb') {
-  return new Promise((resolve, reject) => {
-    const built = buildHouse3D(state);
-    const exporter = new GLTFExporter();
-    exporter.parse(
-      built.root,
-      (result) => {
-        if (result instanceof ArrayBuffer) {
-          downloadBlob(new Blob([result], { type: 'model/gltf-binary' }), filename);
-          resolve();
-        } else {
-          const json = JSON.stringify(result, null, 2);
-          downloadBlob(new Blob([json], { type: 'application/json' }), filename.replace(/\.glb$/, '.gltf'));
-          resolve();
-        }
-      },
-      (err) => reject(err),
-      { binary: true }
-    );
+/** The home with every imported 3D file loaded, ceiling left out so the rooms are visible. */
+function buildReady(state) {
+  const files = new Set(state.furniture.filter((f) => f.glb).map((f) => f.id)).size;
+  return new Promise((resolve) => {
+    let left = files;
+    const built = buildHouse3D(state, { onReady: () => { if (--left === 0) resolve(built); } });
+    built.ceilingGroup?.removeFromParent();
+    if (!files) resolve(built);
   });
 }
 
-export function exportOBJ(state, filename = 'floorplan-house.obj') {
-  const built = buildHouse3D(state);
-  const exporter = new OBJExporter();
-  const objText = exporter.parse(built.root);
-  downloadBlob(new Blob([objText], { type: 'text/plain;charset=utf-8' }), filename);
+export async function exportGLB(state) {
+  const { root } = await buildReady(state);
+  return new Blob([await new GLTFExporter().parseAsync(root, { binary: true })], { type: 'model/gltf-binary' });
+}
+
+export async function exportOBJ(state) {
+  const { root } = await buildReady(state);
+  root.updateMatrixWorld(true);
+  return new Blob([new OBJExporter().parse(root)], { type: 'text/plain;charset=utf-8' });
 }
 
 export function exportBlenderPython(state, filename = 'build_house_in_blender.py') {
@@ -194,16 +187,5 @@ def build():
 build()
 `;
 
-  downloadBlob(new Blob([script], { type: 'text/x-python;charset=utf-8' }), filename);
-}
-
-export function downloadBlob(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return script;
 }

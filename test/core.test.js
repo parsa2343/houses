@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { parseLength, fmt } from '../src/utils/units.js';
+import { parseDimensionsText } from '../src/utils/dimensionParser.js';
+import { detectRooms } from '../src/geometry/rooms.js';
+import { findConflicts, placeInRoom, snapItem, clearances } from '../src/geometry/fit.js';
+import { CATALOG, MODELS, itemParts, newItem, sizeForOption } from '../src/furniture/catalog.js';
+import { normaliseSpec, footprint } from '../src/furniture/parts.js';
+import { buildPartGeometry } from '../src/scene/partMesh.js';
+import { SAMPLE_PLANS } from '../src/data/samplePlans.js';
+
+const near = (a, b, tol = 1e-4, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} expected ${b}, got ${a}`);
+
+test('lengths parse in metric and imperial', () => {
+  near(parseLength('210'), 2.1);
+  near(parseLength('2.1 m'), 2.1);
+  near(parseLength('84"'), 2.1336);
+  near(parseLength("6' 3 1/2\""), 1.9177);
+  near(parseLength('35½ in'), 0.9017);
+  near(parseLength("15'1"), 4.5974);
+  near(parseLength('84', 0.0254), 2.1336);
+  assert.ok(Number.isNaN(parseLength('sofa')));
+  assert.equal(fmt(2.1), '210 cm');
+  assert.equal(fmt(2.1336, 'in'), `7'`);
+});
+
+test('product dimension text parses whatever the order or labels', () => {
+  const cases = [
+    ['84" W x 36" D x 32" H', [2.1336, 0.9144, 0.8128]],
+    ['84"W x 36"D x 32"H', [2.1336, 0.9144, 0.8128]],
+    ['32"H x 84"W x 36"D', [2.1336, 0.9144, 0.8128]],
+    ['210 x 95 x 82 cm', [2.1, 0.95, 0.82]],
+    ['W 160cm D 205cm H 105cm', [1.6, 2.05, 1.05]],
+    ['Height: 105 cm, Width: 160 cm, Depth: 205 cm', [1.6, 2.05, 1.05]],
+    ['1.8m x 0.9m x 0.76m', [1.8, 0.9, 0.76]],
+    ['35 1/2" x 23 5/8" x 15 3/4"', [0.9017, 0.6001, 0.4001]],
+    ["6' 3\" x 3' x 30\"", [1.905, 0.9144, 0.762]],
+    ['2280 x 950 x 830 mm', [2.28, 0.95, 0.83]],
+    ['228x95', [2.28, 0.95, null]],
+    ['84 inches wide x 36 inches deep x 32 inches high', [2.1336, 0.9144, 0.8128]],
+    ['Diameter: 120 cm, Height: 75 cm', [1.2, 1.2, 0.75]],
+  ];
+  for (const [text, [w, d, h]] of cases) {
+    const r = parseDimensionsText(text);
+    assert.ok(r, text);
+    near(r.width, w, 2e-4, text); near(r.depth, d, 2e-4, text);
+    if (h === null) assert.equal(r.height, null, text); else near(r.height, h, 2e-4, text);
+  }
+  assert.equal(parseDimensionsText('nice sofa'), null);
+});
+
+test('rooms are found with clear inner sizes', () => {
+  const box = [[0, 0, 5, 0], [5, 0, 5, 4], [5, 4, 0, 4], [0, 4, 0, 0]].map(([x1, y1, x2, y2], i) => ({ id: `w${i}`, x1, y1, x2, y2, thickness: 0.2 }));
+  const [r, ...more] = detectRooms(box);
+  assert.equal(more.length, 0);
+  near(r.width, 4.8); near(r.depth, 3.8); near(r.area, 4.8 * 3.8);
+  const split = detectRooms([...box, { id: 'p', x1: 2, y1: 0, x2: 2, y2: 4, thickness: 0.1 }]);
+  assert.equal(split.length, 2);
+  near(split[0].width, 3 - 0.1 - 0.05); near(split[1].width, 2 - 0.1 - 0.05);
+  // Dangling walls do not make or break rooms
+  assert.equal(detectRooms([...box, { id: 'n', x1: 2, y1: 0, x2: 2, y2: 1.5, thickness: 0.1 }]).length, 1);
+  assert.equal(detectRooms(SAMPLE_PLANS.apartment.walls).length, 3);
+  assert.equal(detectRooms(SAMPLE_PLANS.loft.walls).length, 2);
+  const u2 = detectRooms(SAMPLE_PLANS.unite2.walls);
+  assert.ok(u2.length >= 7, `unite2 rooms: ${u2.length}`);
+});
+
+const size = (slots, skip) => {
+  const b = new THREE.Box3();
+  for (const [, g] of slots) { g.computeBoundingBox(); b.union(g.boundingBox); }
+  return b;
+};
+
+test('every catalogue model renders at exactly its stated size', () => {
+  for (const m of CATALOG) {
+    for (const k of [1, 0.85, 1.25]) {
+      const item = newItem(m.id, { width: m.width * k, depth: m.depth * k, height: m.height * (k === 1 ? 1 : 1.05) });
+      const parts = itemParts(item);
+      const hasOver = parts.some((p) => p.over);
+      const { slots, correction } = buildPartGeometry(parts, item);
+      const b = size(slots);
+      near(b.max.x - b.min.x, item.width, 1e-4, `${m.id} width`);
+      if (!hasOver) { near(b.max.y, item.height, 1e-3, `${m.id} height`); }
+      near(b.max.z - b.min.z, item.depth, 1e-4, `${m.id} depth`);
+      assert.ok(b.min.y > -1e-4, `${m.id} floor`);
+      if (k === 1) for (const c of correction) assert.ok(c > 0.9 && c < 1.12, `${m.id} is drawn off-size before fitting: ${correction.map((v) => v.toFixed(3))}`);
+      for (const g of slots.values()) assert.ok(!g.attributes.position.array.some(Number.isNaN) && !g.attributes.normal.array.some(Number.isNaN), `${m.id} NaN`);
+      for (const p of parts) assert.ok(m.slots[p.m], `${m.id} uses unknown slot ${p.m}`);
+    }
+  }
+});
+
+test('every option of every model builds', () => {
+  for (const m of CATALOG) for (const [k, o] of Object.entries(m.options)) for (const v of Object.keys(o.values)) {
+    const item = newItem(m.id, { options: { [k]: v } });
+    Object.assign(item, sizeForOption(item, k, v));
+    const parts = itemParts(item);
+    for (const p of parts) assert.ok(m.slots[p.m], `${m.id} ${k}=${v} slot ${p.m}`);
+    const { slots, correction } = buildPartGeometry(parts, item);
+    assert.ok(slots.size > 0);
+    assert.ok(correction.every((c) => c > 0.75 && c < 1.35), `${m.id} ${k}=${v} ${correction.map((x) => x.toFixed(2))}`);
+    for (const p of parts) assert.ok(footprint(p).poly.every((q) => q.every(Number.isFinite)), `${m.id} footprint`);
+  }
+});
+
+test('custom model specs are validated and sized', () => {
+  const s = normaliseSpec({
+    name: 'Stool', width: 40, depth: 40, height: 45, materials: { seat: { kind: 'wood', color: '#aa7744' }, bad: { kind: 'evil', color: 'x' } },
+    parts: [{ s: 'cyl', m: 'seat', p: [0, 43, 0], d: [40, 4, 40] }, { s: 'nope' }, { s: 'box', m: '__proto__', p: [0, 20, 0], d: ['4', 41, null] }],
+  });
+  assert.equal(s.parts.length, 2);
+  assert.equal(s.slots.bad.kind, 'painted');
+  const { slots } = buildPartGeometry(s.parts, s);
+  const b = size(slots);
+  near(b.max.x - b.min.x, 0.4); near(b.max.y, 0.45);
+  assert.throws(() => normaliseSpec({ parts: [] }));
+  assert.throws(() => normaliseSpec(null));
+});
+
+test('fit checks, snapping and placement', () => {
+  const walls = [[0, 0, 4, 0], [4, 0, 4, 3], [4, 3, 0, 3], [0, 3, 0, 0]].map(([x1, y1, x2, y2], i) => ({ id: `w${i}`, x1, y1, x2, y2, thickness: 0.2 }));
+  const state = { walls, doors: [], furniture: [] };
+  const [room] = detectRooms(walls);
+  const sofa = { id: 's', ...newItem('sofa'), x: 2, y: 1.5, rotation: 0 };
+  assert.deepEqual(findConflicts(sofa, state), []);
+  assert.equal(findConflicts({ ...sofa, y: 0.4 }, state)[0].kind, 'wall');
+  const snapped = snapItem({ ...sofa, y: 0.1 + sofa.depth / 2 + 0.06 }, state);
+  near(snapped.y, 0.1 + sofa.depth / 2, 2e-3);
+  const back = clearances(sofa, state).find((c) => c.side === 'back');
+  near(back.dist, 1.5 - sofa.depth / 2 - 0.1, 1e-3);
+  const at = placeInRoom(sofa, room, state, 'wall');
+  assert.ok(at.fits);
+  assert.deepEqual(findConflicts({ ...sofa, ...at }, state), []);
+  state.furniture.push({ ...sofa, ...at });
+  const next = placeInRoom({ ...newItem('armchair'), id: 'a' }, room, state, 'wall');
+  assert.ok(next.fits);
+  assert.equal(placeInRoom({ ...newItem('sofa', { width: 4.2 }), id: 'b' }, room, { ...state, furniture: [] }, 'wall').fits, false);
+  assert.ok(MODELS.size > 45);
+});
+
+test('the furnished sample has no collisions and every piece stands in a room', async () => {
+  const { SAMPLE_PLANS } = await import('../src/data/samplePlans.js');
+  const { findConflicts } = await import('../src/geometry/fit.js');
+  const { detectRooms, roomAt } = await import('../src/geometry/rooms.js');
+  const p = SAMPLE_PLANS.apartment;
+  const furniture = p.furniture.map((f, i) => ({ ...f, id: `f${i}` }));
+  const rooms = detectRooms(p.walls);
+  const bad = furniture.flatMap((f) => [...findConflicts(f, { ...p, furniture }).map((c) => `${f.name}: ${c.text}`), ...(roomAt(rooms, f.x, f.y) ? [] : [`${f.name}: outside`])]);
+  assert.deepEqual(bad, []);
+});

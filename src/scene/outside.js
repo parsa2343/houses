@@ -5,7 +5,7 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SLAB } from '../furniture/stairs.js';
+import { SLAB, isStairs, openingOf } from '../furniture/stairs.js';
 import { facing } from '../geometry/faces.js';
 import { detectRooms, pointInPolygon } from '../geometry/rooms.js';
 import { wallMaterial } from './materials.js';
@@ -383,7 +383,10 @@ export function buildOutside({ levels, settings }, sun, floor) {
   const y = floor[ground] - 0.03;
   const lot = new Lot();
   const r = rng(4711);
-  const lawn = new THREE.CircleGeometry(160, 64);
+  // The lawn runs on under the house, but not across the stairs down to a basement
+  const round = new THREE.Shape(new THREE.EllipseCurve(0, 0, 160, 160).getPoints(64).slice(0, 64));
+  for (const q of (levels[ground - 1]?.furniture || []).filter(isStairs)) round.holes.push(new THREE.Path(openingOf(q).map((e) => { const [u, v] = toLocal(e.a.x, e.a.y); return new THREE.Vector2(u, -v); })));
+  const lawn = new THREE.ShapeGeometry(round);
   lawn.rotateX(-Math.PI / 2);
   { const { position: p, uv } = lawn.attributes; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i)); }
   lawn.translate(0, y - 0.01, 0);

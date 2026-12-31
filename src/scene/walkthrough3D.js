@@ -1128,7 +1128,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.span = { minX: Math.min(...spans.map((b) => b.minX)), maxX: Math.max(...spans.map((b) => b.maxX)), minZ: Math.min(...spans.map((b) => b.minZ)), maxZ: Math.max(...spans.map((b) => b.maxZ)) };
 
     const garden = hasOutside(state);
-    const gardenKey = garden ? JSON.stringify([floors.map((l) => [l.walls, l.doors, l.windows, l.name]), state.settings.outside, state.settings.look]) : '';
+    const gardenKey = garden ? JSON.stringify([floors.map((l) => [l.walls, l.doors, l.windows, l.name, stairsOf(l).map((q) => [q.x, q.y, q.width, q.depth, q.rotation, q.options])]), state.settings.outside, state.settings.look]) : '';
     const replant = gardenKey !== this.gardenKey;
     if (built.length || replant) this.placeSun();
     if (replant) {

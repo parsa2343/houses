@@ -50,6 +50,9 @@ const tx = async (mode, fn) => {
     q.onerror = () => rej(q.error);
   });
 };
+/** Small choices that belong to this device. */
+export const readPref = async (k) => { try { return await tx('readonly', (s) => s.get(`pref|${k}`)); } catch { return undefined; } };
+export const writePref = async (k, v) => { try { await tx('readwrite', (s) => s.put(v, `pref|${k}`)); } catch { /* no storage: the choice lasts until the page closes */ } };
 export const loadAutosave = async () => { try { return await tx('readonly', (s) => s.get('project')); } catch { return null; } };
 const LAYOUTS = 3; // layouts whose light is kept on this device, newest last
 const lightRange = (layout) => IDBKeyRange.bound(`light|${layout}|`, `light|${layout}|\uffff`);

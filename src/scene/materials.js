@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { lampColor } from '../furniture/warmth.js';
 import { canPaint, paintSurface } from './shaderPaint.js';
+import { quality } from '../utils/quality.js';
 
 const SIZE = 512;
 const textures = new Map();
@@ -149,6 +150,20 @@ function tex(kind) {
   return textures.get(kind);
 }
 
+/** Paints the surfaces in use again after the detail setting changed. */
+export function repaintSurfaces() {
+  for (const [kind, set] of textures) {
+    const next = detailed(kind);
+    if (!next) continue;
+    for (const k of ['map', 'normalMap', 'roughnessMap']) {
+      if (!set?.[k] || !next[k]) continue;
+      set[k].dispose(); // a texture on the graphics card cannot change size in place
+      set[k].image = next[k].image;
+      set[k].needsUpdate = true;
+    }
+  }
+}
+
 /** How the shader hides the repeat of each surface (see TILES in lightShader.js). */
 const LOOSE = new Set(['linen', 'cotton', 'rug', 'boucle', 'velvet', 'leather', 'marble', 'stone', 'concrete', 'plaster', 'soil']);
 function hideRepeat(m, kind) {
@@ -178,7 +193,7 @@ const SHINY = new Set(['planks', 'herringbone', 'tile', 'marble', 'concrete', 'w
 function detailed(kind) {
   if (!canPaint(kind)) return null;
   const m = META[kind][0];
-  const small = window.matchMedia('(pointer: coarse)').matches ? 2 : 1;
+  const small = quality.smallTextures ? 2 : 1;
   const size = (['planks', 'herringbone', 'wood', 'leaf'].includes(kind) ? 2048 : ['soil', 'bark', 'fine'].includes(kind) ? 512 : 1024) / small;
   const map = paintSurface(kind, 'map', size, m);
   if (!map) return null;

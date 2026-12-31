@@ -3,6 +3,7 @@ import { readPlan } from '../cv/planReader.js';
 import { nameRooms } from '../cv/planLabels.js';
 import { analyzeRoomPhotos, resizeImageToDataUrl } from '../cv/photoAnalyzer.js';
 import { SAMPLE_PLANS } from '../data/samplePlans.js';
+import { quality } from '../utils/quality.js';
 import { FLOORS } from '../scene/materials.js';
 import { defaultFactor, fmt, parseLength } from '../utils/units.js';
 import { $, field, h, loadImage, readFile, select, toast, unitSwitch } from './dom.js';
@@ -89,6 +90,9 @@ export function initPlanPanel(store, app) {
           field('Floor colour', h('input', { type: 'color', value: st.floorColor || FLOORS[st.floorStyle]?.color || '#cda57a', onchange: (e) => setting({ floorColor: e.target.value }) }))),
         (st.wallColor || st.floorColor) && btn('Reset colours', () => setting({ wallColor: null, floorColor: null }), 'small'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.showCeiling, onchange: (e) => setting({ showCeiling: e.target.checked }) }), 'Ceiling when walking')),
+      h('section', { class: 'sec' }, h('div', { class: 'sec-head' }, h('h3', {}, 'Quality'),
+        h('div', { class: 'seg mini', role: 'group', 'aria-label': 'Quality' }, [['Auto', false], ['Best', true]].map(([t, v]) => h('button', { type: 'button', 'aria-pressed': String(quality.best === v), onclick: () => app.setQuality(v) }, t)))),
+        h('p', { class: 'note' }, quality.best ? 'Full detail everywhere. Moving can be less smooth and the light takes longer. Kept for this device.' : 'Adjusts to this device so it stays smooth. Choose Best for full detail, however long it takes.')),
       h('section', { class: 'sec' }, h('h3', {}, 'Match your colours'),
         h('p', { class: 'note' }, 'Photos of your rooms set the wall, floor and light tones. They stay in this browser.'),
         rp.thumbs.length ? h('div', { class: 'photo-strip' }, rp.thumbs.map((t) => h('img', { src: t, alt: 'Room photo' }))) : null,

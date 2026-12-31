@@ -12,10 +12,12 @@ import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { MeshBVH, MeshBVHUniformStruct, FloatVertexAttributeTexture, BVHShaderGLSL, CENTER } from 'three-mesh-bvh';
 import { light, MAX_ROOMS } from './lightShader.js';
+import { quality } from '../utils/quality.js';
 import { isIndoors, pointInPolygon } from '../geometry/rooms.js';
 
-// Quick, then clean; a single lamp needs fewer rays than a sky seen through windows
-const SAMPLES = { base: { map: [28, 192], probes: [40, 192] }, lamp: { map: [10, 72], probes: [20, 96] } };
+// Quick, then clean, then finest (Best quality only); a single lamp needs fewer rays than a sky seen through windows
+const SAMPLES = { base: { map: [28, 192, 640], probes: [40, 192, 384] }, lamp: { map: [10, 72, 256], probes: [20, 96, 192] } };
+const level = () => (quality.best ? 2 : 1);
 const SECONDS = { base: 8, lamp: 2.5 }; // most time the clean version of a layer may take
 const MAX_LIGHTS = 16;
 const VERSION = 2; // raise when the tracing changes, so light stored by an older version is not used
@@ -200,7 +202,8 @@ void main() {
 export class RayTracer {
   constructor(renderer) {
     this.renderer = renderer;
-    this.usable = renderer.extensions.has('EXT_color_buffer_float');
+    this.able = Boolean(renderer.extensions.has('EXT_color_buffer_float'));
+    this.tooSlow = false;
     this.budget = 4000;
     this.spent = this.traced = 0;
     this.stale = true;
@@ -208,9 +211,11 @@ export class RayTracer {
     this.probes = this.map = this.job = null;
     this.kept = new Map(); // layout -> its layers by name, most recently used last
     this.sum = this.volume = null; // the light in place
-    this.fine = window.matchMedia('(pointer: fine)').matches;
-    this.points = this.fine ? 1.1e6 : 2.6e5; // most points in the light map
   }
+
+  get usable() { return this.able && (!this.tooSlow || quality.best); }
+  get fine() { return quality.fine; }
+  get points() { return this.fine ? 1.1e6 : 2.6e5; } // most points in the light map
 
   setup() {
     this.bvh = new MeshBVHUniformStruct();
@@ -231,7 +236,7 @@ export class RayTracer {
     // Compiled in the background, so the first trace does not freeze the page
     const scene = new THREE.Scene();
     for (const m of [this.trace, this.smooth, this.add, this.pack]) scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m));
-    this.renderer.compileAsync(scene, new THREE.OrthographicCamera()).then(() => { this.ready = true; }, () => { this.usable = false; });
+    this.renderer.compileAsync(scene, new THREE.OrthographicCamera()).then(() => { this.ready = true; }, () => { this.able = false; });
   }
 
   /** Collects everything solid and visible into one structure that rays can search. Doors come last. */
@@ -445,17 +450,17 @@ export class RayTracer {
   /** The next layer worth tracing: the first that is missing, else the first still rough. */
   next(wanted) {
     const list = wanted.slice(0, NAMES);
-    return list.find((w) => !this.layers.has(w.name)) || list.find((w) => !this.layers.get(w.name).clean) || null;
+    return list.find((w) => !this.layers.has(w.name)) || list.find((w) => this.layers.get(w.name).clean < level()) || null;
   }
 
   start(layer) {
     this.setLights(layer.lights);
-    const clean = this.layers.has(layer.name) ? 1 : 0;
+    const clean = this.layers.has(layer.name) ? level() : 0;
     const kind = layer.lamp ? 'lamp' : 'base';
     for (const g of [this.map, this.probes]) if (g) g.n = g.row = 0;
     let samples = SAMPLES[kind].map[clean];
-    if (clean && this.map && this.spent) samples = Math.min(samples, Math.max(SAMPLES[kind].map[0] + 8, Math.round(((this.traced / this.spent) * SECONDS[kind] * 1000) / (this.map.W * this.map.H))));
-    this.job = { name: layer.name, clean: Boolean(clean), stages: [...(this.map ? [[this.map, samples]] : []), [this.probes, SAMPLES[kind].probes[clean]]] };
+    if (clean === 1 && this.map && this.spent) samples = Math.min(samples, Math.max(SAMPLES[kind].map[0] + 8, Math.round(((this.traced / this.spent) * SECONDS[kind] * 1000) / (this.map.W * this.map.H))));
+    this.job = { name: layer.name, clean, stages: [...(this.map ? [[this.map, samples]] : []), [this.probes, SAMPLES[kind].probes[clean]]] };
   }
 
   /** Traces a slice of the layer in hand. True once it is done. */
@@ -567,7 +572,7 @@ export class RayTracer {
       if (took < 26) this.budget = Math.min(600000, this.budget * 1.5);
       else if (took > 45) this.budget = Math.max(1500, this.budget * 0.5);
       // Under about 60,000 rays' worth a second it would take minutes: leave the simple light in place
-      if (this.spent > 2500 && this.traced / this.spent < 60) this.usable = false;
+      if (this.spent > 2500 && this.traced / this.spent < 60) this.tooSlow = true;
       if (this.spent > 5000) { this.spent /= 2; this.traced /= 2; }
     }
     return this.usable ? this.budget : 0;
@@ -711,7 +716,7 @@ export class RayTracer {
       map = { data: new Uint32Array(bytes.buffer), width, height };
       if (layer.flat === flat && this.kept.get(layout)?.get(layer.name) === layer) { layer.flat = this.unpack(map); flat.dispose(); }
     }
-    return { name: layer.name, probes: layer.probes, map };
+    return { name: layer.name, probes: layer.probes, map, clean: layer.clean };
   }
 
   unpack({ data, width, height }) {
@@ -721,10 +726,10 @@ export class RayTracer {
   }
 
   /** Takes back a layer stored on the device. */
-  thaw({ name, probes, map }) {
+  thaw({ name, probes, map, clean = 1 }) {
     const size = this.probes.nx * this.probes.ny * 6 * this.probes.nz * 4;
     if (this.layers.has(name) || probes?.length !== size || Boolean(map) !== Boolean(this.map) || (map && (map.width !== this.map.W || map.height !== this.map.H))) return;
-    this.layers.set(name, { name, clean: true, probes, flat: map && this.unpack(map) });
+    this.layers.set(name, { name, clean, probes, flat: map && this.unpack(map) });
   }
 
   pass(material, target, y = 0, h = target.height) {

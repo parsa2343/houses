@@ -17,13 +17,14 @@ import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { windowGlass, buildHouse3D, roomMeta } from './houseBuilder.js';
 import { buildFurniture, placeFurniture, furnitureColliders } from './furnitureBuilder.js';
-import { setLampLevel, slotMaterial } from './materials.js';
+import { repaintSurfaces, setLampLevel, slotMaterial } from './materials.js';
 import { isIndoors, keepIndoors, pointInPolygon, roomAt, roomNames, sidesOf } from '../geometry/rooms.js';
 import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
 import { WARMTH, isLamp, isLit, lampColor, warmthOf } from '../furniture/warmth.js';
 import { loadLight, saveLight } from '../platform.js';
 import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
+import { quality } from '../utils/quality.js';
 
 const STUB = 0.1;
 const BLACK = new THREE.Color(0, 0, 0);
@@ -100,7 +101,6 @@ export class Walkthrough3D {
     this.bounds = { cx: 0, cz: 0, minX: -4, maxX: 4, minZ: -4, maxZ: 4, maxWallH: 2.8 };
     this.wallMode = 'auto'; // 'auto' | 'low' | 'full'
     this.showDims = true;
-    this.fine = window.matchMedia('(pointer: fine)').matches;
 
     this.clock = new THREE.Clock();
     this.running = false;
@@ -108,7 +108,7 @@ export class Walkthrough3D {
     this.settled = false;
     this.held = false;
     this.lastMove = 0;
-    this.pace = { factor: 1, n: 0, sum: 0, before: 0, noGain: 0, on: true, last: 0 };
+    this.pace = this.freshPace();
     this.seen = new THREE.Matrix4();
     this.audioCtx = null;
 
@@ -121,6 +121,40 @@ export class Walkthrough3D {
     this.scene.add(this.hider);
     this.bindEvents();
     this.resize();
+  }
+
+  get fine() { return quality.fine; }
+
+  /** How sharp moving frames can be. Best quality never gives up sharpness. */
+  freshPace() { return { factor: 1, n: 0, sum: 0, before: 0, noGain: 0, on: !quality.best, last: 0 }; }
+
+  /** Applies a change between Auto and Best without a reload. Light already traced stays up while finer light is made. */
+  requality(wasFine) {
+    this.pace = this.freshPace();
+    this.sizeShadow();
+    if (wasFine !== this.fine) {
+      repaintSurfaces();
+      this.around.renderTarget.dispose();
+      this.around = this.aroundCamera();
+      this.composer?.dispose();
+      this.composer = this.ao = null;
+      this.setupPost();
+      this.relight();
+    }
+    this.roomsStale = true;
+    this.resize();
+    this.applyDaylight();
+    this.changed();
+  }
+
+  aroundCamera() { return new THREE.CubeCamera(0.05, 60, new THREE.WebGLCubeRenderTarget(this.fine ? 256 : 128, { type: THREE.HalfFloatType })); }
+
+  sizeShadow() {
+    const s = this.sun.shadow;
+    s.map?.dispose();
+    s.map = null;
+    const size = Math.min(quality.best ? 4096 : 2048, this.renderer.capabilities.maxTextureSize);
+    s.mapSize.set(size, size);
   }
 
   invalidate() { this.dirty = true; }
@@ -141,11 +175,11 @@ export class Walkthrough3D {
     this.studio = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
     this.scene.environment = this.studio;
-    this.around = new THREE.CubeCamera(0.05, 60, new THREE.WebGLCubeRenderTarget(this.fine ? 256 : 128, { type: THREE.HalfFloatType }));
+    this.around = this.aroundCamera();
     this.hemi = new THREE.HemisphereLight(0xffffff, 0xcfc4b4, 0.5);
     this.sun = new THREE.DirectionalLight(0xfff1dc, 2.6);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sizeShadow();
     this.sun.shadow.bias = -0.0002;
     this.sun.shadow.normalBias = 0.02;
     this.sun.shadow.radius = 5;
@@ -447,7 +481,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** The painted sky, made once per sun direction and time of day. */
   sky(evening) {
-    const key = `${evening}|${this.sunDir.toArray().map((v) => v.toFixed(2))}`;
+    const key = `${this.fine}|${evening}|${this.sunDir.toArray().map((v) => v.toFixed(2))}`;
     if (this.skyKey !== key) {
       const canvas = paintSky(evening ? this.sunDir.clone().setY(0.03) : this.sunDir, evening, Math.min(this.fine ? 4096 : 2048, this.renderer.capabilities.maxTextureSize));
       this.skyTex?.dispose();
@@ -830,7 +864,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** Screen density. Walking keeps one density whether you move or stand, so nothing goes soft on the way. */
   ratio(still) {
-    const full = Math.min(window.devicePixelRatio || 1, 2);
+    const full = quality.density;
+    if (quality.best) return full;
     if (this.store.state.cameraMode3D === 'walk') return Math.max(Math.min(1, full), full * this.pace.factor);
     return still ? (this.pace.factor > 0.6 ? full : Math.min(full, 1.25)) : Math.min(full, 1.5) * this.pace.factor;
   }
@@ -1091,7 +1126,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   }
 
   applyCameraMode(mode, resetPosition = false, animate = false) {
-    this.pace = { factor: 1, n: 0, sum: 0, before: 0, noGain: 0, on: true, last: 0 };
+    this.pace = this.freshPace();
     this.setFov();
     this.updateVisibility();
     this.placeSun();

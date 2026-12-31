@@ -18,9 +18,19 @@ import { initSheet } from './ui/sheet.js';
 import { initDragIn } from './ui/dragIn.js';
 import { initCustom } from './ui/custom.js';
 import { initWalkControls } from './ui/walkControls.js';
-import { loadAutosave, saveFile, writeAutosave } from './platform.js';
+import { loadAutosave, readPref, saveFile, writeAutosave, writePref } from './platform.js';
+import { quality } from './utils/quality.js';
 
 await loadPhotos();
+// Best can be more than a small device holds. If the page went down soon after starting with it, start in Auto.
+let fellBack = false;
+quality.best = (await readPref('quality')) === 'best';
+if (quality.best && await readPref('trying')) { quality.best = false; fellBack = true; writePref('quality', 'auto'); writePref('trying', false); }
+let trying = 0;
+const settle = () => { clearTimeout(trying); trying = 0; writePref('trying', false); };
+const tryBest = () => { clearTimeout(trying); writePref('trying', true); trying = setTimeout(settle, 25000); };
+if (quality.best) tryBest();
+document.addEventListener('visibilitychange', () => { if (document.hidden && trying) settle(); });
 const { state } = store;
 
 // ------------------------------------------------------------------ views
@@ -124,6 +134,16 @@ const app = {
     refresh('planLoaded');
   },
   openTab: (t) => openPanel(t),
+  async setQuality(best) {
+    if (quality.best === best) return;
+    const wasFine = quality.fine;
+    quality.best = best;
+    writePref('quality', best ? 'best' : 'auto');
+    if (best) tryBest(); else settle();
+    plan.render();
+    viewer.requality(wasFine);
+    toast(best ? 'Best quality is on. The light in Walk gets finer over the next minute or so.' : 'Quality now follows what this device can do.', 4500);
+  },
   setUnits(u) { state.settings.units = u; library.render(); plan.render(); store.emit('settings'); },
   startSwap() {
     const f = state.selected?.type === 'furniture' && store.getFurniture(state.selected.id);
@@ -507,6 +527,7 @@ async function boot() {
   setView('room');
   library.render();
   booted = true;
+  if (fellBack) toast('The page stopped early last time, so quality is back on Auto. Best is in the Home tab.', 7000);
 }
 boot();
 

@@ -1,0 +1,85 @@
+/** "My houses": homes saved under a name, to open, rename or delete later. */
+import { deleteHouse, listHouses, openHouse, renameHouse, saveHouse } from '../platform.js';
+import { genId } from '../state/store.js';
+import { h, toast } from './dom.js';
+import { during } from './progress.js';
+
+export function initHouses(store, app) {
+  const dlg = h('dialog', { id: 'houses-dialog', 'aria-labelledby': 'houses-title' });
+  const body = h('div', { class: 'dlg-body' });
+  dlg.append(h('div', { class: 'dlg-head' }, h('h2', { id: 'houses-title' }, 'My houses'), h('button', { type: 'button', class: 'btn small', onclick: () => dlg.close() }, 'Close')), body);
+  document.body.append(dlg);
+  let list = [];
+  let state = 'loading'; // loading, ready, failed
+  /** The saved house now open. It lives in the settings, so undo and reopening the page keep it true. */
+  const now = () => store.state.settings.saved || null;
+  const be = (v) => { store.state.settings.saved = v; };
+  let wish = ''; // a name to suggest
+  let edit = null; // { id, what: 'rename' | 'delete' }
+  let busy = false;
+
+  const btn = (text, onclick, cls = '') => h('button', { type: 'button', class: `btn ${cls}`, disabled: busy, onclick }, text);
+  const guard = (work, wrong) => async () => { if (busy) return; busy = true; render(); try { await work(); } catch (e) { console.warn(wrong, e?.code || e?.message); toast(`${wrong} ${e?.code ? 'Try again in a moment.' : e?.message || ''}`, 5000); } busy = false; render(); };
+  const refresh = () => listHouses((l, done, failed) => { list = l; state = failed ? 'failed' : done ? 'ready' : 'loading'; if (dlg.open) paintList(); });
+
+  const describe = () => {
+    const floors = store.floors();
+    const rooms = floors.reduce((n, l) => n + app.countRooms(l), 0);
+    return `${rooms} ${rooms === 1 ? 'room' : 'rooms'}${floors.length > 1 ? `, ${floors.length} storeys` : ''}`;
+  };
+  async function save(name, over) {
+    name = name.trim().slice(0, 60);
+    if (!name) { toast('Give the house a name first.'); return; }
+    const old = over && list.find((q) => q.id === over);
+    await during(`Saving ${name}`, async (t) => {
+      t.step(`Saving ${name}`, 0.95, 4);
+      const about = { id: over || genId('house').replace(/[^\w-]/g, ''), name, at: Date.now(), note: describe(), pic: await app.thumb() };
+      const place = await saveHouse(about, JSON.stringify(JSON.parse(store.exportProjectJSON())), old);
+      be({ id: about.id, name });
+      store.emit('settings');
+      toast(place === 'account' ? `${name} is saved. It opens on any device where you use this page.` : `${name} is saved in this browser only.`, 5000);
+    });
+    await refresh();
+  }
+
+  const holder = h('div', { class: 'houses' });
+  function paintList() {
+    if (dlg.contains(document.activeElement) && holder.contains(document.activeElement) && edit?.what === 'rename') return; // someone is typing
+    holder.replaceChildren(...list.map((q) => {
+      const when = new Date(q.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+      const mode = edit?.id === q.id ? edit.what : '';
+      const finish = guard(async () => { const v = holder.querySelector('input')?.value.trim().slice(0, 60); edit = null; if (v && v !== q.name) { await renameHouse(q, v); q.name = v; if (now()?.id === q.id) be({ id: q.id, name: v }); } }, 'It could not be renamed.');
+      return h('article', { class: 'house-row' },
+        q.pic?.startsWith('data:image/') ? h('img', { src: q.pic, alt: '' }) : h('span', { class: 'house-pic' }),
+        h('div', { class: 'house-text' }, mode === 'rename'
+          ? h('input', { type: 'text', value: q.name, maxlength: 60, 'aria-label': 'New name', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(); } } })
+          : h('strong', {}, q.name), h('span', { class: 'note' }, `${q.note || ''}${q.note ? ', ' : ''}${when}${q.place === 'here' && state === 'ready' ? ', in this browser only' : ''}${now()?.id === q.id ? ', open now' : ''}`)),
+        h('div', { class: 'actions' }, ...(mode === 'rename' ? [btn('Save name', finish, 'primary small'), btn('Cancel', () => { edit = null; render(); }, 'small')]
+          : mode === 'delete' ? [btn('Delete for good', guard(async () => { await deleteHouse(q); edit = null; if (now()?.id === q.id) be(null); list = list.filter((p) => p !== q); toast(`${q.name} is deleted.`); }, 'It could not be deleted.'), 'danger small'), btn('Keep', () => { edit = null; render(); }, 'small')]
+            : [btn('Open', guard(async () => {
+              const data = JSON.parse(await during(`Opening ${q.name}`, (t) => { t.step(`Opening ${q.name}`, 0.95, 4); return openHouse(q); }));
+              dlg.close();
+              app.openRooms({ ...data, settings: { ...data.settings, saved: { id: q.id, name: q.name } } });
+              toast(`${q.name} is open. Undo brings back what you had before.`, 4500);
+            }, 'It could not be opened.'), 'primary small'), btn('Rename', () => { edit = { id: q.id, what: 'rename' }; render(); holder.querySelector('input')?.select(); }, 'small'), btn('Delete', () => { edit = { id: q.id, what: 'delete' }; render(); }, 'small')])));
+    }), ...[state === 'loading' && h('p', { class: 'note', role: 'status' }, 'Looking for your houses…'),
+      state === 'failed' && h('p', { class: 'note', role: 'status' }, 'Houses saved to your account cannot be reached right now.'),
+      state === 'ready' && !list.length && h('p', { class: 'note' }, 'Nothing saved yet.')].filter(Boolean));
+  }
+  function render() {
+    const current = now();
+    const name = h('input', { type: 'text', maxlength: 60, value: current?.name || wish, placeholder: 'For example: Saint-Lambert house', oninput: (e) => { wish = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); (current ? over : fresh)(); } } });
+    const fresh = guard(() => save(name.value), 'The house could not be saved.');
+    const over = guard(() => save(name.value, current.id), 'The house could not be saved.');
+    body.replaceChildren(
+      h('section', { class: 'photo-room' }, h('label', { class: 'field' }, h('span', {}, 'Name of the house in view'), name),
+        h('div', { class: 'actions' }, current ? btn(`Save changes to ${current.name}`, over, 'primary') : btn('Save this house', fresh, 'primary'), current && btn('Save as a new one', fresh))),
+      holder);
+    paintList();
+  }
+  return {
+    open() { edit = null; state = 'loading'; render(); dlg.showModal(); refresh(); },
+    /** Another home was opened, which may bring a name. */
+    fresh(name = '') { wish = name; },
+  };
+}

@@ -4,6 +4,7 @@ import { analyzeRoomPhotos, resizeImageToDataUrl } from '../cv/photoAnalyzer.js'
 import { claudeSample } from '../platform.js';
 import { defaultFactor, fmt, parseLength } from '../utils/units.js';
 import { field, h, loadImage, readFile, select, toast } from './dom.js';
+import { track } from './progress.js';
 
 const MOST = 6; // photos of one room
 const WHY = {
@@ -21,6 +22,7 @@ export function initRoomPhotos(store, app) {
   let open = null; // the photo being marked
   let furnish = true;
   let busy = null;
+  let bar = null;
   let ready = null;
   let note = '';
   const say = (t) => { note = t; const n = body.querySelector('[role=status]'); if (n) n.textContent = t; };
@@ -89,7 +91,7 @@ export function initRoomPhotos(store, app) {
   function render() {
     const u = store.state.settings.units;
     if (busy) {
-      body.replaceChildren(h('p', { role: 'status' }, note), h('div', { class: 'progress-line' }), h('p', { class: 'note' }, 'You can close this and carry on. It opens again when the room is ready.'), h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => { busy.abort(); busy = null; note = 'Stopped.'; render(); } }, 'Stop')));
+      body.replaceChildren(h('p', { role: 'status' }, note), bar.copy(), h('p', { class: 'note' }, 'You can close this and carry on. It opens again when the room is ready.'), h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: () => { busy.abort(); busy = null; bar.done(); note = 'Stopped.'; render(); } }, 'Stop')));
       return;
     }
     if (ready) {
@@ -163,6 +165,8 @@ export function initRoomPhotos(store, app) {
     if (bare) { open = bare.photos.includes(open) ? open : bare.photos[0]; note = `Choose a known size and place its two dots${used.length > 1 ? ` in a photo of ${bare.name || `room ${rooms.indexOf(bare) + 1}`}` : ''} first.`; render(); return; }
     const run = new AbortController();
     busy = run;
+    bar = track('Measuring the rooms');
+    bar.step('Measuring the rooms from your photos', 0.96, 60);
     note = `Measuring ${used.length === 1 ? 'the room' : `${used.length} rooms`} from your photos. This can take a minute or two.`;
     render();
     try {
@@ -182,7 +186,7 @@ export function initRoomPhotos(store, app) {
       console.warn('Rooms from photos:', e?.code || '', e?.message);
       note = WHY[e?.code] || (e?.code ? 'Claude could not read these photos. Try again, or add a clearer photo.' : e.message);
     }
-    if (busy === run) busy = null;
+    if (busy === run) { busy = null; bar.done(); }
     render();
     if (!dlg.open) dlg.showModal();
   }

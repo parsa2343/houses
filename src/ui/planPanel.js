@@ -7,6 +7,8 @@ import { quality } from '../utils/quality.js';
 import { SLAB } from '../furniture/stairs.js';
 import { FLOORS } from '../scene/materials.js';
 import { defaultFactor, fmt, parseLength } from '../utils/units.js';
+import { during, track } from './progress.js';
+import { hasOutside } from '../scene/outside.js';
 import { $, field, h, loadImage, readFile, select, toast, unitSwitch } from './dom.js';
 
 export function initPlanPanel(store, app) {
@@ -30,7 +32,8 @@ export function initPlanPanel(store, app) {
     s().settings.pixelsPerMeter = Math.max(20, Math.round(Math.max(image.width, image.height) / 12)); // about 12 m wide until calibrated
     s().blueprint = { image, url, name: file.name, widthPx: image.width, heightPx: image.height, opacity: 0.55, visible: true };
     app.setMode('2d');
-    detect(true);
+    app.drawPlan();
+    await during('Finding walls, doors and rooms', () => detect(true));
     app.fitPlan();
   }
 
@@ -52,13 +55,15 @@ export function initPlanPanel(store, app) {
   /** Room names and printed sizes, read by Claude where the page can reach it. */
   async function labels(turn) {
     const { blueprint } = s();
+    const t = track('Reading room names and sizes');
+    t.step('Reading room names and sizes', 0.95, 25);
     try {
       const got = await nameRooms(blueprint.image, s());
       if (!got || turn !== reading || s().blueprint !== blueprint) return;
       for (const m of got.names) store.state.roomMeta.push(m);
       if (got.factor && !blueprint.measured) { blueprint.measured = true; store.rescaleAll(got.factor); app.fitPlan(); } else store.emit('geometry');
       toast(got.factor ? 'Room names and the printed sizes are read, and the scale is set from them.' : 'Room names are read from the plan.', 5000);
-    } catch (e) { console.warn('Labels were not read:', e.message); }
+    } catch (e) { console.warn('Labels were not read:', e.message); } finally { t.done(); }
   }
 
   function floorsSection() {
@@ -76,6 +81,7 @@ export function initPlanPanel(store, app) {
     const { settings: st, blueprint: bp, cv, roomPhotos: rp } = s();
     const setting = (patch) => { store.pushHistory(); Object.assign(st, patch); store.emit('geometry'); };
     root.replaceChildren(...[
+      h('section', { class: 'sec' }, h('h3', {}, 'My houses'), h('p', { class: 'note' }, 'Save this home under a name, and open the ones you saved.'), h('div', { class: 'actions' }, btn('Save or open a house', () => app.myHouses()))),
       h('section', { class: 'sec' }, h('h3', {}, 'Start from'),
         h('div', { class: 'actions' }, pick('Upload a floor plan', (f) => loadPlan(f[0]), false, 'primary'), btn('Design a house', () => app.house()), btn('Use room photos', () => app.roomPhotos()), btn('Empty room', () => app.newRoom())),
         field('Sample homes', h('select', { onchange: (e) => { const p = SAMPLE_PLANS[e.target.value]; if (p) app.loadPlan(p); } }, h('option', { value: '' }, 'Choose…'), Object.entries(SAMPLE_PLANS).map(([k, p]) => h('option', { value: k }, p.label))))),
@@ -84,7 +90,7 @@ export function initPlanPanel(store, app) {
         slider('Picture strength', 10, 100, 1, Math.round(bp.opacity * 100), (v) => `${v}%`, (v) => { bp.opacity = v / 100; app.drawPlan(); }),
         slider('Wall darkness', 40, 230, 1, cv.threshold, String, (v) => { cv.threshold = v; }),
         slider('Shortest wall', 0.25, 2, 0.05, cv.minWallMeters, (v) => fmt(v, st.units), (v) => { cv.minWallMeters = v; }),
-        h('div', { class: 'actions' }, btn('Find walls again', () => detect(false)), btn('Set scale', () => { app.setMode('2d'); app.setTool('calibrate'); }))),
+        h('div', { class: 'actions' }, btn('Find walls again', () => during('Finding walls, doors and rooms', () => detect(false))), btn('Set scale', () => { app.setMode('2d'); app.setTool('calibrate'); }))),
       floorsSection(),
       h('section', { class: 'sec' }, h('h3', {}, 'Building'),
         h('div', { class: 'sec-head' }, h('span', { class: 'note' }, 'Measurements in'), unitSwitch(st.units, app.setUnits)),
@@ -103,7 +109,8 @@ export function initPlanPanel(store, app) {
           field('Wall colour', h('input', { type: 'color', value: st.wallColor || '#f6f4ef', onchange: (e) => setting({ wallColor: e.target.value }) })),
           field('Floor colour', h('input', { type: 'color', value: st.floorColor || FLOORS[st.floorStyle]?.color || '#cda57a', onchange: (e) => setting({ floorColor: e.target.value }) }))),
         (st.wallColor || st.floorColor) && btn('Reset colours', () => setting({ wallColor: null, floorColor: null }), 'small'),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.showCeiling, onchange: (e) => setting({ showCeiling: e.target.checked }) }), 'Ceiling when walking')),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.showCeiling, onchange: (e) => setting({ showCeiling: e.target.checked }) }), 'Ceiling when walking'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: hasOutside(s()), onchange: (e) => setting({ outside: e.target.checked }) }), 'Show the outside, with a garden')),
       h('section', { class: 'sec' }, h('div', { class: 'sec-head' }, h('h3', {}, 'Quality'),
         h('div', { class: 'seg mini', role: 'group', 'aria-label': 'Quality' }, [['Auto', false], ['Best', true]].map(([t, v]) => h('button', { type: 'button', 'aria-pressed': String(quality.best === v), onclick: () => app.setQuality(v) }, t)))),
         h('p', { class: 'note' }, quality.best ? 'Full detail everywhere. Moving can be less smooth and the light takes longer. Kept for this device.' : 'Adjusts to this device so it stays smooth. Choose Best for full detail, however long it takes.')),

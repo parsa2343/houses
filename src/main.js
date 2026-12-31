@@ -6,7 +6,7 @@ import { loadPhotos } from './scene/photos.js';
 import { exportBlenderPython, exportGLB, exportOBJ } from './export/exporters.js';
 import { SAMPLE_PLANS } from './data/samplePlans.js';
 import { isFlat, placeInRoom, snapItem } from './geometry/fit.js';
-import { roomAt, roomNames, roomsOf } from './geometry/rooms.js';
+import { detectRooms, roomAt, roomNames, roomsOf } from './geometry/rooms.js';
 import { defaultFactor, fmt, parseLength } from './utils/units.js';
 import { $, h, isNarrow, loadImage, readFile, toast } from './ui/dom.js';
 import { initLibrary } from './ui/library.js';
@@ -23,6 +23,9 @@ import { outerShell, placeStairs, stairsOf, takenBy } from './geometry/storeys.j
 import { initWalkControls } from './ui/walkControls.js';
 import { loadAutosave, readPref, saveFile, writeAutosave, writePref } from './platform.js';
 import { quality } from './utils/quality.js';
+import { initHouses } from './ui/houses.js';
+import { during, track } from './ui/progress.js';
+import { groundOf, hasOutside } from './scene/outside.js';
 
 await loadPhotos();
 // Best can be more than a small device holds. If the page went down soon after starting with it, start in Auto.
@@ -48,11 +51,17 @@ const editor = new BlueprintEditor($('blueprint-canvas'), store, {
   },
 });
 let walk = null;
+let loading = null;
+const started = () => $('start')?.remove();
+setTimeout(started, 90000);
 const viewer = new Walkthrough3D($('viewport-3d'), store, {
   onPointerLockChange: () => walk?.update(),
   onDoorPrompt: (i) => walk?.door(i),
   onAnchor: (a) => placeSelBar(a),
   onRooms: () => renderRoomPicker(),
+  onLoad: (words, share) => { if (words === null) { loading?.done(); loading = null; } else (loading ??= track(words)).set(share, words); },
+  onFrame: started,
+  onOutside: () => { renderFloors(); renderRoomPicker(); renderSelBar(); },
   onLevel: (step) => store.showLevel(state.level + step),
   onModelError: (item, e) => toast(`${item.name} could not be shown. ${e.message}`),
 });
@@ -61,7 +70,7 @@ walk = initWalkControls(store, viewer);
 /** Walls and finishes need a rebuild of the shell; furniture alone does not. */
 let shell = '';
 const shellKey = () => {
-  const { units, evening, pixelsPerMeter, ...s } = state.settings;
+  const { units, evening, pixelsPerMeter, saved, ...s } = state.settings;
   const { thumbs, ...rp } = state.roomPhotos;
   const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);
   return JSON.stringify([state.level, steps(state.levels[state.level - 1]), state.levels[state.level + 1] ? steps(state) : 0, state.walls, state.doors, state.windows, state.roomMeta.map(({ name, light, ...m }) => m), s, rp]);
@@ -139,6 +148,23 @@ const app = {
     refresh('planLoaded');
   },
   openTab: (t) => openPanel(t),
+  /** The leaf of a door in the 3D view. */
+  canSwing: (id) => state.mode === '3d' && viewer.canSwing(id),
+  isDoorOpen: (id) => viewer.isDoorOpen(id),
+  swingDoor: (id) => viewer.swingDoor(id),
+  myHouses: () => houses.open(),
+  countRooms: (l) => detectRooms(l.walls).length,
+  /** A small picture of the view, for the list of saved houses. */
+  async thumb() {
+    try {
+      if (state.mode === '2d') editor.render();
+      const img = await createImageBitmap(state.mode === '2d' ? $('blueprint-canvas') : await viewer.snapshot());
+      const c = h('canvas', { width: 192, height: 128 });
+      const k = Math.max(192 / img.width, 128 / img.height);
+      c.getContext('2d').drawImage(img, (192 - img.width * k) / 2, (128 - img.height * k) / 2, img.width * k, img.height * k);
+      return c.toDataURL('image/jpeg', 0.72);
+    } catch { return null; }
+  },
   async setQuality(best) {
     if (quality.best === best) return;
     const wasFine = quality.fine;
@@ -182,7 +208,13 @@ const app = {
   },
   removeFloor() { const n = state.levels[state.level]?.name; store.removeLevel(); toast(`${n} removed. Undo brings it back.`); },
   roomPhotos: () => roomPhotos.open(),
-  openRooms(data) { app.loadPlan(data); plan.render(); if (state.mode === '2d') setView('room'); },
+  openRooms(data, name) {
+    app.loadPlan(data);
+    houses.fresh(name);
+    plan.render();
+    if (view() !== 'room') setView('room');
+    if (hasOutside(state)) viewer.setOutside(true); // a house is first seen from the street
+  },
   async newRoom() {
     const u = state.settings.units;
     const r = await ask('Empty room', [['Width', fmt(4.2, u)], ['Depth', fmt(3.6, u)]], 'Create room', 'Measure from wall face to wall face.');
@@ -285,6 +317,7 @@ const inspector = initInspector(store, app);
 const plan = initPlanPanel(store, app);
 const roomPhotos = initRoomPhotos(store, app);
 const house = initHouse(store, app);
+const houses = initHouses(store, app);
 
 // ------------------------------------------------------------------ dialogs
 
@@ -343,10 +376,25 @@ $('stage').addEventListener('drop', (e) => { e.preventDefault(); drags = 0; drop
 
 // ------------------------------------------------------------------ room view controls
 
+/** The whole house from the street, or in Walk the garden in front of the door. */
+function goOutside() {
+  if (state.mode === '2d') setView('room');
+  if (view() === 'walk') {
+    const g = groundOf(state);
+    if (g !== state.level && state.levels.length) { store.showLevel(g); sync(); }
+    if (!viewer.yard) { toast('There is no front door yet. Add a door to an outer wall in the Floor plan view.', 5000); return; }
+  }
+  viewer.setOutside(true);
+}
 function renderFloors() {
   const { levels, level } = state;
-  $('floors').hidden = levels.length < 2;
-  $('floors').replaceChildren(...levels.map((l, i) => h('button', { type: 'button', 'aria-pressed': String(i === level), title: l.name, onclick: () => { if (i !== state.level) store.showLevel(i); } }, l.name)).reverse());
+  const garden = hasOutside(state);
+  const out = garden && state.mode === '3d' && viewer.showOutside;
+  $('floors').hidden = levels.length < 2 && !garden;
+  if ($('floors').hidden) return;
+  const inside = levels.length ? levels : [{ name: 'Inside' }];
+  $('floors').replaceChildren(...[garden && h('button', { type: 'button', 'aria-pressed': String(out), onclick: goOutside }, 'Outside'),
+    ...inside.map((l, i) => h('button', { type: 'button', 'aria-pressed': String(!out && i === level), title: l.name, onclick: () => { if (viewer.showOutside) viewer.setOutside(false); if (i !== state.level) store.showLevel(i); } }, l.name)).reverse()].filter(Boolean));
 }
 function renderRoomPicker() {
   const rooms = roomsOf(state);
@@ -460,6 +508,7 @@ function refresh(reason) {
 let queued = false;
 store.subscribe((_, reason) => {
   if (reason === 'selection' && state.selected) setTab(state.selected.type === 'floor' ? 'room' : 'objects');
+  if (reason === 'level' && view() === 'walk') { sync(); renderFloors(); return; } // you took the stairs: nothing changed but where you are
   if (reason !== 'move') autosave();
   if (reason === 'move') { refresh('move'); return; }
   if (reason === 'selection') { if (state.mode === '2d') editor.render(); else viewer.refreshOverlay(); refresh(reason); return; }
@@ -512,14 +561,15 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleMenu(f
 const ACTS = {
   save: () => saveFile(new Blob([store.exportProjectJSON()], { type: 'application/json' }), 'planwalk-project.json'),
   png: async () => { if (state.mode === '2d') { editor.render(); return saveFile(await new Promise((r) => $('blueprint-canvas').toBlob(r)), 'planwalk-plan.png'); } return saveFile(await viewer.snapshot(), 'planwalk-room.png'); },
-  glb: async () => saveFile(await exportGLB(state), 'planwalk-home.glb'),
-  obj: async () => saveFile(await exportOBJ(state), 'planwalk-home.obj'),
+  glb: () => during('Building the 3D file', async () => saveFile(await exportGLB(state), 'planwalk-home.glb')),
+  obj: () => during('Building the 3D file', async () => saveFile(await exportOBJ(state), 'planwalk-home.obj')),
   py: () => saveFile(new Blob([exportBlenderPython(state)]), 'build_house_in_blender.py'),
 };
 menu.addEventListener('click', async (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (!act) return;
   if (act === 'open') { $('input-project').click(); return; }
+  if (act === 'houses') { houses.open(); return; }
   try { toast(`Saved ${await ACTS[act]()}`); } catch (err) { console.error(err); toast(`That could not be saved. ${err.message || ''}`); }
 });
 $('input-project').addEventListener('change', async (e) => {
@@ -530,6 +580,7 @@ $('input-project').addEventListener('change', async (e) => {
     const data = JSON.parse(await readFile(f, 'Text'));
     if (!Array.isArray(data.walls)) throw new Error('no walls');
     app.loadPlan(data);
+    houses.fresh(f.name.replace(/\.json$/i, ''));
     toast(`Opened ${f.name}`);
   } catch { toast(`${f.name} is not a PlanWalk project.`); }
 });

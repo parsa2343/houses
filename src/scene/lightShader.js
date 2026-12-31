@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 
 export const MAX_PANES = 12;
-export const MAX_ROOMS = 12;
+export const MAX_ROOMS = 16;
 const zeros = (n = MAX_PANES) => Array.from({ length: n }, () => new THREE.Vector4());
 
 export const light = {
@@ -33,6 +33,13 @@ export const light = {
   beamDir: { value: new THREE.Vector3(0, -1, 0) },
   beamTint: { value: new THREE.Color(1, 0.86, 0.66) },
 };
+
+/** The light of one storey, put in place of another's just before that storey is drawn. */
+const SHARED = new Set(['beamDir', 'beamTint']);
+const KEYS = Object.keys(light).filter((k) => !SHARED.has(k));
+export const lightSet = () => Object.fromEntries(KEYS.map((k) => { const { value: v } = light[k]; return [k, Array.isArray(v) ? v.map(() => new THREE.Vector4()) : v?.isVector3 ? new THREE.Vector3(1, 1, 1) : typeof v === 'number' ? 0 : null]; }));
+export const stashLight = (set) => { for (const k of KEYS) set[k] = light[k].value; };
+export const wearLight = (set) => { for (const k of KEYS) light[k].value = set[k]; };
 
 const BEAMS = /* glsl */`
 uniform int paneCount;
@@ -124,6 +131,9 @@ float contact(vec3 at, vec3 n) {
 }
 // 0 where no line towards the sun passes a pane, which spares the shadow lookup
 float sunReaches(vec3 at) {
+  #ifdef OUTDOORS
+    return 1.0;
+  #endif
   if (sunGate < 0.5) return 1.0;
   for (int i = 0; i < paneCount; i++) {
     vec3 o = at - paneAt[i].xyz;
@@ -212,7 +222,11 @@ function patch(shader) {
       mat3 toWorld = transpose(mat3(viewMatrix));
       vec3 atWorld = cameraPosition - toWorld * vViewPosition;
       ${LIGHTS}
-      float baked = roomMix;
+      #ifdef OUTDOORS
+        float baked = 0.0;
+      #else
+        float baked = roomMix;
+      #endif
       vec3 arriving = vec3(0.0);
       if (baked > 0.0) {
         vec3 n0 = toWorld * nonPerturbedNormal, n1 = toWorld * normal;

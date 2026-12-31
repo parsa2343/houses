@@ -30,7 +30,8 @@
         <div class="menu">
           <button id="btn-menu" class="btn primary" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu-list">Save</button>
           <div id="menu-list" class="menu-list" hidden>
-            <button type="button" data-act="save"><b>Save project</b><span>A file you can reopen on any device</span></button>
+            <button type="button" data-act="houses"><b>My houses</b><span>Save this one under a name, open others</span></button>
+            <button type="button" data-act="save"><b>Project file</b><span>A file you can reopen on any device</span></button>
             <button type="button" data-act="open"><b>Open project</b><span>Load a saved project file</span></button>
             <hr />
             <button type="button" data-act="png"><b>Picture of this view</b><span>PNG image</span></button>
@@ -45,6 +46,7 @@
 
     <main id="workspace">
       <div id="stage">
+        <div id="start" role="status"><p>Building your rooms</p><div class="job-bar"><i></i></div></div>
         <nav class="seg views" aria-label="View">
           <button type="button" data-view="room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM12 12l8-4.500M12 12v9M12 12L4 7.500"/></svg>3D view</button>
           <button type="button" data-view="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h8M12 4v9M12 17v3"/></svg>Floor plan</button>

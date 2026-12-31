@@ -20,8 +20,10 @@ const SAMPLES = { base: { map: [28, 192, 640], probes: [40, 192, 384] }, lamp: {
 const level = () => (quality.best ? 2 : 1);
 const SECONDS = { base: 8, lamp: 2.5 }; // most time the clean version of a layer may take
 const MAX_LIGHTS = 16;
-const VERSION = 2; // raise when the tracing changes, so light stored by an older version is not used
-const KEPT = 5; // layouts kept at hand, so a door opened and closed again costs nothing
+const VERSION = 3; // raise when the tracing changes, so light stored by an older version is not used
+/** What belongs to one storey: each keeps its own shapes, grids and light, and they take turns in the tracer. */
+const OWN = ['shape', 'charts', 'places', 'probes', 'map', 'job', 'shell', 'volume', 'sum', 'stale', 'bvh', 'paint'];
+export const tracerSet = () => ({ ...Object.fromEntries(OWN.map((k) => [k, null])), stale: true });
 const NAMES = 26; // most layers a layout may have
 const VERT = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 const vec4s = () => Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4());
@@ -209,8 +211,22 @@ export class RayTracer {
     this.stale = true;
     this.ready = false;
     this.probes = this.map = this.job = null;
+    this.keep = 5; // layouts kept at hand
     this.kept = new Map(); // layout -> its layers by name, most recently used last
     this.sum = this.volume = null; // the light in place
+  }
+
+  stash(set) { for (const k of OWN) set[k] = this[k]; }
+  wear(set) { for (const k of OWN) this[k] = set[k]; }
+
+  /** Done for now: lets go of the working grids, which the graphics card gets again if they are needed. */
+  rest() { for (const g of [this.probes, this.map]) if (g) for (const t of [g.place, g.facing, ...g.sums]) t.dispose(); }
+
+  /** Forgets one storey. */
+  drop() {
+    this.clearGrid();
+    for (const t of [this.volume, this.sum, this.paint, this.shell]) t?.dispose?.();
+    this.bvh?.dispose?.();
   }
 
   get usable() { return this.able && (!this.tooSlow || quality.best); }
@@ -218,13 +234,11 @@ export class RayTracer {
   get points() { return this.fine ? 1.1e6 : 2.6e5; } // most points in the light map
 
   setup() {
-    this.bvh = new MeshBVHUniformStruct();
-    this.paint = new FloatVertexAttributeTexture();
     const u = (v) => ({ value: v });
     this.trace = new THREE.ShaderMaterial({
       vertexShader: VERT, fragmentShader: TRACE, depthTest: false, depthWrite: false,
       uniforms: {
-        bvh: u(this.bvh), paint: u(this.paint), place: u(null), facing: u(null), before: u(null), n: u(0),
+        bvh: u(new MeshBVHUniformStruct()), paint: u(new FloatVertexAttributeTexture()), place: u(null), facing: u(null), before: u(null), n: u(0),
         windowCount: u(0), winAt: u(vec4s()), winDir: u(vec4s()), lampCount: u(0), lampAt: u(vec4s()),
         skyLight: u(new THREE.Color()), lampHue: u(Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector3(1, 1, 1))), sunTint: u(new THREE.Color()), sunDir: u(new THREE.Vector3(0, 1, 0)), bounce: u(new THREE.Color()),
       },
@@ -239,14 +253,17 @@ export class RayTracer {
     this.renderer.compileAsync(scene, new THREE.OrthographicCamera()).then(() => { this.ready = true; }, () => { this.able = false; });
   }
 
-  /** Collects everything solid and visible into one structure that rays can search. Doors come last. */
+  /**
+   * Collects everything solid and visible into one structure that rays can search. Door leaves are left out, so that
+   * the light is worked out once and holds whether doors stand open or closed. Stairwells come last.
+   */
   build(root, rooms) {
     const meshes = [];
     let verts = 0;
     let tris = 0;
     root.updateMatrixWorld(true);
     root.traverseVisible((o) => {
-      if (!o.isMesh || o.isInstancedMesh) return; // thin bars cast no light worth tracing
+      if (!o.isMesh || o.isInstancedMesh || o.userData.swings) return; // thin bars cast no light worth tracing
       const m = Array.isArray(o.material) ? o.material[0] : o.material;
       if (m.transparent || m.userData.lamp) return;
       meshes.push([o, m]);
@@ -254,7 +271,7 @@ export class RayTracer {
       tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
     });
     if (!tris || tris > 1.5e6) return false;
-    const moves = ([o]) => { for (let c = o; c; c = c.parent) if (c.name === 'Doors') return 1; return 0; };
+    const moves = ([o]) => { for (let c = o; c; c = c.parent) if (c.name === 'Doors' || c.name === 'WellAbove' || c.name === 'WellBelow') return 1; return 0; };
     meshes.sort((a, b) => moves(a) - moves(b));
     let still = 0;
     const pos = new Float32Array(verts * 3);
@@ -297,6 +314,8 @@ export class RayTracer {
     shell.setAttribute('position', g.attributes.position);
     shell.setIndex(new THREE.BufferAttribute(idx.slice(0, still), 1));
     this.shell = shell;
+    this.bvh ??= new MeshBVHUniformStruct();
+    this.paint ??= new FloatVertexAttributeTexture();
     this.bvh.updateFrom(new MeshBVH(g, { strategy: CENTER, maxLeafTris: 4, maxDepth: 44 }));
     this.paint.updateFrom(new THREE.BufferAttribute(col, 3));
     return true;
@@ -447,7 +466,7 @@ export class RayTracer {
     this.kept.delete(layout);
     this.kept.set(layout, layers);
     for (const [k, old] of this.kept) {
-      if (this.kept.size <= KEPT) break;
+      if (this.kept.size <= this.keep) break;
       for (const l of old.values()) l.flat?.dispose();
       this.kept.delete(k);
     }
@@ -457,6 +476,23 @@ export class RayTracer {
   next(wanted) {
     const list = wanted.slice(0, NAMES);
     return list.find((w) => !this.layers.has(w.name)) || list.find((w) => this.layers.get(w.name).clean < level()) || null;
+  }
+
+  /** How much of the wanted light is traced, 0..1. */
+  share(wanted) {
+    const list = wanted.slice(0, NAMES);
+    const passes = level() + 1;
+    let now = 0;
+    if (this.job) { const all = this.job.stages[0]; now = all ? Math.min(1, (all[0].n + all[0].row / all[0].H) / all[1]) * (all[0] === this.map ? 0.8 : 0.2) + (all[0] === this.map ? 0 : 0.8) : 1; }
+    // The sky takes about four times as long as a lamp, and a rough pass a tenth of a clean one
+    const cost = (w, k) => (w.lamp ? 1 : 4) * (k ? 1 : 0.1);
+    let [done, sum] = [0, 0];
+    for (const w of list) for (let k = 0; k < passes; k++) {
+      const has = this.layers?.has(w.name) ? this.layers.get(w.name).clean + 1 : 0;
+      sum += cost(w, k);
+      if (k < has) done += cost(w, k); else if (this.job?.name === w.name && this.job.clean === k) done += cost(w, k) * now;
+    }
+    return [done, sum];
   }
 
   start(layer) {
@@ -475,6 +511,8 @@ export class RayTracer {
     const [grid, goal] = stages[0];
     const u = this.trace.uniforms;
     grid.samples = goal;
+    u.bvh.value = this.bvh;
+    u.paint.value = this.paint;
     u.place.value = grid.place;
     u.facing.value = grid.facing;
     if (this.traceSome(grid, pixels)) stages.shift();
@@ -607,13 +645,18 @@ export class RayTracer {
     return job.n >= job.samples;
   }
 
-  /** Finishes the layer in hand and keeps it. Returns it, or null if the layout changed meanwhile. */
-  async develop() {
+  /** Reads the finished probes back. */
+  async read() {
     const b = this.probes;
-    const { job } = this;
     const raw = new Float32Array(b.W * b.H * 4);
     await this.renderer.readRenderTargetPixelsAsync(b.sums[0], 0, 0, b.W, b.H, raw);
-    if (this.probes !== b || this.job !== job) return null;
+    return raw;
+  }
+
+  /** Finishes the layer of `job` and keeps it. Returns it, or null if the layout changed meanwhile. */
+  finish(job, raw) {
+    if (this.job !== job) return null;
+    const b = this.probes;
     const { nx, ny, nz } = b;
     const out = new Float32Array(nx * ny * 6 * nz * 4);
     for (const q of b.list) {

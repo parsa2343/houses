@@ -2,7 +2,7 @@
  * What the app gets from where it runs. As a claude.ai artifact it can ask Claude to model a piece
  * and save files through the host; as a plain website it uses ordinary downloads.
  */
-import { strToU8, zipSync } from 'three/addons/libs/fflate.module.js';
+import { gunzipSync, gzipSync, strFromU8, strToU8, zipSync } from 'three/addons/libs/fflate.module.js';
 
 const use = async (name) => { try { return (await window.claude?.use?.(name)) || null; } catch { return null; } };
 
@@ -68,3 +68,76 @@ export function saveLight(layout, layer) {
   }).catch(() => { /* no room or no storage: it is traced again next time */ });
 }
 export const writeAutosave = async (v) => { try { await tx('readwrite', (s) => s.put(v, 'project')); return true; } catch { return false; } };
+
+// ---------------------------------------------------------------- saved houses
+// In the viewer's own part of the artifact's database, which follows them to every device; in this browser where there is none.
+
+let cloudP = null;
+/** The viewer's private collection, or null. */
+const cloud = () => (cloudP ??= (async () => {
+  const [data, user] = await Promise.all([use('db'), use('user')]);
+  const id = data && await user?.id?.();
+  if (!id) { cloudP = null; return null; }
+  return data.collection(`data/users/${id}`);
+})());
+const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms, undefined))]);
+const PIECE = 190000; // characters in one document, which may hold 256 KiB
+const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode(...u8.subarray(i, i + 32768)); return btoa(s); };
+const un64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const house = (id) => `house|${id}`;
+
+/** Calls `show(list, done)` with what is in this browser, and again once the account has answered. */
+export async function listHouses(show) {
+  let here = [];
+  try { here = (await tx('readonly', (s) => s.getAll(IDBKeyRange.bound('house|', 'house|\uffff')))).map(({ json, ...m }) => ({ ...m, place: 'here' })); } catch { /* no storage */ }
+  const sorted = (l) => l.sort((a, b) => b.at - a.at);
+  show(sorted([...here]), false);
+  try {
+    const mine = await within(cloud(), 12000);
+    if (!mine) { show(sorted([...here]), true); return; }
+    const got = (await mine.where('kind', '==', 'house').get()).docs.map((d) => ({ ...d.data(), id: d.id, place: 'account' }));
+    show(sorted([...got, ...here.filter((q) => !got.some((g) => g.id === q.id))]), true);
+  } catch (e) { console.warn('Saved houses:', e?.code || e?.message); show(sorted([...here]), true, true); }
+}
+
+/** Saves under `about` { id, name, at, note, pic }. Resolves 'account' or 'here'; throws when neither has room. */
+export async function saveHouse(about, json, old) {
+  const { id, ...meta } = about;
+  try {
+    const mine = await within(cloud(), 12000);
+    if (mine) {
+      const packed = b64(gzipSync(strToU8(json), { level: 6 }));
+      const rev = Date.now().toString(36);
+      const parts = mine.doc(id).collection('parts');
+      const n = Math.ceil(packed.length / PIECE);
+      for (let i = 0; i < n; i++) await parts.doc(`${rev}-${i}`).set({ s: packed.slice(i * PIECE, (i + 1) * PIECE) });
+      await mine.doc(id).set({ ...meta, kind: 'house', rev, n });
+      if (old?.rev) for (let i = 0; i < old.n; i++) parts.doc(`${old.rev}-${i}`).delete().catch(() => {});
+      if (old?.place === 'here') tx('readwrite', (s) => s.delete(house(id))).catch(() => {});
+      return 'account';
+    }
+  } catch (e) { console.warn('Saving to the account:', e?.code || e?.message); if (e?.code === 'quota_exceeded') throw new Error('Your saved houses are full. Delete one you no longer need.'); }
+  await tx('readwrite', (s) => s.put({ ...about, json }, house(id)));
+  return 'here';
+}
+
+export async function openHouse({ id, place, rev, n }) {
+  if (place === 'here') return (await tx('readonly', (s) => s.get(house(id)))).json;
+  const parts = (await cloud()).doc(id).collection('parts');
+  const got = await Promise.all(Array.from({ length: n }, (_, i) => parts.doc(`${rev}-${i}`).get()));
+  if (got.some((g) => !g.exists)) throw new Error('Part of it is missing. Try again in a moment.');
+  return strFromU8(gunzipSync(un64(got.map((g) => g.data().s).join(''))));
+}
+
+export async function renameHouse({ id, place }, name) {
+  if (place === 'account') { await (await cloud()).doc(id).update({ name }); return; }
+  const was = await tx('readonly', (s) => s.get(house(id)));
+  await tx('readwrite', (s) => s.put({ ...was, name }, house(id)));
+}
+
+export async function deleteHouse({ id, place, rev, n }) {
+  if (place === 'here') { await tx('readwrite', (s) => s.delete(house(id))); return; }
+  const mine = await cloud();
+  await mine.doc(id).delete();
+  for (let i = 0; i < n; i++) mine.doc(id).collection('parts').doc(`${rev}-${i}`).delete().catch(() => {});
+}

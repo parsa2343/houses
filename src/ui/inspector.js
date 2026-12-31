@@ -225,13 +225,13 @@ export function initInspector(store, app) {
 
   function door(d) {
     return [head(h('h2', {}, 'Door'), back()),
-      section('Size', field('Type', select({ single: 'Single hinged', double: 'Double hinged', closet: 'Sliding closet' }, d.style || 'single', (v) => {
+      section('Size', field('Type', select({ single: 'Single hinged', double: 'Double hinged', closet: 'Sliding closet', passage: 'Open doorway' }, d.style || 'single', (v) => {
         store.pushHistory();
         d.style = v;
         if (v === 'double' && d.width < 1.2) d.width = 1.6; else if (v === 'closet' && d.width < 1.1) d.width = 1.5; else if (v === 'single' && d.width > 1.25) d.width = 0.92;
         commit();
       })), h('div', { class: 'duo' }, length('Width', () => d.width, (v) => { d.width = v; }, 0.5, 2.8), length('Height', () => d.height, (v) => { d.height = v; }, 1.7, 3))),
-      section(null, actions(d.style !== 'closet' && btn('Flip swing', () => { store.pushHistory(); d.swingDir = -(d.swingDir || 1); commit(); }), d.style !== 'closet' && btn('Flip hinge', () => { store.pushHistory(); d.hingeSide = d.hingeSide === 'end' ? 'start' : 'end'; commit(); }), btn('Remove', () => app.remove(), 'danger')))];
+      section(null, actions(app.canSwing(d.id) && btn(app.isDoorOpen(d.id) ? 'Close door' : 'Open door', (e) => { e.currentTarget.textContent = app.swingDoor(d.id) ? 'Close door' : 'Open door'; }), !['closet', 'passage'].includes(d.style) && btn('Flip swing', () => { store.pushHistory(); d.swingDir = -(d.swingDir || 1); commit(); }), !['closet', 'passage'].includes(d.style) && btn('Flip hinge', () => { store.pushHistory(); d.hingeSide = d.hingeSide === 'end' ? 'start' : 'end'; commit(); }), btn('Remove', () => app.remove(), 'danger')))];
   }
 
   function win(w) {

@@ -17,6 +17,7 @@ import { farWall, plainRoom, planFrom, readRoom } from '../src/cv/roomFromPhotos
 import { paintFace, paintOf, pointOnWall, wallFaces } from '../src/geometry/faces.js';
 import { productItem } from '../src/furniture/products.js';
 import { furnish, houseFrom, readLink } from '../src/cv/houseFromListing.js';
+import { readSize, readTable } from '../src/cv/roomSizes.js';
 import { endsOf, heightAt, isStairs } from '../src/furniture/stairs.js';
 import { Store } from '../src/state/store.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
@@ -332,4 +333,22 @@ test('a listing answer becomes storeys with shared walls, reachable rooms and st
   assert.equal(again.state.levels.length, 3);
   assert.deepEqual(readLink('https://www.centris.ca/en/houses~for-sale~laval/21909149?utm=x'), { url: 'https://www.centris.ca/en/houses~for-sale~laval/21909149', number: '21909149' });
   assert.equal(readLink('hello'), null);
+});
+
+test('sizes printed in a listing are read in every notation and set the rooms', () => {
+  for (const [s, a, b] of [['12.4 X 10.6 P', 3.759, 3.2], ['12 ft ,4 in X 10 ft ,6 in', 3.759, 3.2], ['13.11 x 9.2 p irr', 4.242, 2.794], ["12'4\" x 10'", 3.759, 3.048], ['3,76 m x 3.2 m', 3.76, 3.2], ['10 pi x 8 pi 6 po', 3.048, 2.591]]) {
+    const r = readSize(s);
+    near(r.a, a, 0.004, s);
+    near(r.b, b, 0.004, s);
+  }
+  assert.equal(readSize('n/a'), null);
+  const table = readTable([{ storey: 'Ground floor', name: 'Living room', size: '16.0 X 12.0 P' }, { storey: 'Ground floor', name: 'Kitchen', size: '12.0 X 10.0 P' }, { storey: 'Second floor', name: 'Bedroom', size: '14.0 X 13.6 P' }]);
+  const room = (name, row, x, y, w, d) => ({ name, row, x, y, w, d });
+  const house = houseFrom({ name: 'House', storeys: [
+    { name: 'Ground floor', rooms: [room('Living room', 1, 0, 0, 420, 560), room('Kitchen', 2, 420, 0, 380, 300), room('Hall', null, 420, 300, 380, 260)], stairs: { x: 620, y: 420, climb: 'left', shape: 'straight', w: 90, d: 300 } },
+    { name: 'Second floor', rooms: [room('Bedroom', 3, 0, 0, 480, 560), room('Landing', null, 480, 0, 320, 560)] },
+  ] }, { table });
+  const clear = (n, storey) => { const r = detectRooms(house.levels[storey].walls); const m = house.levels[storey].roomMeta.find((q) => q.name === n); const q = r.find((p) => pointInPolygon(m.x, m.y, p.poly)); return [q.width, q.depth].sort((p, k) => p - k); };
+  for (const [n, s, a, b] of [['Living room', 0, 3.658, 4.877], ['Kitchen', 0, 3.048, 3.658], ['Bedroom', 1, 4.115, 4.267]]) { const [p, q] = clear(n, s); near(p, a, 0.12, `${n} short side`); near(q, b, 0.12, `${n} long side`); }
+  assert.equal(house.report.set, 3);
 });

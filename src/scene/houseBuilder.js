@@ -201,7 +201,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
       } else {
         const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, op.data, mats);
         ctrl.root.userData.cut = cut;
-        // A door with the outdoors on one side is an entrance, and stays shut
+        // A door with the outdoors on one side is an entrance: it opens only where there is an outside
         const mid = (start + end) / 2;
         ctrl.sides = sidesOf(rooms, wall.x1 + ux * mid, wall.y1 + uz * mid, -uz, ux, thick / 2 + 0.2).map((r) => r?.id ?? null);
         ctrl.entrance = ctrl.sides.filter(Boolean).length === 1;
@@ -257,14 +257,19 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
 }
 
 /**
- * What shows through a stair opening. The other storey is not drawn, so the opening leads into a plain
- * landing with the stairs in it, which gives way to the real storey as you pass through.
+ * What shows through a stair opening: the edge of the floor and a guard rail. Where the other storey is not drawn
+ * (and for the light), it leads into a plain landing with the stairs in it.
  */
 function buildWells({ up, down, rooms, walls, ceilingAt, mats }) {
   const above = new THREE.Group();
   const below = new THREE.Group();
   above.name = 'WellAbove';
   below.name = 'WellBelow';
+  // The landing makes way when the real storey is drawn
+  const [upper, lower] = [new THREE.Group(), new THREE.Group()];
+  upper.name = lower.name = 'Stub';
+  above.add(upper);
+  below.add(lower);
   if (!up.length && !down.length) return { above, below };
   const plaster = wallMaterial('plaster', '#efece5').clone();
   Object.assign(plaster, { side: THREE.DoubleSide, emissive: new THREE.Color('#efece5'), emissiveIntensity: 0.22 });
@@ -294,18 +299,18 @@ function buildWells({ up, down, rooms, walls, ceilingAt, mats }) {
     const pts = edges.map((e) => e.a);
     const floor = Math.max(ceilingAt + 0.05, s.height);
     for (const e of edges) upright(above, e.a, e.b, ceilingAt, floor);
-    room(above, pts, landing(s, 'top'), floor, floor + 2.4, 'floor');
+    room(upper, pts, landing(s, 'top'), floor, floor + 2.4, 'floor');
   }
   for (const s of down) {
     const edges = openingOf(s);
     const pts = edges.map((e) => e.a);
     if (!rooms.some((r) => pts.every((p) => pointInPolygon(p.x, p.y, r.outer)))) continue;
     for (const e of edges) upright(below, e.a, e.b, -SLAB, 0);
-    room(below, pts, landing(s, 'bottom'), -s.height, -SLAB, 'ceiling');
+    room(lower, pts, landing(s, 'bottom'), -s.height, -SLAB, 'ceiling');
     const body = buildFurniture(s);
     placeFurniture(body, s);
     body.position.y -= s.height;
-    below.add(body);
+    lower.add(body);
     // A guard rail wherever the opening is not against a wall, except where you step off
     const nearWall = (e) => { const m = { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 }; return walls.some((w) => { const l = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1; const u = ((m.x - w.x1) * (w.x2 - w.x1) + (m.y - w.y1) * (w.y2 - w.y1)) / l; const d = Math.abs((m.x - w.x1) * (w.y2 - w.y1) - (m.y - w.y1) * (w.x2 - w.x1)) / l; return u > 0 && u < l && d < (w.thickness || 0.18) / 2 + 0.2; }); };
     const slots = itemSlots(s);
@@ -575,6 +580,8 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
     halfThick: thick / 2,
   };
 
+  // What moves takes its light from the air round it, wherever it stands
+  doorRoot.traverse((o) => { if (o.isMesh && ![leftJamb, rightJamb, topJamb].includes(o)) o.userData.swings = true; });
   return {
     root: doorRoot,
     id: doorData.id,

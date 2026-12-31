@@ -10,8 +10,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { installLightShader, light, MAX_PANES } from './lightShader.js';
-import { RayTracer } from './rayTracer.js';
+import { installLightShader, light, lightSet, MAX_PANES, stashLight, wearLight } from './lightShader.js';
+import { RayTracer, tracerSet } from './rayTracer.js';
 import { paintSky } from './shaderPaint.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -25,8 +25,9 @@ import { loadLight, saveLight } from '../platform.js';
 import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
 import { pointOnWall } from '../geometry/faces.js';
+import { buildOutside, hasOutside, outsideEvening } from './outside.js';
 import { stairsOf } from '../geometry/storeys.js';
-import { heightAt } from '../furniture/stairs.js';
+import { endsOf, heightAt, SLAB } from '../furniture/stairs.js';
 import { quality } from '../utils/quality.js';
 
 const STUB = 0.1;
@@ -37,19 +38,39 @@ const SVG = 'http://www.w3.org/2000/svg';
 /** Where a piece belongs: standing on the floor, on top of something, on a wall or from the ceiling. */
 export const mountOf = (item) => (item.model === 'tv' ? (item.options?.mount === 'wall' ? 'wall' : 'small') : ['wall', 'small', 'ceiling'].includes(item.category) ? item.category : 'floor');
 
+/**
+ * What the viewer keeps for each storey. All storeys stay built and lit; the code below works on one at a time
+ * (`within`), each in its own frame with its floor at height 0. Another storey is drawn by moving the camera.
+ */
+const PER_STOREY = {
+  houseRoot: null, ceilingGroup: null, wells: null, stairsDown: () => [], hasAbove: false, wallColliders: () => [], doorControllers: () => [],
+  bounds: () => ({ cx: 0, cz: 0, minX: -4, maxX: 4, minZ: -4, maxZ: 4, maxWallH: 2.8 }), rooms: () => [], lightFor: null, cutPieces: () => [],
+  furnitureGroup: null, furnitureObjects: () => new Map(), // id -> { obj, key }
+  furnitureColliderList: () => [], openings: () => [], innerWindows: () => [], solidWalls: true, fixtures: () => [], discs: null,
+  lightsReady: false, roomsStale: false, hiderOff: true, askedFor: null, bakedFor: undefined, shots: () => new Map(), lit: 0,
+};
+const newStorey = (id) => ({ ...Object.fromEntries(Object.entries(PER_STOREY).map(([k, v]) => [k, typeof v === 'function' ? v() : v])), id, index: 0, y: 0, key: '', goods: '', light: lightSet(), tracer: tracerSet() });
+const brief = (k, v) => (typeof v === 'string' && v.length > 200 ? v.length : v);
+
 export class Walkthrough3D {
   constructor(container, store, callbacks = {}) {
     this.container = container;
-    this.store = store;
+    this.store = this.real = store;
+    this.S = this.active = newStorey('home'); // the storey worked on, and the one in view
+    this.storeys = [this.S];
+    this.sight = []; // storeys seen through a stairwell: [{ s, room }]
+    this.onLoad = callbacks.onLoad || (() => {}); // (words, share 0..1), or null when all is in place
     this.onPointerLockChange = callbacks.onPointerLockChange || (() => {});
     this.onDoorPrompt = callbacks.onDoorPrompt || (() => {});
     this.onRooms = callbacks.onRooms || (() => {});
+    this.onFrame = callbacks.onFrame || (() => {}); // the first picture is on screen
+    this.onOutside = callbacks.onOutside || (() => {});
     this.onLevel = callbacks.onLevel || (() => {});
     this.onAnchor = callbacks.onAnchor || (() => {});
     this.onModelError = callbacks.onModelError || (() => {});
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(38, 1, 0.05, 200);
+    this.camera = new THREE.PerspectiveCamera(38, 1, 0.05, 400);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -93,18 +114,10 @@ export class Walkthrough3D {
     this.lookTouchStart = { x: 0, y: 0, time: 0 };
     this.lookTouchMoved = 0;
 
-    this.houseRoot = null;
-    this.ceilingGroup = null;
-    this.wallColliders = [];
-    this.furnitureColliderList = [];
-    this.doorControllers = [];
-    this.cutPieces = [];
-    this.furnitureObjects = new Map(); // id -> { obj, key }
-    this.rooms = [];
-    this.openings = []; // windows to the outdoors
-    this.innerWindows = [];
     this.lights = [];
-    this.bounds = { cx: 0, cz: 0, minX: -4, maxX: 4, minZ: -4, maxZ: 4, maxWallH: 2.8 };
+    this.outside = null; // { group, yard, top, ground }
+    this.showOutside = false; // seen from the outside in the 3D view
+    this.openDoors = new Map(); // door id -> open, kept while storeys change
     this.wallMode = 'auto'; // 'auto' | 'low' | 'full'
     this.showDims = true;
 
@@ -125,11 +138,72 @@ export class Walkthrough3D {
     this.hider = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 24 }));
     Object.assign(this.hider, { visible: false, frustumCulled: false, renderOrder: -10 });
     this.scene.add(this.hider);
+    this.dot = new THREE.WebGLRenderTarget(1, 1);
+    this.blind = new THREE.PerspectiveCamera(1, 1, 0.001, 0.002);
     this.bindEvents();
     this.resize();
   }
 
   get fine() { return quality.fine; }
+
+  // ------------------------------------------------------------------ storeys
+
+  /** Makes a storey the one the code works on: its shapes, its light, its part of the plan. */
+  enter(s) {
+    if (s !== this.S) {
+      stashLight(this.S.light);
+      this.tracer.stash(this.S.tracer);
+      this.S = s;
+      wearLight(s.light);
+      this.tracer.wear(s.tracer);
+    }
+    this.store = s === this.active ? this.real : this.planOf(s);
+  }
+
+  planOf(s) {
+    const levels = this.real.floors();
+    const { walls, doors, windows, furniture, roomMeta, spawn } = levels[s.index];
+    return Object.create(this.real, { state: { writable: true, value: { ...this.real.state, levels, level: s.index, walls, doors, windows, furniture, roomMeta, spawn, focusRoom: null, selected: null } } });
+  }
+
+  within(s, fn) {
+    const was = this.S;
+    if (s === was) return fn();
+    this.enter(s);
+    try { return fn(); } finally { this.enter(was); }
+  }
+
+  each(fn) { for (const s of this.storeys) this.within(s, fn); }
+
+  /** Puts another storey in view. Everything of it stands ready, so nothing is built or lit here. */
+  show(s) {
+    this.active = s;
+    this.enter(s);
+    this.here = undefined;
+    this.aimSun();
+    this.updateVisibility();
+    if (this.walkMode) this.updateCutaway(true);
+    this.applyDaylight(false);
+  }
+
+  get walkMode() { return this.real.state.cameraMode3D === 'walk'; }
+
+  /** Leaves only one storey standing for the next picture. */
+  stage(s) {
+    const walk = this.walkMode;
+    for (const q of this.storeys) if (q.houseRoot) q.houseRoot.visible = q === s;
+    if (s.wells) {
+      const seen = walk && this.sight.length > 0;
+      s.wells.above.visible = walk && s === this.active;
+      s.wells.below.visible = s === this.active && s.wellBelow !== false;
+      for (const k of ['above', 'below']) for (const g of s.wells[k].children) if (g.name === 'Stub') g.visible = !seen;
+    }
+    if (this.outside) {
+      this.outside.group.position.y = -s.y;
+      this.outside.group.visible = s === this.active && (this.showOutside || (walk && s.index >= this.outside.ground));
+      this.outside.panes.forEach((g, i) => { if (g) g.visible = i !== s.index; });
+    }
+  }
 
   /** How sharp moving frames can be. Best quality never gives up sharpness. */
   freshPace() { return { factor: 1, n: 0, sum: 0, before: 0, noGain: 0, on: !quality.best, last: 0 }; }
@@ -145,9 +219,9 @@ export class Walkthrough3D {
       this.composer?.dispose();
       this.composer = this.ao = null;
       this.setupPost();
-      this.relight();
+      this.each(() => { this.relight(); this.S.lit++; });
     }
-    this.roomsStale = true;
+    this.each(() => { this.roomsStale = true; });
     this.resize();
     this.applyDaylight();
     this.changed();
@@ -169,7 +243,7 @@ export class Walkthrough3D {
   changed() { this.renderer.shadowMap.needsUpdate = true; this.dirty = true; }
 
   /** The layout or a finish changed, so the light has to be traced again. */
-  relight() { if (this.tracer) { this.tracer.stale = true; this.tracer.job = null; } this.roomsStale = true; this.hiderOff = true; }
+  relight() { if (this.tracer) { this.tracer.stale = true; this.tracer.job = null; } if (this.tracing === this.S) this.tracing = null; this.roomsStale = true; this.hiderOff = true; }
 
   /** Only the measurements changed; the 3D picture stays as it is. */
   refreshOverlay() { this.overlayDirty = true; }
@@ -198,22 +272,24 @@ export class Walkthrough3D {
   }
 
   applyDaylight(relight = true) {
-    if (this.sunDir) this.placeShafts();
+    if (this.sunDir) this.each(() => this.placeShafts());
     const evening = this.store.state.settings.evening;
     const walk = this.store.state.cameraMode3D === 'walk';
     // A new time of day makes the baked light wrong; a moved chair only makes it slightly old
-    if (relight && this.bakedFor !== Boolean(evening)) { this.bakedFor = Boolean(evening); this.lightsReady = this.relamp(); }
+    if (relight) this.each(() => { if (this.bakedFor !== Boolean(evening)) { this.bakedFor = Boolean(evening); this.lightsReady = this.relamp(); } });
+    this.each(() => { light.roomMix.value = walk && this.lightsReady ? 1 : 0; });
     const baked = walk && this.lightsReady;
-    light.roomMix.value = baked ? 1 : 0;
     const rp = this.store.state.roomPhotos;
     const bright = rp?.enabled ? Math.max(0.8, Math.min(1.25, rp.lightBrightness ?? 1)) : 1;
     const bg = evening ? 0x59616c : 0xf8faf9;
-    this.scene.background = (walk && this.sunDir && this.sky(Boolean(evening))) || new THREE.Color(bg);
+    const open = walk || this.showOutside;
+    outsideEvening(evening);
+    this.scene.background = (open && this.sunDir && this.sky(Boolean(evening))) || new THREE.Color(bg);
     windowGlass.opacity = walk ? 0.05 : evening ? 0.12 : 0.35;
     this.ground.material.color.set(bg);
-    this.ground.visible = !(walk && this.skyTex);
-    if (!baked) this.scene.environment = this.studio;
-    this.scene.environmentIntensity = baked ? 1 : evening ? 0.12 : walk ? 0.36 : 0.42;
+    this.ground.visible = !(open && this.skyTex);
+    this.scene.environment = (baked && this.shotOf(this.S, this.here)) || this.studio;
+    this.scene.environmentIntensity = baked ? (this.scene.environment === this.studio ? 0.3 : 1) : evening ? 0.12 : walk ? 0.36 : 0.42;
     // Indoors the light comes off the floor as much as from above, which keeps the ceiling bright
     this.hemi.color.set(walk && !evening ? 0xf1f5fb : 0xffffff);
     this.hemi.groundColor.set(walk && !evening ? 0xe9dccb : 0xcfc4b4);
@@ -243,34 +319,46 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** Sun direction: high for the cutaway view; walking, low and in through as much window as possible. */
   placeSun() {
-    const { cx, cz, minX, maxX, minZ, maxZ } = this.bounds;
-    const r = Math.hypot(maxX - minX, maxZ - minZ) / 2 + 1;
-    const dir = new THREE.Vector3(0.75 * r, r * 1.9 + 4, 0.95 * r);
     {
-      const { spawn } = this.store.state;
-      const home = roomAt(this.rooms, spawn.x, spawn.y)?.id;
+      // One sun for all storeys
+      const all = [];
+      this.each(() => { const { spawn } = this.store.state; const home = roomAt(this.rooms, spawn.x, spawn.y)?.id; for (const w of this.openings) all.push([w, w.room === home ? 2 : 1]); });
       let best = { score: -1, a: 0.9 };
       for (let i = 0; i < 24; i++) {
         const a = (i / 24) * Math.PI * 2;
         let score = 0;
-        for (const w of this.openings) {
+        for (const [w, weight] of all) {
+          if (w.door) continue; // the sun does not move when a door opens
           const d = Math.cos(a) * w.nx + Math.sin(a) * w.ny;
           // Slanting light draws longer patches than light straight through the glass
-          if (d > 0.2) score += w.area * Math.min(d, 0.85) * (w.room === home ? 2 : 1);
+          if (d > 0.2) score += w.area * Math.min(d, 0.85) * weight;
         }
         if (score > best.score) best = { score, a };
       }
       this.walkSun = new THREE.Vector3(Math.cos(best.a), Math.tan(0.56), Math.sin(best.a)).normalize();
     }
-    if (this.store.state.cameraMode3D === 'walk') dir.copy(this.walkSun).multiplyScalar(r * 1.9);
-    this.sun.position.set(cx + dir.x, dir.y, cz + dir.z);
-    this.sun.target.position.set(cx, 0, cz);
+    this.aimSun();
+    this.each(() => this.placeShafts());
+  }
+
+  aimSun() {
+    if (!this.walkSun) return;
+    const { minX, maxX, minZ, maxZ } = this.span || this.bounds;
+    const [cx, cz] = [(minX + maxX) / 2, (minZ + maxZ) / 2];
+    const n = this.storeys.length;
+    const walk = this.walkMode;
+    const r = Math.hypot(maxX - minX, maxZ - minZ) / 2 + 1 + (this.outside && (walk || this.showOutside) ? 5 : 0) + (walk ? (n - 1) * 1.5 : 0);
+    const dir = new THREE.Vector3(0.75 * r, r * 1.9 + 4, 0.95 * r);
+    if (walk) dir.copy(this.walkSun).multiplyScalar(r * 1.9);
+    // Aimed at the middle of the house, whichever storey you are on, so shadows stay as they are
+    const y = walk && n > 1 ? (this.storeys[0].y + this.storeys[n - 1].y) / 2 - this.active.y : 0;
+    this.sun.position.set(cx + dir.x, y + dir.y, cz + dir.z);
+    this.sun.target.position.set(cx, y, cz);
     this.sun.updateMatrixWorld();
     this.sun.target.updateMatrixWorld();
     Object.assign(this.sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 0.5, far: r * 4 + 14 });
     this.sun.shadow.camera.updateProjectionMatrix();
     this.sunDir = dir.normalize();
-    this.placeShafts();
     this.changed();
   }
 
@@ -301,7 +389,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   /** Everything that gives light, as the tracer wants it. */
   lightsFrom(here, evening = this.store.state.settings.evening) {
     return {
-      windows: [...this.openings].sort((a, b) => Math.hypot(a.x - here.x, a.z - here.z) - Math.hypot(b.x - here.x, b.z - here.z)),
+      windows: this.openings.filter((w) => !w.door).sort((a, b) => Math.hypot(a.x - here.x, a.z - here.z) - Math.hypot(b.x - here.x, b.z - here.z)),
       lamps: [], // each is a layer of its own
       sky: evening ? new THREE.Color(1.25, 0.95, 1.0) : new THREE.Color(12.6, 13.2, 14),
       sun: evening ? new THREE.Color(0, 0, 0) : new THREE.Color(0xffe3bd).multiplyScalar(5.5),
@@ -314,6 +402,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   collect() {
     const was = [];
     const put = (o, visible) => { was.push([o, o.visible, o.scale.y, o.position.y]); o.visible = visible; };
+    put(this.houseRoot, true);
     for (const { obj, cut } of this.cutPieces) {
       put(obj, true);
       if (!cut.opening) { obj.scale.y = 1; obj.position.y = (cut.y1 + cut.y2) / 2; }
@@ -321,56 +410,104 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     for (const { obj } of this.furnitureObjects.values()) put(obj, true);
     for (const f of this.houseRoot.getObjectByName('Floor').children) put(f, true);
     if (this.ceilingGroup) put(this.ceilingGroup, true);
-    if (this.wells) { put(this.wells.above, true); put(this.wells.below, true); }
+    if (this.wells) for (const g of [this.wells.above, this.wells.below]) { put(g, true); for (const c of g.children) put(c, true); }
     const ok = this.tracer.build(this.houseRoot, this.rooms);
     for (const [o, v, k, y] of was.reverse()) { o.visible = v; o.scale.y = k; o.position.y = y; }
     this.houseRoot.updateMatrixWorld(true);
     return ok;
   }
 
+  /** Storeys in the order their light is wanted: the one in view first. */
+  get order() { return [this.active, ...this.storeys.filter((s) => s !== this.active)]; }
+
+  /** Tells the page how far everything is, a few times a second. */
+  reportLight(now) {
+    const t = this.tracer;
+    const busy = t.usable && this.storeys.some((s) => s.roomsStale && s.rooms.length);
+    if (busy ? now - (this.told || 0) < 250 : !this.told) return;
+    this.told = busy ? now : 0;
+    if (!busy) { this.onLoad(null); return; }
+    const parts = this.storeys.filter((s) => s.rooms.length).map((s) => this.within(s, () => {
+      const list = this.lightLayers();
+      const now_ = list.filter((l) => l.now);
+      if (t.stale || !t.trace || !t.probes) return { a: [0, now_.length * 3], b: [0, 1] };
+      return { a: t.share(now_), b: t.share(list) };
+    }));
+    const sum = (k) => { const [d, n] = parts.reduce(([x, y], p) => [x + p[k][0], y + p[k][1]], [0, 0]); return n ? d / n : 1; };
+    const first = sum('a');
+    if (first < 0.999) this.onLoad(this.storeys.length > 1 ? 'Lighting every room on every floor' : 'Lighting every room', first);
+    else this.onLoad('Preparing the other lamps and the evening', sum('b'));
+  }
+
+  /** One small piece of the work on the light of all storeys. */
   traceStep(now) {
     const t = this.tracer;
-    if (!t.usable || !this.roomsStale || !this.rooms.length || this.baking) return;
-    if (now - this.lastMove < (this.store.state.cameraMode3D === 'walk' ? 200 : 600)) return;
+    if (!t.usable || this.baking || !this.storeys.some((s) => s.roomsStale)) return;
+    if (now - this.lastMove < (this.walkMode ? 200 : 600)) return;
     if (!t.trace) { t.setup(); return; }
-    if (t.stale) {
-      t.stale = false;
-      this.traceSet = this.collect();
-      this.hider.geometry.dispose();
-      if (this.traceSet) { this.hider.geometry = t.shell; t.open(this.rooms, this.bounds.maxWallH); this.relamp(true); } else this.roomsStale = false;
-      this.hiderOff = !this.traceSet;
-      return; // building is a frame's work in itself
+    if (this.tracing) {
+      const s = this.tracing;
+      this.within(s, () => {
+        if (!t.job) { this.tracing = null; return; }
+        const size = t.slice(now);
+        if (!size) return;
+        const done = t.advance(size);
+        t.sent(now);
+        if (!done) return;
+        const { job, layout } = t;
+        this.baking = true;
+        this.tracing = null;
+        t.read().then((raw) => {
+          this.baking = false;
+          this.within(s, () => {
+            const layer = t.finish(job, raw);
+            if (!layer) return;
+            if (layer.clean) t.freeze(layer).then((data) => saveLight(layout, data)).catch(() => {});
+            if (this.recipe().some(([name]) => name === layer.name)) this.relamp(true);
+          });
+        }, () => { this.baking = false; s.roomsStale = false; });
+      });
+      return;
     }
-    const { layout } = t;
-    if (!t.job) {
-      if (this.askedFor !== layout) {
+    const todo = this.order.filter((s) => s.roomsStale && s.houseRoot);
+    for (const s of todo) if (!s.rooms.length) s.roomsStale = false;
+    // Shapes first, one storey a frame, then light stored on this device
+    for (const s of todo) {
+      const busy = s.roomsStale && this.within(s, () => {
+        if (t.stale) {
+          t.stale = false;
+          const ok = this.collect();
+          if (ok) { t.keep = this.storeys.length + 4; t.open(this.rooms, this.bounds.maxWallH); this.relamp(true); } else this.roomsStale = false;
+          this.hiderOff = !ok;
+          return true;
+        }
+        const { layout } = t;
+        if (this.askedFor === layout) return false;
         this.askedFor = layout;
         this.baking = true;
         loadLight(layout).then((saved) => {
           this.baking = false;
-          if (t.layout !== layout || t.stale || !saved?.length) return;
-          for (const l of saved) t.thaw(l);
-          this.relamp(true);
-        });
-        return;
-      }
-      if (!t.ready) return;
-      const next = t.next(this.lightLayers());
-      if (next) t.start(next); else this.roomsStale = false;
-      return;
+          this.within(s, () => {
+            if (t.stale || t.layout !== layout || !saved?.length) return;
+            for (const l of saved) t.thaw(l);
+            this.relamp(true);
+          });
+        }, () => { this.baking = false; });
+        return true;
+      });
+      if (busy) return;
     }
-    const size = t.slice(now);
-    if (!size) return;
-    const done = t.advance(size);
-    t.sent(now);
-    if (!done) return;
-    this.baking = true;
-    t.develop().then((layer) => {
-      this.baking = false;
-      if (!layer) return;
-      if (layer.clean) t.freeze(layer).then((data) => saveLight(layout, data)).catch(() => {});
-      if (this.recipe().some(([name]) => name === layer.name)) this.relamp(true);
-    }, () => { this.baking = false; this.roomsStale = false; });
+    if (!t.ready) return;
+    // What is lit now, on every storey, before what could be switched on
+    for (const only of [true, false]) for (const s of todo) {
+      const got = this.within(s, () => {
+        const next = t.next(this.lightLayers().filter((l) => !only || l.now));
+        if (next) t.start(next);
+        return next;
+      });
+      if (got) { this.tracing = s; return; }
+    }
+    for (const s of todo) { s.roomsStale = false; this.within(s, () => t.rest()); }
   }
 
 
@@ -379,9 +516,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const evening = Boolean(this.store.state.settings.evening);
     const from = { x: this.bounds.cx, z: this.bounds.cz };
     const none = { windows: [], lamps: [], sky: BLACK, sun: BLACK, sunDir: this.walkSun, bounce: BLACK };
-    const base = (e) => ({ name: this.skyName(e), lights: this.lightsFrom(from, e) });
-    const lamps = this.lamps().map((l) => ({ name: l.name, lamp: true, lit: l.on ?? evening, lights: { ...none, lamps: [{ ...l, color: [1, 1, 1] }] } }));
-    return [base(evening), ...lamps.filter((l) => l.lit), base(!evening), ...lamps.filter((l) => !l.lit)];
+    const base = (e) => ({ now: e === evening, name: this.skyName(e), lights: this.lightsFrom(from, e) });
+    const lamps = this.lamps().map((l) => ({ name: l.name, lamp: true, now: l.on ?? evening, lights: { ...none, lamps: [{ ...l, color: [1, 1, 1] }] } }));
+    return [base(evening), ...lamps.filter((l) => l.now), base(!evening), ...lamps.filter((l) => !l.now)];
   }
 
   skyName(evening) { return evening ? 'evening' : `day ${this.walkSun.toArray().map((v) => v.toFixed(3))}`; }
@@ -401,13 +538,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.roomsStale = true; // looks for layers still to trace, and stops at once if there are none
     if (!t?.shape || t.stale || !t.mix(this.recipe())) return false;
     this.lightsReady = true;
-    clearTimeout(this.reflectLater);
-    this.reflectLater = setTimeout(() => this.reflect(), 150);
-    if (draw) {
-      this.applyDaylight(false);
-      this.dirty = false; // the light changed, not the view, so tracing goes on without a pause
-      this.renderNow(true);
-    }
+    this.S.lit++; // reflections are taken anew
+    if (draw) this.relit = true; // the light changed, not the view, so tracing goes on without a pause
     return true;
   }
 
@@ -465,25 +597,46 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     return out.slice(0, 24);
   }
 
-  /** Photographs the room you are in, so that mirrors and glossy surfaces reflect it. */
+  shotOf(s, room) { return s.shots.get(room)?.shot.texture || null; }
+
+  /** Photographs rooms one at a time, so that mirrors and glossy surfaces reflect them. False when none is left to do. */
   reflect() {
-    if (this.store.state.cameraMode3D !== 'walk' || !this.lightsReady) return;
-    const room = roomAt(this.rooms, this.camera.position.x, this.camera.position.z);
-    if (!room) return;
-    const [mix, beams] = [light.roomMix.value, light.beamOn.value];
-    this.scene.environment = this.studio;
-    this.scene.environmentIntensity = 0.3;
+    if (!this.walkMode) return false;
+    for (const s of this.order) {
+      if (!s.lightsReady) continue;
+      const old = (r) => s.shots.get(r.id)?.lit !== s.lit;
+      const room = (s === this.active && s.rooms.find((r) => r.id === this.here && old(r))) || s.rooms.find(old);
+      if (!room) continue;
+      this.within(s, () => this.photograph(room));
+      return true;
+    }
+    return false;
+  }
+
+  photograph(room) {
+    const { S: s, scene } = this;
+    const size = this.fine && this.storeys.reduce((n, q) => n + q.rooms.length, 0) <= 14 ? 256 : 128;
+    if (this.around.renderTarget.width !== size) { this.around.renderTarget.dispose(); this.around = new THREE.CubeCamera(0.05, 60, new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType })); }
+    const [mix, beams, env, power] = [light.roomMix.value, light.beamOn.value, scene.environment, scene.environmentIntensity];
+    const hid = [...this.furnitureObjects.values()].filter(({ obj }) => !obj.visible);
+    for (const { obj } of hid) obj.visible = true;
+    this.stage(s);
+    for (const g of [s.wells.above, s.wells.below]) { g.visible = true; for (const c of g.children) c.visible = true; }
+    if (this.outside) this.outside.group.visible = s.index >= this.outside.ground;
+    scene.environment = this.studio;
+    scene.environmentIntensity = 0.3;
     light.beamOn.value = 0;
+    light.roomMix.value = 1;
     this.around.position.set(room.center.x, 1.5, room.center.y);
-    this.around.update(this.renderer, this.scene);
+    this.around.update(this.renderer, scene);
     this.pmrem ??= new THREE.PMREMGenerator(this.renderer); // kept, as making one builds its shaders anew
     const shot = this.pmrem.fromCubemap(this.around.renderTarget.texture);
-    this.roomShot?.dispose();
-    this.roomShot = shot;
-    this.scene.environment = shot.texture;
-    this.scene.environmentIntensity = 1;
-    [light.roomMix.value, light.beamOn.value] = [mix, beams];
-    this.invalidate();
+    s.shots.get(room.id)?.shot.dispose();
+    s.shots.set(room.id, { shot, lit: s.lit });
+    for (const { obj } of hid) obj.visible = false;
+    [light.roomMix.value, light.beamOn.value, scene.environment, scene.environmentIntensity] = [mix, beams, env, power];
+    this.stage(this.active);
+    if (s === this.active && room.id === this.here) { this.relit = true; }
   }
 
   /** The painted sky, made once per sun direction and time of day. */
@@ -499,26 +652,42 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     return this.skyTex;
   }
 
-  /** Walking: leaves out the furniture of rooms no open door leads to. */
-  cullRooms() {
-    if (this.store.state.cameraMode3D !== 'walk') return;
-    const here = roomAt(this.rooms, this.camera.position.x, this.camera.position.z);
-    let seen = null;
-    if (here && this.solidWalls) {
-      seen = new Set([here.id]);
-      for (let grew = true; grew;) {
-        grew = false;
-        for (const { sides: [a, b], open } of [...this.doorControllers.map((d) => ({ sides: d.sides, open: d.targetOpen > 0 || d.currentOpen > 0.002 })), ...this.innerWindows]) {
-          if (open && a && b && seen.has(a) !== seen.has(b)) { seen.add(a); seen.add(b); grew = true; }
-        }
+  /** Rooms that can be seen from one: those an open way leads to. Null when that cannot be told. */
+  roomsFrom(here) {
+    if (!here || !this.solidWalls) return null;
+    const seen = new Set([here.id]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const { sides: [a, b], open } of [...this.doorControllers.map((d) => ({ sides: d.sides, open: d.targetOpen > 0 || d.currentOpen > 0.002 })), ...this.innerWindows]) {
+        if (open && a && b && seen.has(a) !== seen.has(b)) { seen.add(a); seen.add(b); grew = true; }
       }
     }
-    for (const [id, { obj }] of this.furnitureObjects) {
-      const f = this.store.getFurniture(id);
-      const r = seen && f && roomAt(this.rooms, f.x, f.y);
-      obj.visible = !r || seen.has(r.id);
-    }
-    this.changed();
+    return seen;
+  }
+
+  /** Walking: leaves out the furniture of rooms no open door leads to, and the storeys no stairs in sight lead to. */
+  cullRooms() {
+    this.sight = [];
+    if (!this.walkMode) return;
+    const only = (seen) => { for (const [id, { obj }] of this.furnitureObjects) { const f = this.store.getFurniture(id); const r = seen && f && roomAt(this.rooms, f.x, f.y); obj.visible = !r || seen.has(r.id); } };
+    const here = roomAt(this.rooms, this.camera.position.x, this.camera.position.z);
+    const seen = this.roomsFrom(here);
+    only(seen);
+    const { index } = this.active;
+    const reach = (list, k, here_, there) => {
+      const s = this.storeys[index + k];
+      for (const q of s?.houseRoot ? list : []) {
+        const p = endsOf(q)[here_];
+        const room = roomAt(this.rooms, q.x, q.y) || roomAt(this.rooms, p.x, p.y);
+        if (seen && room && !seen.has(room.id)) continue;
+        const { x, y } = endsOf(q)[there];
+        this.within(s, () => { const r = roomAt(this.rooms, x, y); only(this.roomsFrom(r)); this.sight.push({ s, room: r?.id }); });
+        break;
+      }
+    };
+    if (this.hasAbove) reach(stairsOf(this.store.state), 1, 'bottom', 'top');
+    reach(this.stairsDown, -1, 'top', 'bottom');
+    this.invalidate();
   }
 
   setupPost() {
@@ -669,7 +838,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   bindDesignPointer() {
     const dom = this.renderer.domElement;
     let down = null;
-    const active = () => this.store.state.mode === '3d' && this.store.state.cameraMode3D === 'orbit';
+    const active = () => this.store.state.mode === '3d' && this.store.state.cameraMode3D === 'orbit' && !this.showOutside;
 
     // Capture phase, so a drag that starts on furniture never reaches the orbit controls
     this.container.addEventListener('pointerdown', (e) => {
@@ -691,6 +860,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       }
     }, true);
 
+    dom.addEventListener('dblclick', (e) => { const hit = active() && this.pick(e); if (hit?.entity.type === 'door' && this.canSwing(hit.entity.id)) { this.swingDoor(hit.entity.id); this.store.emit('selection'); } });
     dom.addEventListener('pointermove', (e) => {
       if (!active()) return;
       if (!down) {
@@ -891,8 +1061,104 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.camera.updateProjectionMatrix();
   }
 
+  /** What a storey is built from: when this is the same, it stands as it is. */
+  keysOf(floors) {
+    const { units, evening, pixelsPerMeter, outside, look, saved, ...set } = this.real.state.settings;
+    const { thumbs, ...photos } = this.real.state.roomPhotos;
+    const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);
+    return floors.map((l, i) => JSON.stringify([steps(floors[i - 1]), floors[i + 1] ? steps(l) : 0, l.walls, l.doors, l.windows, l.roomMeta.map(({ name, light: on, ...m }) => m), set, photos]));
+  }
+
+  /** Brings all storeys in line with the plan. Only what changed is built; the others and their light stay. */
   rebuildHouse({ preserveOrbit = false } = {}) {
-    const doorsOpen = new Map(this.doorControllers.map((d) => [d.id, d.targetOpen]));
+    const { state } = this.real;
+    const floors = this.real.floors();
+    const keys = this.keysOf(floors);
+    const [was, first] = [this.active, !this.active.houseRoot];
+    const before = this.storeys;
+    this.storeys = floors.map((l, i) => Object.assign(before.find((s) => s.id === l.id) || newStorey(l.id), { index: i }));
+    // Each floor lies as high above the one below as the stairs between them say
+    this.storeys.forEach((s, i) => { const low = floors[i - 1]; s.y = i ? this.storeys[i - 1].y + (stairsOf(low)[0]?.height || Math.max(2, ...low.walls.map((w) => w.height || 0)) + SLAB) : 0; });
+    this.active = this.storeys[floors.length > 1 || state.levels.length ? state.level : 0];
+    this.enter(this.active);
+    for (const s of before) if (!this.storeys.includes(s)) this.dropStorey(s);
+    const built = this.storeys.filter((s, i) => s.key !== keys[i]);
+    for (const s of built) this.within(s, () => { s.key = keys[s.index]; this.buildShell(); });
+    for (const s of this.storeys) this.within(s, () => {
+      const goods = JSON.stringify([this.store.state.furniture, this.store.state.roomMeta], brief);
+      if (s.goods !== goods || built.includes(s)) { s.goods = goods; this.syncFurniture(); }
+      if (built.includes(s)) this.measureOpenings();
+    });
+    if (state.focusRoom && !this.focus) {
+      // Wall edits change room ids; stay with the room that now covers the old centre
+      const at = String(state.focusRoom).split('@')[1]?.split(',').map(Number);
+      state.focusRoom = (at && roomAt(this.rooms, at[0], at[1])?.id) || null;
+    }
+    const spans = this.storeys.map((s) => s.bounds);
+    this.span = { minX: Math.min(...spans.map((b) => b.minX)), maxX: Math.max(...spans.map((b) => b.maxX)), minZ: Math.min(...spans.map((b) => b.minZ)), maxZ: Math.max(...spans.map((b) => b.maxZ)) };
+
+    const garden = hasOutside(state);
+    const gardenKey = garden ? JSON.stringify([floors.map((l) => [l.walls, l.doors, l.windows, l.name]), state.settings.outside, state.settings.look]) : '';
+    const replant = gardenKey !== this.gardenKey;
+    if (built.length || replant) this.placeSun();
+    if (replant) {
+      this.gardenKey = gardenKey;
+      if (this.outside) { this.scene.remove(this.outside.group); this.outside.group.traverse((o) => o.geometry?.dispose()); this.outside = null; }
+      if (garden) { this.outside = buildOutside({ ...state, levels: floors }, this.walkSun, this.storeys.map((s) => s.y)); this.scene.add(this.outside.group); }
+      if (!garden && this.showOutside) { this.showOutside = false; this.onOutside(false); }
+      this.each(() => { this.measureOpenings(); this.placeShafts(); });
+      this.aimSun();
+    }
+    if (built.length) { this.stood = null; const { cx, cz, minX, maxX, minZ, maxZ, maxWallH } = this.bounds; this.setExteriorView(cx, cz, Math.hypot(maxX - minX, maxZ - minZ) / 2 + 1, maxWallH); }
+    if (built.length || replant || first) this.warm();
+
+    const moved = this.active !== was;
+    this.here = undefined;
+    this.onRooms(this.rooms);
+    if (moved && !built.length && preserveOrbit) {
+      this.show(this.active);
+      if (this.walkMode && !this.walking) this.applyCameraMode('walk', true);
+      else if (this.walkMode && this.stepped !== this.active) { this.stood = null; this.applyCameraMode('walk', true); } else if (!this.walkMode) this.frame('corner');
+      this.stepped = null;
+      return;
+    }
+    if (this.stepped === this.active && !built.length && !replant) { this.stepped = null; this.updateVisibility(); return; } // you walked here, and it stood ready
+    this.stepped = null;
+    this.applyDaylight();
+    if (this.walkMode) this.each(() => this.updateCutaway(true));
+    if (preserveOrbit && !moved && !this.walkMode) { this.updateVisibility(); this.updateCutaway(true); } else if (preserveOrbit && !moved && this.walking) { this.updateVisibility(); this.stayInside(); } else this.applyCameraMode(state.cameraMode3D, true, false);
+    this.changed();
+  }
+
+  dropStorey(s) {
+    if (this.tracing === s) this.tracing = null;
+    this.within(s, () => this.tracer.drop());
+    if (s.houseRoot) this.scene.remove(s.houseRoot);
+    s.houseRoot?.traverse((o) => { if (o.geometry && !o.userData.sharedGeo) o.geometry.dispose(); });
+    for (const { shot } of s.shots.values()) shot.dispose();
+    s.light.solid?.dispose();
+  }
+
+  /** Hands every finish to the graphics card ahead of time, so nothing stalls when a room first comes into view. */
+  async warm() {
+    const turn = this.warming = (this.warming || 0) + 1;
+    this.sent ??= new WeakSet();
+    const list = new Set();
+    this.scene.traverse((o) => { for (const m of [o.material].flat()) if (m) for (const k of ['map', 'normalMap', 'roughnessMap', 'bumpMap', 'aoMap', 'emissiveMap', 'alphaMap', 'metalnessMap']) { const t = m[k]; if (t?.image && t.version > 0 && !t.isRenderTargetTexture && !this.sent.has(t)) list.add(t); } });
+    let [n, at] = [0, performance.now()];
+    for (const t of list) {
+      if (turn !== this.warming) return;
+      this.sent.add(t);
+      this.renderer.initTexture(t);
+      n++;
+      if (performance.now() - at > 9) { this.onLoad('Loading surfaces', n / (list.size + 1)); await new Promise((r) => requestAnimationFrame(r)); at = performance.now(); }
+    }
+    if (turn !== this.warming) return;
+    this.renderer.compileAsync(this.scene, this.camera).catch(() => {}).then(() => { if (turn === this.warming && !this.told) this.onLoad(null); });
+  }
+
+  /** Walls, floors, ceilings and doors of the storey worked on. */
+  buildShell() {
     if (this.houseRoot) {
       this.scene.remove(this.houseRoot);
       this.houseRoot.traverse((o) => { if (o.geometry && !o.userData.sharedGeo) o.geometry.dispose(); });
@@ -901,24 +1167,19 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.houseRoot = built.root;
     this.ceilingGroup = built.ceilingGroup;
     this.wells = built.wells;
-    this.stood = null;
-    const { levels = [], level = 0 } = this.store.state;
+    const { levels, level } = this.store.state;
     this.stairsDown = stairsOf(levels[level - 1]);
     this.hasAbove = Boolean(levels[level + 1]);
     this.wallColliders = built.colliders;
     this.doorControllers = built.doorControllers;
-    for (const d of this.doorControllers) if (doorsOpen.get(d.id)) { d.isOpen = true; d.targetOpen = 1; }
+    for (const d of this.doorControllers) if (this.openDoors.get(d.id) && d.style !== 'passage') { d.isOpen = true; d.targetOpen = d.currentOpen = 1; d.applyProgress(1); }
     this.bounds = built.bounds;
     this.rooms = built.rooms;
     this.lightFor = null;
+    this.houseRoot.visible = this.S === this.active;
     this.scene.add(this.houseRoot);
-    const { state } = this.store;
-    if (state.focusRoom && !this.focus) {
-      // Wall edits change room ids; stay with the room that now covers the old centre
-      const at = String(state.focusRoom).split('@')[1]?.split(',').map(Number);
-      state.focusRoom = (at && roomAt(this.rooms, at[0], at[1])?.id) || null;
-    }
-
+    for (const { shot } of this.shots.values()) shot.dispose();
+    this.shots.clear();
     this.cutPieces = [];
     this.houseRoot.traverse((o) => {
       const cut = o.userData.cut;
@@ -937,18 +1198,26 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.furnitureGroup.name = 'Furniture';
     this.houseRoot.add(this.furnitureGroup);
     for (const { obj } of this.furnitureObjects.values()) this.furnitureGroup.add(obj);
-    this.syncFurniture();
 
-    const { cx, cz, minX, maxX, minZ, maxZ, maxWallH } = this.bounds;
-    const r = Math.hypot(maxX - minX, maxZ - minZ) / 2 + 1;
-    this.measureOpenings();
-    this.placeSun();
+  }
 
-    this.setExteriorView(cx, cz, r, maxWallH);
+  /** The garden, while the storey in view opens onto it. */
+  get yard() { return (this.active.index === this.outside?.ground && this.S === this.active && this.outside.yard) || null; }
+
+  /** Looks at the house from outside: in the 3D view all of it with its roof, walking from the garden. */
+  setOutside(on) {
+    if (!this.outside) return;
+    if (this.store.state.cameraMode3D === 'walk') { if (on && this.yard) { this.standAt(this.yard.stand); this.invalidate(); } return; }
+    if (this.showOutside === on) return;
+    this.showOutside = on;
+    if (on) { this.store.state.focusRoom = null; this.store.state.selected = null; }
+    this.aimSun();
+    this.updateVisibility();
     this.applyDaylight();
-    this.onRooms(this.rooms);
-    if (preserveOrbit && state.cameraMode3D === 'orbit') { this.updateVisibility(); this.updateCutaway(true); } else this.applyCameraMode(state.cameraMode3D, true, false);
-    this.changed();
+    this.frame('corner');
+    this.updateCutaway(true);
+    this.refreshOverlay();
+    this.onOutside(on);
   }
 
   /** Where daylight enters, and which rooms can be seen from which. */
@@ -970,11 +1239,21 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const h = w.height || 1.35;
       this.openings.push({ ...at, y: (w.sillHeight ?? 0.9) + h / 2, nx: -uy * s, ny: ux * s, area: w.width * h, w: w.width, h, room: (a || b).id });
     }
+    // The front door lets light in while it stands open
+    if (this.outside?.yard && this.S.index === this.outside.ground) for (const d of this.doorControllers) {
+      if (!d.entrance || !d.targetOpen) continue;
+      const { x1, z1, x2, z2 } = d.collider;
+      const l = Math.hypot(x2 - x1, z2 - z1) || 1;
+      const room = d.sides.find(Boolean);
+      const s = d.sides[0] ? -1 : 1;
+      this.openings.push({ x: (x1 + x2) / 2, z: (z1 + z2) / 2, y: 1.02, nx: (-(z2 - z1) / l) * s, ny: ((x2 - x1) / l) * s, area: l * 2.04, w: Math.min(l, 0.9), h: 2.04, room, door: true });
+    }
   }
 
   /** Brings furniture meshes in line with the store, rebuilding only pieces whose shape changed. */
   syncFurniture() {
     if (!this.furnitureGroup) return;
+    const { S: s } = this;
     const live = new Set();
     const shape = [];
     const lamps = [];
@@ -987,7 +1266,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       let f = this.furnitureObjects.get(item.id);
       if (!f || f.key !== key) {
         if (f) this.furnitureGroup.remove(f.obj);
-        const obj = buildFurniture(item, (err) => { if (err) this.onModelError(item, err); this.relight(); this.changed(); });
+        const obj = buildFurniture(item, (err) => { if (err) this.onModelError(item, err); this.within(s, () => this.relight()); this.changed(); });
         obj.userData.entity = { type: 'furniture', id: item.id };
         this.furnitureGroup.add(obj);
         f = { obj, key };
@@ -997,10 +1276,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     }
     for (const [id, f] of this.furnitureObjects) if (!live.has(id)) { this.furnitureGroup.remove(f.obj); this.furnitureObjects.delete(id); }
     this.refreshColliders();
-    this.updateVisibility();
     this.fixtures = [];
     for (const f of this.store.state.furniture) {
-      const kind = isLamp(f) ? 'lamp' : f.model === 'toilet' ? 'toilet' : null;
+      const kind = isLamp(f) ? 'lamp' : ['toilet', 'skirted-toilet', 'wall-toilet'].includes(f.model) ? 'toilet' : null;
       const obj = kind && this.furnitureObjects.get(f.id)?.obj;
       if (obj) this.fixtures.push({ kind, id: f.id, x: f.x, z: f.y, box: new THREE.Box3().setFromObject(obj).expandByScalar(0.06) });
     }
@@ -1012,7 +1290,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const [was, wasLit] = this.lightFor || [];
     this.lightFor = [JSON.stringify(shape), JSON.stringify(lamps)];
     if (was !== this.lightFor[0]) this.relight();
-    else if (wasLit !== this.lightFor[1]) { this.relamp(); this.applyDaylight(false); }
+    else if (wasLit !== this.lightFor[1]) { this.relamp(); if (s === this.active) this.applyDaylight(false); }
+    if (s === this.active) this.updateVisibility();
     if (was === this.lightFor[0]) this.invalidate(); else this.changed();
   }
 
@@ -1037,6 +1316,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   setFocusRoom(id) {
     this.store.state.focusRoom = id;
+    if (this.showOutside) { this.showOutside = false; this.aimSun(); this.applyDaylight(); this.onOutside(false); }
     const sel = this.store.state.selected;
     const item = sel?.type === 'furniture' && this.store.getFurniture(sel.id);
     if (!item || (this.focus && !pointInPolygon(item.x, item.y, this.focus.outer))) this.store.state.selected = null;
@@ -1055,16 +1335,19 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const f = this.store.getFurniture(id);
       obj.visible = !room || (f && pointInPolygon(f.x, f.y, room.outer));
     }
-    if (this.ceilingGroup) this.ceilingGroup.visible = walk && this.store.state.settings.showCeiling;
-    if (this.wells) { this.wells.above.visible = walk; this.wells.below.visible = walk || !room || this.stairsDown.some((s) => pointInPolygon(s.x, s.y, room.outer)); }
-    if (this.exterior) this.exterior.visible = walk;
+    const lid = (walk || this.showOutside) && this.real.state.settings.showCeiling;
+    for (const s of this.storeys) if (s.ceilingGroup) s.ceilingGroup.visible = lid;
+    this.S.wellBelow = !this.showOutside && (walk || !room || this.stairsDown.some((s) => pointInPolygon(s.x, s.y, room.outer)));
+    if (this.exterior) this.exterior.visible = walk && !this.outside;
     this.cullRooms();
+    if (walk) for (const { s } of this.sight) this.within(s, () => { for (const m of this.houseRoot.getObjectByName('Floor').children) m.visible = true; });
+    this.stage(this.active);
     this.changed();
   }
 
   /** Lowers walls that stand between the camera and the room. Returns true while still moving. */
   updateCutaway(instant = false) {
-    const walk = this.store.state.cameraMode3D === 'walk';
+    const walk = this.store.state.cameraMode3D === 'walk' || this.showOutside; // nothing is cut away
     const room = walk ? null : this.focus;
     const full = this.bounds.maxWallH + 1;
     const c = this.camera.position;
@@ -1112,7 +1395,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const b = r ? { minX: r.bounds.minX, maxX: r.bounds.maxX, minZ: r.bounds.minY, maxZ: r.bounds.maxY } : this.bounds;
     const w = b.maxX - b.minX;
     const d = b.maxZ - b.minZ;
-    const target = new THREE.Vector3((b.minX + b.maxX) / 2, view === 'top' ? 0 : 0.75, (b.minZ + b.maxZ) / 2);
+    const roof = this.showOutside ? this.outside.top - this.active.y : 0;
+    const target = new THREE.Vector3((b.minX + b.maxX) / 2, view === 'top' ? 0 : roof ? roof * 0.42 : 0.75, (b.minZ + b.maxZ) / 2);
     const v = THREE.MathUtils.degToRad(this.camera.fov / 2);
     let pos;
     if (view === 'top') {
@@ -1120,14 +1404,15 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       pos = target.clone().add(new THREE.Vector3(0, dist, dist * 0.002));
     } else {
       // Step back until every corner of the room fits
-      const dir = new THREE.Vector3(0.62, r ? 0.62 : 0.85, 0.9).normalize();
+      const dir = new THREE.Vector3(0.62, roof ? 0.34 : r ? 0.62 : 0.85, 0.9).normalize();
+      if (roof && this.yard) { const { nx, nz } = this.yard.door; const [x, z] = [0.62 * nz + 0.9 * nx, 0.9 * nz - 0.62 * nx]; dir.x = x / 1.14; dir.z = z / 1.14; dir.normalize(); } // from the street
       const cam = this.camera.clone();
       let dist = 3;
       for (; dist < 55; dist *= 1.05) {
         cam.position.copy(target).addScaledVector(dir, dist);
         cam.lookAt(target);
         cam.updateMatrixWorld();
-        const fits = [[b.minX, b.minZ], [b.maxX, b.minZ], [b.maxX, b.maxZ], [b.minX, b.maxZ]].every(([x, z], i) => [0, i === 2 ? 0 : this.bounds.maxWallH].every((y) => { const q = new THREE.Vector3(x, y, z).project(cam); return Math.abs(q.x) < 0.88 && Math.abs(q.y) < 0.84; }));
+        const fits = [[b.minX, b.minZ], [b.maxX, b.minZ], [b.maxX, b.maxZ], [b.minX, b.maxZ]].every(([x, z], i) => [0, i === 2 ? 0 : roof || this.bounds.maxWallH].every((y) => { const q = new THREE.Vector3(x, y, z).project(cam); return Math.abs(q.x) < 0.88 && Math.abs(q.y) < 0.84; }));
         if (fits) break;
       }
       pos = target.clone().addScaledVector(dir, dist);
@@ -1146,30 +1431,30 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   applyCameraMode(mode, resetPosition = false, animate = false) {
     // One camera serves both views, so where you stood is kept for when you walk again
-    if (this.walking && mode === 'orbit') this.stood = { x: this.camera.position.x, z: this.camera.position.z, feet: this.feet, yaw: this.yaw, pitch: this.pitch };
+    if (this.walking && mode === 'orbit') this.stood = { x: this.camera.position.x, z: this.camera.position.z, feet: this.feet, yaw: this.yaw, pitch: this.pitch, outside: this.outdoors, on: this.active.id };
+    if (mode === 'walk' && this.showOutside) { this.showOutside = false; this.onOutside(false); }
     this.pace = this.freshPace();
     this.setFov();
+    this.aimSun();
+    this.each(() => this.placeShafts());
     this.updateVisibility();
-    this.placeSun();
     if (mode === 'orbit') {
       if (document.pointerLockElement === this.renderer.domElement) document.exitPointerLock();
       this.orbit.enabled = true;
       this.walking = false;
-      this.arrive = null;
       this.frame('corner', animate);
       this.onDoorPrompt(null);
     } else {
       this.orbit.enabled = false;
       this.fly = null;
-      this.updateCutaway(true);
+      this.each(() => this.updateCutaway(true));
       const r = this.focus;
       const { x, y } = this.store.state.spawn;
-      const back = this.arrive || (!r && !resetPosition ? (this.walking ? { x: this.camera.position.x, z: this.camera.position.z, feet: this.feet, yaw: this.yaw, pitch: this.pitch } : this.stood) : null);
-      this.arrive = null;
+      const back = (!r && !resetPosition ? (this.walking ? { x: this.camera.position.x, z: this.camera.position.z, feet: this.feet, yaw: this.yaw, pitch: this.pitch, outside: this.outdoors } : this.stood?.on === this.active.id ? this.stood : null) : null);
       if (back) this.standAt(back);
       else if (r && !pointInPolygon(x, y, r.poly)) this.enterRoom(r);
       else this.resetToSpawn();
-      this.stayInside();
+      if (!(back?.outside && this.outdoors)) this.stayInside();
       this.walking = true;
     }
     this.applyDaylight();
@@ -1185,6 +1470,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.pitch = pitch;
     this.updateFirstPersonCameraRotation();
   }
+
+  /** Standing in the garden rather than in a room. */
+  get outdoors() { const { x, z } = this.camera.position; return Boolean(this.yard?.contains(x, z)) && !isIndoors(this.rooms, x, z); }
 
   /** Whatever led here, nobody starts outside, in a wall or in a cupboard: they are moved into the nearest free room. */
   stayInside() {
@@ -1279,7 +1567,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
         door.currentOpen += diff * Math.min(1, dt * 8.5);
         door.applyProgress(door.currentOpen);
         this.changed();
-        if (Math.abs(door.targetOpen - door.currentOpen) <= 0.002) { door.currentOpen = door.targetOpen; this.cullRooms(); }
+        if (Math.abs(door.targetOpen - door.currentOpen) <= 0.002) { door.currentOpen = door.targetOpen; this.cullRooms(); this.stage(this.active); }
       }
     }
     if (this.visit) {
@@ -1300,7 +1588,13 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     } else {
       this.updateFirstPerson(dt);
       const here = roomAt(this.rooms, this.camera.position.x, this.camera.position.z)?.id;
-      if (here !== this.here) { this.here = here; this.cullRooms(); if (this.lightsReady) this.reflect(); else this.applyDaylight(false); }
+      if (here !== this.here) {
+        this.here = here;
+        this.cullRooms();
+        this.stage(this.active);
+        const shot = this.lightsReady && this.shotOf(this.active, here);
+        if (shot) { this.scene.environment = shot; this.scene.environmentIntensity = 1; } else if (!this.lightsReady) this.applyDaylight(false);
+      }
       this.updateAim();
       this.camera.updateMatrix();
       if (!this.camera.matrix.equals(this.seen)) { this.seen.copy(this.camera.matrix); this.dirty = true; }
@@ -1312,9 +1606,10 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       this.renderNow(false);
     } else {
       this.pace.last = 0;
+      if (this.relit) { this.relit = false; this.applyDaylight(false); this.dirty = false; this.renderNow(true); return; }
       if (!this.settled && !this.held && !this.drag && now - this.lastMove > 220) this.renderNow(true);
       else if (this.overlayDirty) this.drawOverlay();
-      else if (this.settled) this.traceStep(now);
+      else if (this.settled) { if (!this.baking && !this.tracing && now - this.lastMove > 300 && this.reflect()) return; this.traceStep(now); this.reportLight(now); }
     }
   }
 
@@ -1348,14 +1643,70 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
     // Traced light holds its own contact shadows, so the picture is the same moving or still
     const traced = this.store.state.cameraMode3D === 'walk' && this.lightsReady;
-    if (still && !traced && this.composer && this.pace.factor > 0.6) this.composer.render();
+    if (still && !traced && this.composer && this.pace.factor > 0.6 && !(this.walkMode && this.sight.length)) this.composer.render();
     else {
       // Walking, a depth-only pass first: each pixel is then lit once, however much stands behind it
-      this.hider.visible = this.fine && !this.hiderOff && !this.visit && this.store.state.cameraMode3D === 'walk';
-      this.renderer.render(this.scene, this.camera);
-      this.hider.visible = false;
+      if (this.walkMode) this.drawWalk(); else this.renderer.render(this.scene, this.camera);
     }
     this.drawOverlay();
+    if (this.onFrame) { this.onFrame(); this.onFrame = null; }
+  }
+
+  /** The storey you are on, then those seen through its stairwells, each in its own light. */
+  drawWalk() {
+    const { renderer, scene, camera, sun } = this;
+    if (renderer.shadowMap.needsUpdate) this.castShadows();
+    const pass = (s, shell) => {
+      this.hider.visible = this.fine && !s.hiderOff && !this.visit && Boolean(shell);
+      if (this.hider.visible) this.hider.geometry = shell;
+      renderer.render(scene, camera);
+      this.hider.visible = false;
+    };
+    pass(this.active, this.tracer.shell);
+    if (!this.sight.length) return;
+    const { background, environment, environmentIntensity } = scene;
+    const matrix = sun.shadow.matrix.clone();
+    stashLight(this.active.light);
+    renderer.autoClear = false;
+    scene.background = null;
+    for (const { s, room } of this.sight) {
+      const dy = s.y - this.active.y;
+      wearLight(s.light);
+      this.stage(s);
+      scene.environment = (s.lightsReady && this.shotOf(s, room)) || this.studio;
+      scene.environmentIntensity = !s.lightsReady ? environmentIntensity : scene.environment === this.studio ? 0.3 : 1;
+      camera.position.y -= dy;
+      sun.shadow.matrix.copy(matrix).multiply(new THREE.Matrix4().makeTranslation(0, dy, 0));
+      pass(s, s.tracer.shell);
+      camera.position.y += dy;
+    }
+    camera.updateMatrixWorld();
+    renderer.autoClear = true;
+    sun.shadow.matrix.copy(matrix);
+    Object.assign(scene, { background, environment, environmentIntensity });
+    wearLight(this.active.light);
+    this.stage(this.active);
+  }
+
+  /** Draws the shadows of the whole house, in view or not, so they are right whichever room or storey you turn to. */
+  castShadows() {
+    const { scene, renderer } = this;
+    const hid = [];
+    const show = (o) => { if (o && !o.visible) { hid.push(o); o.visible = true; } };
+    for (const s of this.storeys) {
+      if (!s.houseRoot) continue;
+      show(s.houseRoot);
+      s.houseRoot.position.y = s.y - this.active.y;
+      for (const { obj } of s.furnitureObjects.values()) show(obj);
+    }
+    const { background } = scene;
+    scene.background = null;
+    renderer.setRenderTarget(this.dot);
+    renderer.render(scene, this.blind);
+    renderer.setRenderTarget(null);
+    scene.background = background;
+    for (const o of hid) o.visible = false;
+    for (const s of this.storeys) if (s.houseRoot) s.houseRoot.position.y = 0;
   }
 
   /** A PNG of the current view, without the measurement overlay. */
@@ -1370,7 +1721,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.overlayDirty = false;
     const { state } = this.store;
     const svg = this.overlay;
-    if (state.cameraMode3D !== 'orbit') { svg.replaceChildren(); return; }
+    if (state.cameraMode3D !== 'orbit' || this.showOutside) { svg.replaceChildren(); return; }
     const W = this.container.clientWidth;
     const H = this.container.clientHeight;
     const u = state.settings.units;
@@ -1465,7 +1816,6 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   updateFirstPerson(dt) {
     this.updateFirstPersonCameraRotation();
-    if (this.arrive) return; // the next storey is on its way
 
     // Movement vector in XZ plane (keyboard + mobile virtual joystick)
     let forward = this.joystickInput.y;
@@ -1501,13 +1851,17 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       this.camera.position.z = at.z;
       const on = this.onStairs(at.x, at.z);
       this.feet = on ? on.h : 0;
-      // The storeys change places as your eyes pass the floor between them
+      // The storeys change places as your eyes pass the floor between them. Both stand ready, so nothing shows of it
       const going = on && !on.down && this.feet > on.s.height - 1.5 ? 1 : on?.down && this.feet < -1.7 ? -1 : 0;
-      if (going) {
-        const feet = this.feet - going * on.s.height;
-        this.arrive = { x: at.x, z: at.z, feet, yaw: this.yaw, pitch: this.pitch };
+      const next = going && this.storeys[this.active.index + going];
+      if (next?.houseRoot) {
+        const dy = next.y - this.active.y;
+        this.feet -= dy;
+        this.lift -= dy;
+        this.camera.position.y -= dy;
+        this.stepped = next;
         this.onLevel(going);
-        return;
+        this.show(next);
       }
     }
 
@@ -1520,11 +1874,12 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   step(from, to) {
     const here = this.onStairs(from.x, from.z);
     const feet = here ? here.h : 0;
-    const free = !here && !isIndoors(this.rooms, from.x, from.z); // no closed room to stay in
+    const { yard } = this;
+    const free = !yard && !here && !isIndoors(this.rooms, from.x, from.z); // no closed room to stay in
     for (const q of [to, { x: to.x, z: from.z }, { x: from.x, z: to.z }]) {
       const on = this.onStairs(q.x, q.z);
       if (Math.abs((on ? on.h : 0) - feet) > 0.45) continue;
-      if (on || free || !this.rooms.length || isIndoors(this.rooms, q.x, q.z)) return q;
+      if (on || free || !this.rooms.length || isIndoors(this.rooms, q.x, q.z) || yard?.contains(q.x, q.z)) return q;
     }
     return { x: from.x, z: from.z };
   }
@@ -1607,6 +1962,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       this.camera.getWorldDirection(camDir);
       let bestDist = 2.0;
       for (const d of this.doorControllers) {
+        if (d.style === 'passage') continue;
         const toDoor = d.worldCenter.clone().sub(this.camera.position);
         const dist = toDoor.length();
         if (dist < bestDist && toDoor.normalize().dot(camDir) > 0.78) { bestDist = dist; target = { kind: 'door', door: d }; }
@@ -1621,7 +1977,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   promptFor(t) {
     if (!t || (this.visit && t.kind === 'toilet')) return null;
     if (t.kind === 'toilet') return { text: 'Use toilet' };
-    if (t.kind === 'door') return t.door.entrance ? { text: 'Main entrance, stays closed', fixed: true } : { text: `${t.door.isOpen ? 'Close' : 'Open'} door` };
+    if (t.kind === 'door') return t.door.entrance && !this.yard ? { text: 'Main entrance, stays closed', fixed: true } : { text: `${t.door.isOpen ? 'Close' : 'Open'} ${t.door.entrance ? 'front door' : 'door'}` };
     if (t.room) return { text: `Turn ${this.ceilingLit(t.room) ? 'off' : 'on'} ceiling light` };
     const lamp = this.store.getFurniture(t.id);
     return lamp ? { text: `Turn ${isLit(lamp, this.store.state.settings.evening) ? 'off' : 'on'} ${lamp.name.toLowerCase()}` } : null;
@@ -1662,14 +2018,21 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   endVisit() { this.visit?.close(); this.visit = null; this.changed(); }
 
+  /** From the panel or a double click: opens or closes one door, or all of them. Returns whether it is open now. */
+  swingDoor(id) { const d = this.doorControllers.find((q) => q.id === id); this.toggleDoor(d); return Boolean(d?.isOpen); }
+  canSwing(id) { const d = this.doorControllers.find((q) => q.id === id); return Boolean(d) && d.style !== 'passage' && !(d.entrance && !this.yard); }
+  isDoorOpen(id) { return Boolean(this.doorControllers.find((q) => q.id === id)?.isOpen); }
+  swingAll(open) { for (const d of this.doorControllers) if (d.isOpen !== open) this.toggleDoor(d); }
+
   toggleDoor(door) {
-    if (!door || door.entrance) return;
+    if (!door || door.style === 'passage' || (door.entrance && !this.yard)) return;
     door.isOpen = !door.isOpen;
     door.targetOpen = door.isOpen ? 1 : 0;
-    const { hiderOff } = this;
-    this.relight(); // light now passes, or no longer does
-    this.hiderOff = hiderOff;
+    this.openDoors.set(door.id, door.isOpen);
+    if (door.entrance) { this.measureOpenings(); this.placeShafts(); }
     this.cullRooms();
+    this.stage(this.active);
+    this.changed();
     this.playDoorSound(door.isOpen);
   }
 
@@ -1711,7 +2074,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     }
   }
 
-  getExportableScene() {
+  getExportableScene() { // the storey in view
     return this.houseRoot;
   }
 }
@@ -1727,3 +2090,6 @@ function isTypingTarget(el) {
       el.isContentEditable)
   );
 }
+
+// `this.rooms` and the like are those of the storey worked on
+for (const k of Object.keys(PER_STOREY)) Object.defineProperty(Walkthrough3D.prototype, k, { get() { return this.S[k]; }, set(v) { this.S[k] = v; } });

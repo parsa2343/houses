@@ -35,13 +35,13 @@ const STUB = 0.1;
 const BLACK = new THREE.Color(0, 0, 0);
 const discGeometry = new THREE.CylinderGeometry(0.17, 0.15, 0.055, 40);
 /** Small round lights set into the ceiling of a room, in even rows. */
-function spotsIn({ room, x, z }) {
+function spotsIn({ room, x, z }, attic) {
   const { minX, maxX, minY, maxY } = room.bounds;
   const [nx, nz] = [maxX - minX, maxY - minY].map((v) => Math.max(1, Math.min(6, Math.round(v / 1.5))));
   const list = [];
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const [px, pz] = [minX + ((i + 0.5) * (maxX - minX)) / nx, minY + ((j + 0.5) * (maxY - minY)) / nz];
-    if (pointInPolygon(px, pz, room.poly)) list.push(new THREE.CylinderGeometry(0.052, 0.052, 0.012, 24).translate(px - x, 0.026, pz - z));
+    if (pointInPolygon(px, pz, room.poly) && !(attic && attic.at(px, pz) < attic.H - 0.02)) list.push(new THREE.CylinderGeometry(0.052, 0.052, 0.012, 24).translate(px - x, 0.026, pz - z));
   }
   return list.length ? mergeGeometries(list) : discGeometry.clone();
 }
@@ -55,7 +55,7 @@ export const mountOf = (item) => (item.model === 'tv' ? (item.options?.mount ===
  * (`within`), each in its own frame with its floor at height 0. Another storey is drawn by moving the camera.
  */
 const PER_STOREY = {
-  houseRoot: null, ceilingGroup: null, wells: null, stairsDown: () => [], hasAbove: false, wallColliders: () => [], doorControllers: () => [],
+  houseRoot: null, ceilingGroup: null, wells: null, attic: null, stairsDown: () => [], hasAbove: false, wallColliders: () => [], doorControllers: () => [],
   bounds: () => ({ cx: 0, cz: 0, minX: -4, maxX: 4, minZ: -4, maxZ: 4, maxWallH: 2.8 }), rooms: () => [], lightFor: null, cutPieces: () => [],
   furnitureGroup: null, furnitureObjects: () => new Map(), // id -> { obj, key }
   furnitureColliderList: () => [], openings: () => [], innerWindows: () => [], solidWalls: true, fixtures: () => [], discs: null,
@@ -560,7 +560,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const hung = this.store.state.furniture.filter((f) => f.model === 'pendant' || (f.lamp && f.category === 'ceiling'));
     return this.rooms.map((r) => {
       let { x } = r.center;
-      const z = r.center.y;
+      let z = r.center.y;
+      if (this.attic && this.attic.at(x, z) < this.attic.H - 0.02) { const p = this.attic.P(this.attic.alongX ? x : z, this.attic.middle); if (pointInPolygon(p.x, p.y, r.poly)) [x, z] = [p.x, p.y]; } // off the slope
       // Beside a pendant that hangs in the middle, not through it
       if (hung.some((f) => Math.hypot(f.x - x, f.y - z) < 0.6)) x = [x + 0.9, x - 0.9].find((q) => pointInPolygon(q, z, r.poly)) ?? x;
       return { room: r, x, z, on: roomMeta(this.store.state, r)?.light ?? (lit.has(r.id) && !this.store.state.settings.recessed ? false : undefined) };
@@ -574,7 +575,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     for (const m of this.discs || []) m.parent?.remove(m);
     const lights = this.ceilingLights();
     this.discs = lights.map((l) => {
-      const m = new THREE.Mesh(this.store.state.settings.recessed ? spotsIn(l) : discGeometry, slotMaterial({ kind: 'light', color: '#fff6e8', warmth: WARMTH.usual, on: l.on }));
+      const m = new THREE.Mesh(this.store.state.settings.recessed ? spotsIn(l, this.attic) : discGeometry, slotMaterial({ kind: 'light', color: '#fff6e8', warmth: WARMTH.usual, on: l.on }));
       m.position.set(l.x, this.bounds.maxWallH - 0.03, l.z);
       m.name = 'CeilingLight';
       m.userData.sharedGeo = !this.store.state.settings.recessed;
@@ -1128,7 +1129,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.span = { minX: Math.min(...spans.map((b) => b.minX)), maxX: Math.max(...spans.map((b) => b.maxX)), minZ: Math.min(...spans.map((b) => b.minZ)), maxZ: Math.max(...spans.map((b) => b.maxZ)) };
 
     const garden = hasOutside(state);
-    const gardenKey = garden ? JSON.stringify([floors.map((l) => [l.walls, l.doors, l.windows, l.name, stairsOf(l).map((q) => [q.x, q.y, q.width, q.depth, q.rotation, q.options])]), state.settings.outside, state.settings.look]) : '';
+    const gardenKey = garden ? JSON.stringify([floors.map((l) => [l.walls, l.doors, l.windows, l.name, stairsOf(l).map((q) => [q.x, q.y, q.width, q.depth, q.rotation, q.options])]), state.settings.outside, state.settings.look, state.settings.attic, state.settings.raise]) : '';
     const replant = gardenKey !== this.gardenKey;
     if (built.length || replant) this.placeSun();
     if (replant) {
@@ -1197,6 +1198,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.houseRoot = built.root;
     this.ceilingGroup = built.ceilingGroup;
     this.wells = built.wells;
+    this.attic = built.attic;
     const { levels, level } = this.store.state;
     this.stairsDown = stairsOf(levels[level - 1]);
     this.hasAbove = Boolean(levels[level + 1]);
@@ -1233,6 +1235,16 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** The garden, while the storey in view opens onto it. */
   get yard() { return (this.active.index === this.outside?.ground && this.S === this.active && this.outside.yard) || null; }
+
+  /** The height you stand at away from the stairs: 0 indoors and on a balcony, less in the garden of a raised house. Null where nobody can stand. */
+  footing(x, z) {
+    if (isIndoors(this.rooms, x, z)) return 0;
+    for (const d of this.outside?.decks[this.S.index] || []) { const h = d.at(x, z); if (h !== null) return h; }
+    return this.yard?.contains(x, z) ? this.yard.height(x, z) : null;
+  }
+
+  /** An outer door that has nothing to stand on behind it. */
+  leadsNowhere(d) { return d.entrance && !this.yard && !this.outside?.decks[this.S.index]?.some((q) => q.id === d.id); }
 
   /** Looks at the house from outside: in the 3D view all of it with its roof, walking from the garden. */
   setOutside(on) {
@@ -1954,7 +1966,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       this.camera.position.x = at.x;
       this.camera.position.z = at.z;
       const on = this.onStairs(at.x, at.z);
-      this.feet = on ? on.h : 0;
+      this.feet = on ? on.h : this.footing(at.x, at.z) ?? 0;
       // The storeys change places as your eyes pass the floor between them. Both stand ready, so nothing shows of it
       const going = on && !on.down && this.feet > on.s.height - 1.5 ? 1 : on?.down && this.feet < -1.7 ? -1 : 0;
       const next = going && this.storeys[this.active.index + going];
@@ -1977,13 +1989,15 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   /** The full step if there is floor or a stair within reach of a foot, else a slide along one axis, else none. */
   step(from, to) {
     const here = this.onStairs(from.x, from.z);
-    const feet = here ? here.h : 0;
+    const stood = this.footing(from.x, from.z);
+    const feet = here ? here.h : stood ?? 0;
     const { yard } = this;
-    const free = !yard && !here && !isIndoors(this.rooms, from.x, from.z); // no closed room to stay in
+    const free = !yard && !here && stood === null; // no closed room to stay in
     for (const q of [to, { x: to.x, z: from.z }, { x: from.x, z: to.z }]) {
       const on = this.onStairs(q.x, q.z);
-      if (Math.abs((on ? on.h : 0) - feet) > 0.45) continue;
-      if (on || free || !this.rooms.length || isIndoors(this.rooms, q.x, q.z) || yard?.contains(q.x, q.z)) return q;
+      const h = on ? on.h : this.footing(q.x, q.z);
+      if (Math.abs((h ?? 0) - feet) > 0.45) continue;
+      if (on || free || !this.rooms.length || h !== null) return q;
     }
     return { x: from.x, z: from.z };
   }
@@ -2081,7 +2095,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   promptFor(t) {
     if (!t || (this.visit && t.kind === 'toilet')) return null;
     if (t.kind === 'toilet') return { text: 'Use toilet' };
-    if (t.kind === 'door') return t.door.entrance && !this.yard ? { text: 'Main entrance, stays closed', fixed: true } : { text: `${t.door.isOpen ? 'Close' : 'Open'} ${t.door.entrance ? 'front door' : 'door'}` };
+    if (t.kind === 'door') return this.leadsNowhere(t.door) ? { text: 'Main entrance, stays closed', fixed: true } : { text: `${t.door.isOpen ? 'Close' : 'Open'} ${t.door.entrance ? 'front door' : 'door'}` };
     if (t.room) return { text: `Turn ${this.ceilingLit(t.room) ? 'off' : 'on'} ceiling light` };
     const lamp = this.store.getFurniture(t.id);
     return lamp ? { text: `Turn ${isLit(lamp, this.store.state.settings.evening) ? 'off' : 'on'} ${lamp.name.toLowerCase()}` } : null;
@@ -2124,12 +2138,15 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** From the panel or a double click: opens or closes one door, or all of them. Returns whether it is open now. */
   swingDoor(id) { const d = this.doorControllers.find((q) => q.id === id); this.toggleDoor(d); return Boolean(d?.isOpen); }
-  canSwing(id) { const d = this.doorControllers.find((q) => q.id === id); return Boolean(d) && d.style !== 'passage' && !(d.entrance && !this.yard); }
+  canSwing(id) { const d = this.doorControllers.find((q) => q.id === id); return Boolean(d) && d.style !== 'passage' && !this.leadsNowhere(d); }
+
+  /** Whether a door leads outside, and whether that is the garden. */
+  leadsOut(id) { const d = this.doorControllers.find((q) => q.id === id); return d?.entrance && this.outside ? (this.S.index === this.outside.ground ? 'garden' : this.S.index > this.outside.ground ? 'above' : null) : null; }
   isDoorOpen(id) { return Boolean(this.doorControllers.find((q) => q.id === id)?.isOpen); }
   swingAll(open) { for (const d of this.doorControllers) if (d.isOpen !== open) this.toggleDoor(d); }
 
   toggleDoor(door) {
-    if (!door || door.style === 'passage' || (door.entrance && !this.yard)) return;
+    if (!door || door.style === 'passage' || this.leadsNowhere(door)) return;
     door.isOpen = !door.isOpen;
     door.targetOpen = door.isOpen ? 1 : 0;
     this.openDoors.set(door.id, door.isOpen);

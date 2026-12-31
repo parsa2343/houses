@@ -234,6 +234,9 @@ export function initInspector(store, app) {
         if (v === 'double' && d.width < 1.2) d.width = 1.6; else if (v === 'closet' && d.width < 1.1) d.width = 1.5; else if ((v === 'single' || v === 'french') && d.width > 1.25) d.width = 0.92;
         commit();
       })), d.style !== 'open' && h('div', { class: 'duo' }, length('Width', () => d.width, (v) => { d.width = v; }, 0.5, 2.8), length('Height', () => d.height, (v) => { d.height = v; }, 1.7, 3))),
+      app.leadsOut(d.id) && section('Outside this door', h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(d.balcony), onchange: (e) => { store.pushHistory(); d.balcony = e.target.checked ? { width: Math.max(2.4, d.width + 0.6), depth: 1.4 } : null; commit(); } }), app.leadsOut(d.id) === 'above' ? 'Balcony' : 'Terrace or landing'),
+        d.balcony && h('div', { class: 'duo' }, length('Width', () => d.balcony.width, (v) => { d.balcony = { ...d.balcony, width: v }; }, 1, 10), length('Depth', () => d.balcony.depth, (v) => { d.balcony = { ...d.balcony, depth: v }; }, 0.8, 5)),
+        app.leadsOut(d.id) === 'garden' && store.state.settings.raise > 0.1 && field('Steps', select({ auto: 'Where they fit', front: 'Straight out', left: 'To the left', right: 'To the right' }, d.steps || 'auto', (v) => { store.pushHistory(); d.steps = v === 'auto' ? null : v; commit(); }))),
       section(null, actions(app.canSwing(d.id) && btn(app.isDoorOpen(d.id) ? 'Close door' : 'Open door', (e) => { e.currentTarget.textContent = app.swingDoor(d.id) ? 'Close door' : 'Open door'; }), !['closet', 'passage', 'patio', 'open'].includes(d.style) && btn('Flip swing', () => { store.pushHistory(); d.swingDir = -(d.swingDir || 1); commit(); }), !['closet', 'passage', 'patio', 'open'].includes(d.style) && btn('Flip hinge', () => { store.pushHistory(); d.hingeSide = d.hingeSide === 'end' ? 'start' : 'end'; commit(); }), btn('Remove', () => app.remove(), 'danger')))];
   }
 

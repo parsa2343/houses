@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SLAB, isStairs, openingOf } from '../furniture/stairs.js';
 import { facing } from '../geometry/faces.js';
 import { detectRooms, pointInPolygon } from '../geometry/rooms.js';
+import { atticOf } from '../geometry/slopes.js';
 import { wallMaterial } from './materials.js';
 import { quality } from '../utils/quality.js';
 
@@ -156,11 +157,14 @@ function clad(lot, panes, level, rooms, y0, y1, base, finish) {
         if (b - a < 0.16) continue;
         const [p, q] = [a < 0.16 ? -off : a - 0.03, b > l - 0.16 ? l + off : b + 0.03];
         const [x0, x1] = [p * way, q * way].sort((m, k) => m - k);
-        const shape = new THREE.Shape([[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((v) => new THREE.Vector2(...v)));
+        const roofed = level.attic && ((u) => { const a = level.attic; const [x, z] = [w.x1 + ux * u, w.y1 + uz * u]; return a.at(x, z, 99) + 0.16; });
+        const tops = roofed ? [p, ...level.attic.bends(w, true).filter((u) => u > p && u < q).flatMap((u) => [u - 0.001, u + 0.001]), q].map((u, i, l) => [u * way, roofed(Math.max(0, Math.min(l.at(-1), u + (i ? -0.001 : 0.001))))]).reverse() : null;
+        const shape = new THREE.Shape((tops ? [[p * way, y0], [q * way, y0], ...tops] : [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]).map((v) => new THREE.Vector2(...v)));
         const hole = (o, bottom, height, door) => {
           const c = o.t * l * way;
           if (o.wallId !== w.id || o.t * l < p || o.t * l > q) return;
-          const [h0, h1, k0, k1] = [c - o.width / 2, c + o.width / 2, Math.max(y0 + 0.01, bottom), Math.min(y1 - 0.05, bottom + height)];
+          const [h0, h1, k0, k1] = [c - o.width / 2, c + o.width / 2, Math.max(y0 + 0.01, bottom), Math.min((roofed ? Math.min(roofed(o.t * l - o.width / 2), roofed(o.t * l + o.width / 2)) - 0.12 : y1) - 0.05, bottom + height)];
+          if (k1 - k0 < 0.2) return;
           if (h0 < x0 + 0.02 || h1 > x1 - 0.02) return;
           shape.holes.push(new THREE.Path([[h0, k0], [h0, k1], [h1, k1], [h1, k0]].map((v) => new THREE.Vector2(...v))));
           // White surround and stone sill, and on other storeys something in the hole while you are not on that storey
@@ -302,6 +306,145 @@ function roof(lot, b, y, kind, finish) {
   return top;
 }
 
+const DARK = 0.22; // from the ceiling to the top of the roof above it
+
+/** The roof over sloped ceilings: it runs on over the storey below, open where dormers and skylights are. */
+function atticRoof(lot, a, base, under, finish) {
+  const key = a.alongX ? ['y0', 'y1'] : ['x0', 'x1'];
+  const [vlo, vhi] = [Math.min(a.lo - 0.1, ...under.map((b) => b[key[0]] - 0.1)), Math.max(a.hi + 0.1, ...under.map((b) => b[key[1]] + 0.1))];
+  const h = (b) => a.raw(b) + DARK;
+  const long = Math.hypot(1, a.pitch);
+  const P = (u, y, b) => { const p = a.P(u, b); return [p.x, base + y, p.y]; };
+  const tri = (k, pts, up) => {
+    const [p, q, r] = pts.map((o) => new THREE.Vector3(...o));
+    const n = q.clone().sub(p).cross(r.clone().sub(p));
+    const list = up === undefined ? [...pts, pts[0], pts[2], pts[1]] : (n.y > 0) === up ? pts : [pts[0], pts[2], pts[1]];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(list.flat(), 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(list.flatMap((o) => [a.alongX ? o[2] : o[0], o[1]]), 2));
+    g.computeVertexNormals();
+    lot.add(k, g);
+  };
+  const [ua, ub] = [a.u0 - 0.1, a.u1 + 0.1];
+  for (const s of [-1, 1]) {
+    // Down to the outer wall below and a little past it, but not into that storey
+    const wall = s < 0 ? vlo : vhi;
+    const low = a.edge(s) + s * ((a.knee + DARK + SLAB + 0.2) / a.pitch);
+    const eave = s < 0 ? Math.max(wall - EAVE, low) : Math.min(wall + EAVE, low);
+    const holes = [...a.skylights.filter((k) => k.s === s).map((k) => [k.a0, k.a1, k.b0, k.b1]), ...a.dormers.filter((d) => d.s === s).map((d) => { const [m, n] = [a.edge(s) + s * 0.08, a.edge(s) - s * (d.deep - 0.02)]; return [d.a, d.b, Math.min(m, n), Math.max(m, n)]; })];
+    for (const [k, drop, up] of [['roof', 0, true], ['trim', 0.08, false]]) {
+      const shape = new THREE.Shape([[ua - 0.15, eave], [ub + 0.15, eave], [ub + 0.15, a.middle], [ua - 0.15, a.middle]].map((q) => new THREE.Vector2(...q)));
+      shape.holes = holes.map(([m, n, o, q]) => new THREE.Path([[m, o], [n, o], [n, q], [m, q]].map((t) => new THREE.Vector2(...t))));
+      const g = new THREE.ShapeGeometry(shape).toNonIndexed();
+      const { position: p, uv } = g.attributes;
+      for (let i = 0; i < p.count; i++) { const [u, b] = [p.getX(i), p.getY(i)]; p.setXYZ(i, ...P(u, h(b) - drop, b)); uv.setXY(i, u, Math.abs(b - eave) * long); }
+      const [x, y, z] = [0, 1, 2].map((i) => new THREE.Vector3().fromBufferAttribute(p, i));
+      if ((y.sub(x).cross(z.sub(x)).y > 0) !== up) for (const t of [p, uv]) for (let i = 0; i < t.count; i += 3) for (let c = 0; c < t.itemSize; c++) { const q = t.getComponent(i + 1, c); t.setComponent(i + 1, c, t.getComponent(i + 2, c)); t.setComponent(i + 2, c, q); }
+      g.computeVertexNormals();
+      lot.add(k, g);
+    }
+    const bar = (k, u0, u1, y0, y1, b0, b1) => { const [p, q] = [P(u0, y0, b0), P(u1, y1, b1)]; lot.box(k, Math.min(p[0], q[0]), Math.max(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[1], q[1]), Math.min(p[2], q[2]), Math.max(p[2], q[2])); };
+    bar('trim', ua - 0.15, ub + 0.15, h(eave) - 0.2, h(eave) - 0.005, eave - 0.03, eave + 0.03); // gutter board
+    for (const u of [ua - 0.15, ub + 0.15]) { const [p, q, r, t] = [P(u, h(eave) - 0.16, eave), P(u, h(eave), eave), P(u, h(a.middle), a.middle), P(u, h(a.middle) - 0.16, a.middle)]; tri('trim', [p, q, r]); tri('trim', [p, r, t]); }
+    // The ends of the house beside the low walls, up to the roof, and what is left between the storey below and the eave
+    if ((wall - a.edge(s)) * s > 0.2) {
+      for (const u of [ua - 0.01, ub + 0.01]) {
+        const far = Math.abs(wall - a.edge(s)) > Math.abs(eave - a.edge(s)) ? eave : wall;
+        const [p, q, r, t] = [P(u, -SLAB, far), P(u, Math.max(-SLAB, h(far) - 0.06), far), P(u, h(a.edge(s)) - 0.06, a.edge(s)), P(u, -SLAB, a.edge(s))];
+        tri(finish, [p, q, r]); tri(finish, [p, r, t]);
+      }
+      if (h(wall) - 0.1 > -SLAB) bar('trim', ua, ub, -SLAB, h(wall) - 0.1, wall - 0.02, wall + 0.02);
+    }
+    for (const k of a.skylights.filter((q) => q.s === s)) for (const [m, n, o, q] of [[k.a0 - 0.05, k.a0, k.b0, k.b1], [k.a1, k.a1 + 0.05, k.b0, k.b1], [k.a0 - 0.05, k.a1 + 0.05, k.b0 - 0.05, k.b0], [k.a0 - 0.05, k.a1 + 0.05, k.b1, k.b1 + 0.05]]) {
+      const c = [[m, o], [n, o], [n, q], [m, q]].map(([u, b]) => [P(u, h(b) + 0.06, b), P(u, a.raw(b) - 0.005, b)]);
+      tri('trim', [c[0][0], c[1][0], c[2][0]], true); tri('trim', [c[0][0], c[2][0], c[3][0]], true);
+      c.forEach((e, i) => { const f = c[(i + 1) % 4]; tri('trim', [e[0], f[0], f[1]]); tri('trim', [e[0], f[1], e[1]]); });
+    }
+    for (const d of a.dormers.filter((q) => q.s === s)) {
+      const back = a.edge(s) - s * ((d.top + 0.2 - a.knee) / a.pitch);
+      for (const u of [d.a - 0.02, d.b + 0.02]) tri('trim', [P(u, h(a.edge(s)) - 0.1, a.edge(s) + s * 0.1), P(u, d.top + 0.2, a.edge(s) + s * 0.1), P(u, d.top + 0.2, back)]);
+      const [e, f] = [a.P(d.a, a.edge(s) + s * 0.1), a.P(d.b, back)];
+      const cut = EAVE - 0.14;
+      roof(lot, { x0: Math.min(e.x, f.x) + cut, x1: Math.max(e.x, f.x) - cut, y0: Math.min(e.y, f.y) + cut, y1: Math.max(e.y, f.y) - cut }, base + d.top + 0.3, 'hip', finish);
+    }
+  }
+  return base + h(a.middle);
+}
+
+/** The doors of a storey that lead outside, with where they are and which way out is. */
+function waysOut({ walls, doors, rooms }) {
+  return doors.map((d) => {
+    const w = walls.find((q) => q.id === d.wallId);
+    if (!w || d.style === 'open') return null;
+    const l = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
+    const side = [1, -1].find((s) => facing(w, rooms)(s, d.t * l) === null);
+    if (!side || facing(w, rooms)(-side, d.t * l) === null) return null;
+    return { d, x: w.x1 + (w.x2 - w.x1) * d.t, z: w.y1 + (w.y2 - w.y1) * d.t, nx: (-(w.y2 - w.y1) / l) * side, nz: ((w.x2 - w.x1) / l) * side };
+  }).filter(Boolean);
+}
+
+/**
+ * A balcony, or a landing with steps down to the garden, outside a door. Returns how high you stand there:
+ * at(x, z) is null beside it. `drop` is how far the garden lies below; 0 for a balcony or a terrace.
+ */
+function deck(lot, { d, x, z, nx, nz }, base, drop, turn) {
+  const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(nz, 0, -nx), new THREE.Vector3(0, 1, 0), new THREE.Vector3(nx, 0, nz)).setPosition(x, base, z);
+  const box = (k, ...q) => lot.box(k, ...q, m);
+  const w = Math.max(d.width + 0.3, d.balcony?.width || d.width + 0.9) / 2;
+  const steps = drop > 0.1 ? Math.ceil(drop / 0.18) : 0;
+  const rise = steps ? drop / steps : 0;
+  const s = steps ? turn : 0;
+  const deep = Math.max(0.8, d.balcony?.depth || 1.4, s ? 2.15 : 0);
+  const RUN = 0.28;
+  box('stone', -w, w, -0.2, -0.02, 0.1, deep);
+  const post = (a, v, y0, y1) => box('trim', a - 0.012, a + 0.012, y0, y1, v - 0.012, v + 0.012);
+  const rail = (a0, v0, a1, v1) => {
+    const l = Math.hypot(a1 - a0, v1 - v0);
+    if (l < 0.1) return;
+    const n = Math.max(1, Math.round(l / 0.12));
+    for (let i = 0; i <= n; i++) post(a0 + ((a1 - a0) * i) / n, v0 + ((v1 - v0) * i) / n, -0.02, 1);
+    for (const y of [0.08, 1]) box('trim', Math.min(a0, a1) - 0.025, Math.max(a0, a1) + 0.025, y - 0.025, y + 0.025, Math.min(v0, v1) - 0.025, Math.max(v0, v1) + 0.025);
+    for (const [a, v] of [[a0, v0], [a1, v1]]) box('trim', a - 0.045, a + 0.045, -0.02, 1.08, v - 0.045, v + 0.045);
+  };
+  const e = 0.05;
+  const wide = Math.min(w - e, 0.7); // half the width of steps straight out
+  const [v0, v1] = [deep - 1.05, deep]; // steps to one side keep to the outer edge, clear of the wall
+  if (steps || drop <= 0.1) {
+    const fenced = steps || base > 0.5 || d.balcony?.high;
+    if (fenced) {
+      for (const k of [-1, 1]) if (s === k) rail(k * (w - e), 0.16, k * (w - e), v0); else rail(k * (w - e), 0.16, k * (w - e), deep - e);
+      if (steps && !s) { rail(-w + e, deep - e, -wide, deep - e); rail(wide, deep - e, w - e, deep - e); } else rail(-w + e, deep - e, w - e, deep - e);
+    }
+  }
+  for (let i = 0; i < steps - 1; i++) {
+    const top = -(i + 1) * rise;
+    const [p, q] = [i * RUN, (i + 1) * RUN];
+    if (s) box('stone', Math.min(s * (w + p), s * (w + q)), Math.max(s * (w + p), s * (w + q)), -drop - 0.1, top, v0, v1);
+    else box('stone', -wide, wide, -drop - 0.1, top, deep + p, deep + q);
+    for (const k of [0, 1]) for (const g of [0.07, 0.21]) { if (s) post(s * (w + p + g), k ? v1 - 0.04 : v0 + 0.04, top, top + 1 - (g - 0.07)); else post(k ? wide - 0.04 : -wide + 0.04, deep + p + g, top, top + 1 - (g - 0.07)); }
+  }
+  if (steps > 1) for (const k of [0, 1]) {
+    const run = (steps - 1) * RUN;
+    const slope = Math.atan2(rise, RUN);
+    const l = run / Math.cos(slope);
+    const at = s ? new THREE.Matrix4().makeRotationZ(-s * slope).setPosition(s * w, 1 - rise * 0.6, k ? v1 - 0.04 : v0 + 0.04) : new THREE.Matrix4().makeRotationX(slope).setPosition(k ? wide - 0.04 : -wide + 0.04, 1 - rise * 0.6, deep);
+    at.premultiply(m);
+    if (s) lot.box('trim', s > 0 ? 0 : -l, s > 0 ? l : 0, -0.025, 0.025, -0.03, 0.03, at); else lot.box('trim', -0.03, 0.03, -0.025, 0.025, 0, l, at);
+  }
+  const run = Math.max(0, steps - 1) * RUN;
+  return {
+    id: d.id, end: s ? { a: s * (w + run + 0.6), v: (v0 + v1) / 2 } : { a: 0, v: deep + run },
+    at(px, pz) {
+      const [a, v] = [(px - x) * nz - (pz - z) * nx, (px - x) * nx + (pz - z) * nz];
+      if (v < -0.3) return null;
+      if (Math.abs(a) < w - 0.12 && v < deep - 0.12) return v < 0.15 && Math.abs(a) > d.width / 2 ? null : 0;
+      const p = s ? a * s - w + 0.12 : v - deep + 0.12;
+      if (p < 0 || p >= run + 0.12 || (s ? v < v0 + 0.1 || v > v1 - 0.1 : Math.abs(a) > wide - 0.1)) return null;
+      return -Math.min(steps - 1, Math.floor(Math.max(0, p - 0.12) / RUN) + 1) * rise;
+    },
+  };
+}
+
 /** A tree or a bush: many small leaves over a few rounded masses, darker underneath. */
 function leafy(lot, r, x, y, z, height, spread, leaves, trunk = true) {
   if (quality.fine) leaves *= 2.5;
@@ -395,7 +538,9 @@ export function buildOutside({ levels, settings }, sun, floor) {
   tint('roof', look.roofColor, '#4a4644');
   paint.door.color.set(look.doorColor || '#2f3d38');
   const ground = groundOf({ levels });
-  const at = levels.map(({ walls, doors, windows }) => ({ walls, doors, windows, height: Math.max(2, ...walls.map((w) => w.height || 0)), rooms: detectRooms(walls) }));
+  const slope = atticOf(levels.at(-1), levels.length - 1, levels.length, settings);
+  const raise = Math.max(0, Math.min(3, settings.raise || 0));
+  const at = levels.map(({ walls, doors, windows }, i) => ({ attic: i === levels.length - 1 ? slope : null, walls, doors, windows, height: Math.max(2, ...walls.map((w) => w.height || 0)), rooms: detectRooms(walls) }));
   const group = new THREE.Group();
   group.name = 'Outside';
   const house = new Lot();
@@ -406,7 +551,8 @@ export function buildOutside({ levels, settings }, sun, floor) {
     if (!l.rooms.length) continue;
     const last = i === at.length - 1;
     const fill = new Lot();
-    clad(house, fill, l, l.rooms, i === ground ? -0.06 : -SLAB, l.height + (last ? 0.02 : 0.001), floor[i], i === ground ? low : high);
+    const covered = slope && i === at.length - 2; // the roof of the attic reaches over it
+    clad(house, fill, l, l.rooms, i !== ground || (raise && ground) ? -SLAB : -0.06 - raise, l.height + (last ? 0.02 : 0.001), floor[i], i === ground ? low : high);
     panes[i] = new THREE.Group();
     fill.into(panes[i], () => false);
     group.add(panes[i]);
@@ -414,10 +560,46 @@ export function buildOutside({ levels, settings }, sun, floor) {
     for (const r of l.rooms) for (const bay of withoutBays(r.outer).bays) {
       const m = bay.pts[Math.floor(bay.pts.length / 2)];
       const [px, py] = [(m.x * 2 + bay.a.x / 2 + bay.b.x / 2) / 3, (m.y * 2 + bay.a.y / 2 + bay.b.y / 2) / 3];
-      if (last || !at[i + 1].rooms.some((q) => pointInPolygon(px, py, q.outer))) bayRoof(house, bay, last ? eave : floor[i] + l.height + 0.16, last && look.roof !== 'flat');
+      if (last && slope) continue;
+      if (last || !at[i + 1].rooms.some((q) => pointInPolygon(px, py, q.outer))) bayRoof(house, bay, last ? eave : floor[i] + l.height + 0.16, (last && look.roof !== 'flat') || Boolean(covered));
     }
-    if (last) for (const b of blocks(l.rooms)) top = Math.max(top, roof(house, b, eave, look.roof, high));
+    if (last && slope) top = Math.max(top, atticRoof(house, slope, floor[i], i > ground ? blocks(at[i - 1].rooms) : [], high));
+    else if (covered) continue;
+    else if (last) for (const b of blocks(l.rooms)) top = Math.max(top, roof(house, b, eave, look.roof, high));
     else for (const b of blocks(l.rooms, at[i + 1].rooms)) { const y = floor[i] + l.height; house.box('trim', b.x0 - 0.25, b.x1 + 0.25, y + 0.02, y + 0.2, b.y0 - 0.25, b.y1 + 0.25); house.box('stone', b.x0 - 0.2, b.x1 + 0.2, y + 0.2, y + 0.215, b.y0 - 0.2, b.y1 + 0.2); }
+  }
+  // A raised house shows its basement, and stands on a base where bay windows stick out
+  if (raise && ground && at[ground - 1].rooms.length) {
+    const l = at[ground - 1];
+    const fill = new Lot();
+    clad(house, fill, l, l.rooms, -0.06, l.height + 0.001, floor[ground - 1], 'stucco');
+    panes[ground - 1] = new THREE.Group();
+    fill.into(panes[ground - 1], () => false);
+    group.add(panes[ground - 1]);
+  }
+  if (raise) for (const room of at[ground].rooms) for (const { pts } of withoutBays(room.outer).bays) {
+    const c = { x: pts.reduce((s, p) => s + p.x / pts.length, 0), y: pts.reduce((s, p) => s + p.y / pts.length, 0) };
+    const o = pts.map((p) => { const l = Math.hypot(p.x - c.x, p.y - c.y) || 1; return [p.x + ((p.x - c.x) / l) * 0.13, p.y + ((p.y - c.y) / l) * 0.13]; });
+    for (let i = 0; i + 1 < o.length; i++) {
+      const [[ax, az], [bx, bz]] = [o[i], o[i + 1]];
+      const l = Math.hypot(bx - ax, bz - az);
+      house.box('stucco', 0, l, floor[ground] - raise - 0.1, floor[ground] - SLAB * (ground ? 1 : 0.2), -0.05, 0.005, new THREE.Matrix4().makeRotationY(-Math.atan2(bz - az, bx - ax)).setPosition(ax, 0, az));
+    }
+  }
+  const decks = [];
+  const outs = at.map((l) => waysOut(l));
+  const below = ground ? outs[ground - 1] : [];
+  for (let i = ground; i < at.length; i++) {
+    decks[i] = [];
+    for (const o of outs[i]) {
+      const drop = i === ground ? raise : 0;
+      if (!(drop > 0.1 || o.d.balcony)) continue;
+      // Over a garage door the steps go to one side: as chosen, else to the side with more house
+      const over = below.some((q) => q.nx * o.nx + q.nz * o.nz > 0.9 && Math.hypot(q.x - o.x, q.z - o.z) < 3);
+      const l = at[i].walls.flatMap((w) => [[w.x1, w.y1], [w.x2, w.y2]]).map(([x, z]) => (x - o.x) * o.nz - (z - o.z) * o.nx);
+      const turn = o.d.steps === 'right' ? 1 : o.d.steps === 'left' ? -1 : o.d.steps === 'front' || !over ? 0 : Math.max(...l) > -Math.min(...l) ? 1 : -1;
+      decks[i].push(deck(house, i > ground ? { ...o, d: { ...o.d, balcony: { ...o.d.balcony, high: true } } } : o, floor[i], drop, turn));
+    }
   }
   const own = new THREE.Group();
   house.into(own);
@@ -435,7 +617,7 @@ export function buildOutside({ levels, settings }, sun, floor) {
     const l = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
     const side = [1, -1].find((s) => facing(w, g.rooms)(s, d.t * l) === null);
     if (!side || facing(w, g.rooms)(-side, d.t * l) === null) continue;
-    const q = { x: w.x1 + (w.x2 - w.x1) * d.t, z: w.y1 + (w.y2 - w.y1) * d.t, nx: (-(w.y2 - w.y1) / l) * side, nz: ((w.x2 - w.x1) / l) * side, width: d.width };
+    const q = { x: w.x1 + (w.x2 - w.x1) * d.t, z: w.y1 + (w.y2 - w.y1) * d.t, nx: (-(w.y2 - w.y1) / l) * side, nz: ((w.x2 - w.x1) / l) * side, width: d.width, id: d.id };
     if (!door || q.nz > door.nz + 0.5) door = q; // plans have their street at the bottom
   }
   const quarter = door ? Math.round(Math.atan2(door.nx, door.nz) / (Math.PI / 2)) : 0;
@@ -446,20 +628,38 @@ export function buildOutside({ levels, settings }, sun, floor) {
   const [hw, hd] = [W / 2, D / 2];
   const [front, back, side] = [hd + 7, -hd - 9, hw + 4.5];
   const dx = door ? toLocal(door.x, door.z)[0] : 0;
-  const y = floor[ground] - 0.03;
+  const y = floor[ground] - 0.03 - raise;
   const lot = new Lot();
   const r = rng(4711);
   // The lawn runs on under the house, but not across the stairs down to a basement
   const round = new THREE.Shape(new THREE.EllipseCurve(0, 0, 160, 160).getPoints(64).slice(0, 64));
-  for (const q of (levels[ground - 1]?.furniture || []).filter(isStairs)) round.holes.push(new THREE.Path(openingOf(q).map((e) => { const [u, v] = toLocal(e.a.x, e.a.y); return new THREE.Vector2(u, -v); })));
+  // The way down to a garage under a raised house
+  const garage = raise > 0.2 && door ? below.filter((q) => q.d.width > 1.7 && q.nx * door.nx + q.nz * door.nz > 0.9).map((q) => { const [gx, gz] = toLocal(q.x, q.z); const w = q.d.width / 2 + 0.25; return { x0: gx - w, x1: gx + w, z0: gz + 0.02, z1: Math.min(front - 1, Math.max(hd, gz) + 4.5), y: floor[ground - 1] - 0.03 }; })[0] : null;
+  const rampAt = (px, pz, g = garage) => g.y + (y - g.y) * THREE.MathUtils.clamp((pz - g.z0 - 1.2) / (g.z1 - g.z0 - 1.2), 0, 1);
+  const twinX = (v) => 2 * -(dx > 0 ? -1 : 1) * (hw + 0.12) - v;
+  const ramps = garage ? [garage, ...(look.house === 'semi' || look.house === 'row' ? [{ ...garage, x0: twinX(garage.x1), x1: twinX(garage.x0) }] : [])] : [];
+  const path = (x0, x1, z0, z1) => round.holes.push(new THREE.Path([[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([u, v]) => new THREE.Vector2(u, -v))));
+  for (const r of ramps) path(r.x0, r.x1, r.z0, r.z1);
+  if (raise > 0.2 && ground) for (const b of blocks(g.rooms)) { const [p, q] = [toLocal(b.x0, b.y0), toLocal(b.x1, b.y1)]; path(Math.min(p[0], q[0]) + 0.05, Math.max(p[0], q[0]) - 0.05, Math.min(p[1], q[1]) + 0.05, Math.max(p[1], q[1]) - 0.05); }
+  else for (const q of (levels[ground - 1]?.furniture || []).filter(isStairs)) round.holes.push(new THREE.Path(openingOf(q).map((e) => { const [u, v] = toLocal(e.a.x, e.a.y); return new THREE.Vector2(u, -v); })));
   const lawn = new THREE.ShapeGeometry(round);
   lawn.rotateX(-Math.PI / 2);
   { const { position: p, uv } = lawn.attributes; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i)); }
   lawn.translate(0, y - 0.01, 0);
   lot.add('grass', lawn);
   const doorZ = door ? toLocal(door.x, door.z)[1] : hd;
-  lot.box('stone', dx - 0.95, dx + 0.95, y - 0.1, y + 0.026, doorZ + 0.05, doorZ + 1.6); // the step
-  lot.box('stone', dx - 0.6, dx + 0.6, y - 0.1, y + 0.012, doorZ + 1.6, front);
+  const porch = door && decks[ground].find((q) => q.id === door.id);
+  const [px0, pz0] = porch ? [dx + porch.end.a, doorZ + porch.end.v - (porch.end.a ? 0.5 : 0)] : [dx, doorZ + 1.6];
+  if (!porch) lot.box('stone', dx - 0.95, dx + 0.95, y - 0.1, y + 0.026, doorZ + 0.05, doorZ + 1.6); // the step
+  lot.box('stone', px0 - 0.6, px0 + 0.6, y - 0.1, y + 0.012, pz0, front);
+  for (const r of ramps) {
+    const flat = r.z0 + 1.2;
+    lot.box('road', r.x0, r.x1, r.y - 0.1, r.y, r.z0, flat);
+    const tilt = Math.atan2(y - r.y, r.z1 - flat);
+    lot.box('road', r.x0, r.x1, -0.1, 0, 0, Math.hypot(y - r.y, r.z1 - flat), new THREE.Matrix4().makeRotationX(-tilt).setPosition(0, r.y, flat));
+    lot.box('road', r.x0, r.x1, y - 0.1, y + 0.004, r.z1 - 0.02, front);
+    for (const [p, q] of [[r.x0 - 0.2, r.x0], [r.x1, r.x1 + 0.2]]) lot.box('stone', p, q, r.y - 0.1, y + 0.22, r.z0 + 0.1, r.z1 - 0.3);
+  }
   lot.box('stone', -70, 70, y - 0.1, y + 0.014, front, front + 1.6);
   lot.box('road', -70, 70, y - 0.1, y - 0.004, front + 1.75, front + 9);
   lot.box('stone', -70, 70, y - 0.1, y + 0.05, front + 1.6, front + 1.75);
@@ -476,7 +676,7 @@ export function buildOutside({ levels, settings }, sun, floor) {
       group.add(twin);
     }
   }
-  if (joined.length < 2) lot.box('road', Math.min(drive * (hw + 0.6), drive * (hw + 3.6)), Math.max(drive * (hw + 0.6), drive * (hw + 3.6)), y - 0.1, y + 0.006, -hd * 0.2, front);
+  if (joined.length < 2 && !garage) lot.box('road', Math.min(drive * (hw + 0.6), drive * (hw + 3.6)), Math.max(drive * (hw + 0.6), drive * (hw + 3.6)), y - 0.1, y + 0.006, -hd * 0.2, front);
   const fence = (ax, az, bx, bz) => {
     const l = Math.hypot(bx - ax, bz - az);
     const m = new THREE.Matrix4().makeRotationY(-Math.atan2(bz - az, bx - ax)).setPosition(ax, y, az);
@@ -491,10 +691,10 @@ export function buildOutside({ levels, settings }, sun, floor) {
   const [sx, sz] = [sun.x * cos - sun.z * sin, sun.x * sin + sun.z * cos];
   const clear = (x, z, h) => { const d = Math.hypot(x, z); return (x * sx + z * sz) / (d * Math.hypot(sx, sz) || 1) < 0.75 || (d - Math.max(hw, hd)) * 0.6 > h; };
   for (const [x, z, h, s] of [[-side + 1.6, back + 1.8, 6.5, 2.1], [side - 1.8, back + 2.2, 5.4, 1.8], [hw * 0.2, back + 1.5, 4.2, 1.5], [-drive * (hw + 2.6), front - 2.2, 6, 2], [-side - 5, hd * 0.4, 7.5, 2.6], [side + 5, -hd * 0.5, 8, 2.7], [-side - 4, front - 1.5, 6.4, 2.2], [side + 7, front - 2, 7, 2.3]]) if (clear(x, z, h) && Math.abs(x - dx) > s * 0.6 && !joined.some((k) => x * k > hw - s && x * k < hw * 3 + 1 && Math.abs(z) < hd + s)) leafy(lot, r, x, y, z, h * (0.9 + r() * 0.2), s, 1500);
-  for (let x = -hw + 0.5; x < hw - 0.3; x += 0.95) if (Math.abs(x - dx) > 1.6) leafy(lot, r, x, y, hd + 0.75, 0.62 + r() * 0.25, 0.55, 260, false);
+  for (let x = -hw + 0.5; x < hw - 0.3; x += 0.95) if (Math.abs(x - dx) > 1.6 && Math.abs(x - px0) > 0.9 && !(porch?.end.a && (x - dx) * porch.end.a > 0 && Math.abs(x - dx) < Math.abs(porch.end.a) + 0.8) && !ramps.some((r) => x > r.x0 - 0.7 && x < r.x1 + 0.7)) leafy(lot, r, x, y, hd + 0.75, 0.62 + r() * 0.25, 0.55, 260, false);
   for (let i = 0; i < 64; i++) { const t = (i / 64) * 6.283 + r() * 0.06; const d = 44 + r() * 26; const [x, z] = [Math.cos(t) * d, Math.sin(t) * d]; if (z > front - 1 && z < front + 11) continue; leafy(lot, r, x, y - 0.3, z, 8 + r() * 5, 4 + r() * 2, 420); }
   const [dr0, dr1] = [Math.min(drive * (hw + 0.6), drive * (hw + 3.6)), Math.max(drive * (hw + 0.6), drive * (hw + 3.6))];
-  turf(lot, r, [-side, side, back, front - 0.03], y - 0.01, (px, pz) => (Math.abs(px) < hw + 0.15 && Math.abs(pz) < hd + 0.15) || (Math.abs(px - dx) < 1 && pz > doorZ && pz < doorZ + 1.65) || (Math.abs(px - dx) < 0.63 && pz > doorZ) || (joined.length < 2 && px > dr0 - 0.03 && px < dr1 + 0.03 && pz > -hd * 0.2 - 0.03) || joined.some((k) => px * k > hw && Math.abs(pz) < hd + 0.15));
+  turf(lot, r, [-side, side, back, front - 0.03], y - 0.01, (px, pz) => (Math.abs(px) < hw + 0.15 && Math.abs(pz) < hd + 0.15) || (Math.abs(px - dx) < 1 && pz > doorZ && pz < doorZ + 1.65) || (Math.abs(px - px0) < 0.63 && pz > doorZ) || ramps.some((r) => px > r.x0 - 0.25 && px < r.x1 + 0.25 && pz > r.z0) || (joined.length < 2 && !garage && px > dr0 - 0.03 && px < dr1 + 0.03 && pz > -hd * 0.2 - 0.03) || joined.some((k) => px * k > hw && Math.abs(pz) < hd + 0.15));
   const garden = new THREE.Group();
   garden.position.set(cx, 0, cz);
   garden.rotation.y = a;
@@ -504,8 +704,14 @@ export function buildOutside({ levels, settings }, sun, floor) {
 
   const yard = door ? {
     door, contains(x, z) { const [p, q] = toLocal(x, z); return p > (joined.includes(-1) ? -hw : 0.35 - side) && p < (joined.includes(1) ? hw : side - 0.35) && q > back + 0.35 && q < front + 1.3; },
+    /** How high you stand in the garden, on the steps or on the way to the garage, from the ground floor. */
+    height(x, z) {
+      for (const q of decks[ground]) { const v = q.at(x, z); if (v !== null) return v; }
+      const [p, q] = toLocal(x, z);
+      return garage && p > garage.x0 && p < garage.x1 && q > garage.z0 && q < garage.z1 ? rampAt(p, q) + 0.03 - floor[ground] : -raise;
+    },
     /** A few steps in front of the door, facing the house. */
-    stand: (() => { const d = Math.min(5.5, front - doorZ - 0.4); return { x: door.x + door.nx * d, z: door.z + door.nz * d, feet: 0, yaw: Math.atan2(door.nx, door.nz), pitch: 0.08, outside: true }; })(),
+    stand: (() => { const d = Math.min(garage ? 6.6 : 5.5 + raise, front - doorZ - 0.4); const [u, v] = toLocal(door.x + door.nx * d, door.z + door.nz * d); return { x: door.x + door.nx * d, z: door.z + door.nz * d, feet: garage && u > garage.x0 && u < garage.x1 && v < garage.z1 ? rampAt(u, v) + 0.03 - floor[ground] : -raise, yaw: Math.atan2(door.nx, door.nz), pitch: 0.08, outside: true }; })(),
   } : null;
-  return { group, panes, yard, top, ground };
+  return { group, panes, yard, top, ground, decks };
 }

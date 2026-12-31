@@ -4,6 +4,7 @@
  * Every wall piece carries userData.cut so the viewer can slice away whatever hides the room.
  */
 
+import { atticOf } from '../geometry/slopes.js';
 import * as THREE from 'three';
 import { paintOf } from '../geometry/faces.js';
 import { standing } from '../geometry/fit.js';
@@ -105,6 +106,15 @@ function flatGeometry(poly, y, faceDown = false, holes = []) {
  */
 const capMats = new WeakMap();
 
+/** A flat piece of a sloped ceiling. */
+function leaning(poly, height, holes) {
+  const g = flatGeometry(poly, 0, true, holes);
+  const { position: p } = g.attributes;
+  for (let i = 0; i < p.count; i++) p.setY(i, height({ x: p.getX(i), y: p.getZ(i) }));
+  g.computeVertexNormals();
+  return g;
+}
+
 export function buildHouse3D(state, { furniture = true, onReady } = {}) {
   const { walls, doors, windows, settings, roomPhotos } = state;
   const mats = createMaterials(settings, roomPhotos);
@@ -125,6 +135,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
 
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   let maxWallH = walls.length ? 0 : settings.wallHeight || 2.8;
+  const attic = atticOf(state, state.level || 0, Math.max(1, state.levels?.length || 1), settings);
 
   for (const wall of walls) {
     minX = Math.min(minX, wall.x1, wall.x2);
@@ -165,6 +176,12 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
       openings.push({ kind: 'window', data: w, u1: Math.max(0.02, w.t * len - half), u2: Math.min(len - 0.02, w.t * len + half), bottom: sill, top: Math.min(sill + (w.height || 1.35), wallH - 0.08) });
     }
     openings.sort((a, b) => a.u1 - b.u1);
+    if (attic) for (const op of openings) {
+      if (op.data.style === 'open') continue;
+      const low = Math.min(...[op.u1 + 0.02, op.u2 - 0.02].map((u) => attic.at(wall.x1 + ux * u, wall.y1 + uz * u)));
+      op.top = Math.max(0.5, Math.min(op.top, low - 0.06));
+      if (op.kind === 'window') op.bottom = Math.max(0.05, Math.min(op.bottom, op.top - 0.4));
+    }
 
     const addBox = (u1, u2, y1, y2, mat, depth, kind) => {
       if (u2 - u1 < 0.004 || y2 - y1 < 0.004) return;
@@ -180,6 +197,18 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
         const v = uv.getY(i) + yMid;
         if (wall.photoUrl && mat === bodyMat && !(faces && i >= 16 && faces[i < 20 ? 0 : 1])) uv.setXY(i, u / len, v / wallH);
         else uv.setXY(i, u, v);
+      }
+      // Under a sloped ceiling the top of a wall follows it
+      if (attic && kind !== 'Baseboard') {
+        const p = geo.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          if (p.getY(i) < 0) continue;
+          const [lx, lz] = [uMid + p.getX(i) - Math.sign(p.getX(i)) * Math.min(0.012, (u2 - u1) / 4), p.getZ(i)];
+          const y = Math.max(y1 + 0.001, Math.min(y2, attic.at(wall.x1 + ux * lx - uz * lz, wall.y1 + uz * lx + ux * lz) + 0.012));
+          if (i < 8 || i >= 16) uv.setY(i, uv.getY(i) - (y2 - y));
+          p.setY(i, y - yMid);
+        }
+        geo.computeVertexNormals();
       }
       // End faces lose depth ties with the neighbouring piece, or they flicker through at every joint
       geo.clearGroups();
@@ -198,7 +227,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
       wallsGroup.add(mesh);
     };
     const collide = (u1, u2) => colliders.push({ x1: wall.x1 + ux * u1, z1: wall.y1 + uz * u1, x2: wall.x1 + ux * u2, z2: wall.y1 + uz * u2, halfThick: thick / 2 });
-    const splits = cuts.get(wall.id) || [];
+    const splits = [...(cuts.get(wall.id) || []), ...(attic?.bends(wall) || [])].sort((a, b) => a - b);
     const extA = cornerExtension(wall, false, walls);
     const extB = cornerExtension(wall, true, walls);
 
@@ -244,6 +273,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
     solid(cursor, len);
   }
 
+  if (attic) maxWallH = attic.H;
   // Stairs up from here open the ceiling, stairs up from the storey below open the floor
   const levels = state.levels || [];
   const down = stairsOf(levels[(state.level || 0) - 1]);
@@ -273,6 +303,17 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
       floor.userData.entity = { type: 'floor', id: r.id || 'floor' };
       floor.userData.roomId = r.id;
       floorGroup.add(floor);
+      if (attic) {
+        for (const part of attic.parts) {
+          const poly = clip(r.outer, part.pts);
+          if (poly.length < 3) continue;
+          const m = new THREE.Mesh(leaning(poly, part.y, part.holes.filter((q) => attic.holds(q, poly))), mats.ceilingMat);
+          m.name = 'Ceiling';
+          m.castShadow = true;
+          ceilingGroup.add(m);
+        }
+        continue;
+      }
       const ceiling = new THREE.Mesh(flatGeometry(r.outer, maxWallH, true, holesFor(r, up)), mats.ceilingMat);
       ceiling.name = 'Ceiling';
       ceiling.castShadow = true;
@@ -283,6 +324,15 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
         crown.receiveShadow = true;
         ceilingGroup.add(crown);
       }
+    }
+    for (const tri of attic?.cheeks || []) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(tri.flat(), 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(tri.flatMap((p) => [p[0] + p[2], p[1]]), 2));
+      g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mats.ceilingMat);
+      m.name = 'Ceiling';
+      ceilingGroup.add(m);
     }
     ceilingGroup.visible = settings.showCeiling;
   }
@@ -299,7 +349,7 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
     ? { minX, maxX, minZ, maxZ, cx: (minX + maxX) / 2, cz: (minZ + maxZ) / 2, maxWallH }
     : { minX: -4, maxX: 4, minZ: -4, maxZ: 4, cx: 0, cz: 0, maxWallH: 2.8 };
 
-  return { root, wells, ceilingGroup, furnitureGroup, colliders, doorControllers, bounds, rooms };
+  return { root, wells, ceilingGroup, furnitureGroup, colliders, doorControllers, bounds, rooms, attic };
 }
 
 /**

@@ -80,6 +80,18 @@ export function initPlanPanel(store, app) {
   function render() {
     const { settings: st, blueprint: bp, cv, roomPhotos: rp } = s();
     const setting = (patch) => { store.pushHistory(); Object.assign(st, patch); store.emit('geometry'); };
+    const size = (label, value, lo, hi, set) => field(label, h('input', { type: 'text', value: fmt(value, st.units), onchange: (e) => {
+      const v = parseLength(e.target.value, defaultFactor(st.units));
+      if (!(v >= lo && v <= hi)) { toast(`This can be ${fmt(lo, st.units)} to ${fmt(hi, st.units)}.`); render(); return; }
+      set(v);
+    } }));
+    // Spread along the house, on one slope and the other in turn
+    const skylightsFor = (n, ridge) => {
+      const pts = store.floors().at(-1).walls.flatMap((w) => [[w.x1, w.y1], [w.x2, w.y2]]).map((p) => (ridge === 'y' ? [p[1], p[0]] : p));
+      const span = (k) => [Math.min(...pts.map((p) => p[k])), Math.max(...pts.map((p) => p[k]))];
+      const [[a0, a1], [b0, b1]] = [span(0), span(1)];
+      return Array.from({ length: n }, (_, i) => { const p = [a0 + ((a1 - a0) * (i + 0.5)) / n, i % 2 ? b1 - 1.1 : b0 + 1.1]; return ridge === 'y' ? { x: p[1], y: p[0] } : { x: p[0], y: p[1] }; });
+    };
     root.replaceChildren(...[
       h('section', { class: 'sec' }, h('h3', {}, 'My houses'), h('p', { class: 'note' }, 'Save this home under a name, and open the ones you saved.'), h('div', { class: 'actions' }, btn('Save or open a house', () => app.myHouses()))),
       h('section', { class: 'sec' }, h('h3', {}, 'Start from'),
@@ -113,6 +125,15 @@ export function initPlanPanel(store, app) {
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: hasOutside(s()), onchange: (e) => setting({ outside: e.target.checked }) }), 'Show the outside, with a garden'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(s().settings.crown), onchange: (e) => setting({ crown: e.target.checked }) }), 'Crown moulding'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(s().settings.recessed), onchange: (e) => setting({ recessed: e.target.checked }) }), 'Recessed ceiling lights')),
+      h('section', { class: 'sec' }, h('h3', {}, 'Roof and entrance'),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(st.attic), onchange: (e) => setting({ attic: e.target.checked ? { knee: 1.2, angle: 35, ridge: 'x', skylights: [] } : null }) }), 'Sloped ceilings on the top storey'),
+        st.attic && h('div', { class: 'duo' }, size('Low wall', st.attic.knee, 0.3, 2.4, (v) => setting({ attic: { ...st.attic, knee: v } })),
+          field('Slope in degrees', h('input', { type: 'number', min: 15, max: 60, value: st.attic.angle, onchange: (e) => setting({ attic: { ...st.attic, angle: Math.max(15, Math.min(60, +e.target.value || 35)) } }) }))),
+        st.attic && h('div', { class: 'duo' }, field('Low walls', select({ x: 'Front and back', y: 'Left and right' }, st.attic.ridge, (v) => setting({ attic: { ...st.attic, ridge: v, skylights: [] } }))),
+          field('Skylights', select({ 0: 'None', 1: '1', 2: '2', 3: '3', 4: '4' }, String(st.attic.skylights?.length || 0), (v) => setting({ attic: { ...st.attic, skylights: skylightsFor(+v, st.attic.ridge) } })))),
+        st.attic && h('p', { class: 'note' }, 'A window taller than its low wall gets a dormer.'),
+        size('Ground floor above the garden', st.raise || 0, 0, 3, (v) => setting({ raise: v })),
+        h('p', { class: 'note' }, 'Steps lead up to a raised door, and a garage door in the basement gets a drive. For a balcony or a terrace, select a door in an outer wall.')),
       h('section', { class: 'sec' }, h('div', { class: 'sec-head' }, h('h3', {}, 'Quality'),
         h('div', { class: 'seg mini', role: 'group', 'aria-label': 'Quality' }, [['Auto', false], ['Best', true]].map(([t, v]) => h('button', { type: 'button', 'aria-pressed': String(quality.best === v), onclick: () => app.setQuality(v) }, t)))),
         h('p', { class: 'note' }, quality.best ? 'Full detail everywhere. Moving can be less smooth and the light takes longer. Kept for this device.' : 'Adjusts to this device so it stays smooth. Choose Best for full detail, however long it takes.')),

@@ -149,6 +149,7 @@ const app = {
   },
   openTab: (t) => openPanel(t),
   /** The leaf of a door in the 3D view. */
+  leadsOut: (id) => (state.mode === '3d' ? viewer.leadsOut(id) : null),
   canSwing: (id) => state.mode === '3d' && viewer.canSwing(id),
   isDoorOpen: (id) => viewer.isDoorOpen(id),
   swingDoor: (id) => viewer.swingDoor(id),

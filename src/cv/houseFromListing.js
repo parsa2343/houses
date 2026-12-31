@@ -76,9 +76,12 @@ Centimetres, seen from above, the same axes on every storey so that they stand o
 STAIRS
 Every storey but the top one has "stairs" up to the next. x, y is the centre of their footprint, climb the direction of the first flight on the plan (up, down, left or right), shape straight, l or u, w their size across the first flight and d along it (straight about 95 by 390, l about 240 by 260, u about 210 by 290), turn left or right. The footprint and a step before and after it lie inside one room (a hall or an open living space, not the kitchen) or rooms open to each other on this storey, and inside one room of the storey above, where the same spot is the stair opening. Most houses have one stairwell: the stairs to the basement lie right under those going up. Then give every storey the same x, y, climb, shape, w, d and turn, with "stacked": true; you step onto each flight beside the place where you step off the one below. Leave at least 100 cm free between stairs and kitchen counters.
 
+ROOF, BALCONIES AND ENTRANCE
+Leave these out where nothing shows them. "attic" is for sloped ceilings on the top storey: knee is the height of its low walls, angle the slope in degrees, ridge "x" when the low walls are at the front and back of the plan and "y" when they are left and right; skylights are points on the plan. Draw that storey only between its low walls, so it can be less deep than the one below, and give a dormer as a window in a low wall. "raise" is how far the ground floor lies above the garden, when steps lead up to the front door. A garage door in the basement on the street side gets a drive down to it. A door to the outside can have "balcony" (its width and depth; on the ground floor a terrace or landing) and "steps" front, left or right, seen from outside.
+
 ANSWER with JSON only, storeys from the lowest to the highest:
 {${pictures ? `"views":[{"picture":1,"room":"Living room","from":"the street side, looking to the back","sees":"left wall with two doors; kitchen with island and wide window beyond; stairs up right of the middle; white corner fireplace on the right"}],"crown":true,"recessed":true,"casing":true,"windowFrame":"#f5f4f1",
-` : ''}"name":"Two-storey house in Laval","sizes":"listing","sources":["https://…"],"entry":"Ground floor",
+` : ''}"name":"Two-storey house in Laval","sizes":"listing","sources":["https://…"],"entry":"Ground floor","raise":0,"attic":{"knee":100,"angle":32,"ridge":"x","skylights":[{"x":150,"y":120}]},
 "storeys":[{"name":"Ground floor","height":244,
 "rooms":[{"name":"Living room","row":1,"x":0,"y":0,"w":430,"d":520,"more":[],"floor":"oak","floorColor":"#b98d5e","wallColor":"#efece4"}],
 "doors":[{"between":["Hall","Kitchen"],"x":430,"y":600,"width":81,"style":"single"},{"between":["Hall","outside"],"x":500,"y":900,"width":91,"style":"single"},{"between":["Living room","Dining room"],"style":"open"}],
@@ -354,8 +357,14 @@ export function houseFrom(raw, known = {}) {
       if (a === null || b === null || a === b) continue;
       const style = ['single', 'double', 'closet'].includes(d.style) ? d.style : ['french', 'patio', 'passage'].includes(d.style) ? d.style : 'single';
       const [p, q] = a < 0 ? [b, a] : [a, b];
+      const n = level.doors.length;
       if (d.style === 'open' && q >= 0) { if (between(p, q).length) { joined[p].add(q); joined[q].add(p); } continue; }
-      else if (join(p, q, where(d, i), { style: q < 0 && ['closet', 'passage'].includes(style) ? 'double' : style, width: num(d.width, 60, 500, style === 'patio' ? 180 : 81) / 100, ...(d.height ? { height: Math.min(num(d.height, 180, 400, 205) / 100, height - 0.1) } : {}) }) && q < 0) out = true;
+      else if (join(p, q, where(d, i), { style: q < 0 && ['closet', 'passage'].includes(style) ? 'double' : style, width: num(d.width, 60, 500, style === 'patio' ? 180 : 81) / 100, ...(d.height ? { height: Math.min(num(d.height, 180, 400, 205) / 100, height - 0.1) } : {}) }) && q < 0) {
+        out = true;
+        const made = level.doors[n];
+        if (made && d.balcony && typeof d.balcony === 'object') made.balcony = { width: num(d.balcony.width, 100, 1000, 240) / 100, depth: num(d.balcony.depth, 80, 500, 140) / 100 };
+        if (made && ['front', 'left', 'right'].includes(d.steps)) made.steps = d.steps;
+      }
     }
     // Every room can be walked into: from where you arrive, a door is added wherever the plan left a room shut
     const inRoom = (p) => level.bounds.findIndex((b) => p && p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y1);
@@ -425,7 +434,8 @@ export function houseFrom(raw, known = {}) {
   });
   return {
     level: entry, views: list(raw.views, 30).filter((v) => v && typeof v === 'object').map((v) => ({ picture: num(v.picture, 1, 999, 0), room: text(v.room, 40), from: text(v.from, 160), sees: text(v.sees, 400) })).filter((v) => v.sees),
-    settings: { crown: raw.crown === true, recessed: raw.recessed === true, casing: raw.casing === true, windowFrame: hex(raw.windowFrame), wallHeight: storeys[entry].height, outside: true, look: readLook(known.look) },
+    settings: { crown: raw.crown === true, recessed: raw.recessed === true, casing: raw.casing === true, windowFrame: hex(raw.windowFrame), wallHeight: storeys[entry].height, raise: num(raw.raise, 0, 300, 0) / 100,
+      attic: raw.attic && typeof raw.attic === 'object' ? { knee: num(raw.attic.knee, 30, 240, 120) / 100, angle: num(raw.attic.angle, 15, 60, 35), ridge: raw.attic.ridge === 'y' ? 'y' : 'x', skylights: list(raw.attic.skylights, 6).map((q) => where(q, levels.length - 1)).filter(Boolean) } : null, outside: true, look: readLook(known.look) },
     levels: levels.map(({ walls, doors, windows, furniture, roomMeta, spawn }, i) => ({ name: storeys[i].name, walls, doors, windows, furniture, roomMeta, spawn })),
     work: levels.map((l, i) => ({ taken: l.taken, stairs: [l.stairs, l.arrive].filter(Boolean), at: l.at, reach: reachOf(l), bays: l.bays.map((y) => ({ ...y, room: names[i][y.room] })), height: storeys[i].height, rooms: storeys[i].rooms.map((r, k) => ({ k, name: r.name, listed: r.want || null, ...l.bounds[k] })).filter((r) => r.x1 > r.x0) })),
     report: {

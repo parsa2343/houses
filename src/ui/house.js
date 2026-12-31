@@ -193,9 +193,9 @@ export function initHouse(store, app) {
       let known = readLookup({});
       try { const q = await sample.json(lookupPrompt({ link, notes, pictures, web, views }), { ...ask, ...(web ? { webSearch: true } : {}) }); known = readLookup(q?.table || q?.facts ? q : q?.data ?? q); } catch (e) { if (run.signal.aborted) return; if (WHY[e?.code] && e.code !== 'invalid_json') throw e; console.warn('Looking up:', e?.code || e?.message); }
       if (run.signal.aborted) return;
-      if (!known.table.length && !pictures && notes.length < 20 && !guess) {
+      if (!known.table.length && !guess && (link || (!pictures && notes.length < 20))) { // a listing is built from its own measurements, or not without asking
         anyway = true;
-        throw new Error(`The room sizes of this listing could not be found${known.facts ? `. All that was found: ${known.facts}` : ''}. Open the listing, then add a screenshot of its room table, or paste it, with a few photos. Without them the house would only be a guess.`);
+        throw new Error(`The room sizes of this listing could not be found${known.facts ? `. All that was found: ${known.facts}` : ''}. Open the listing, copy its room table and paste it under "Room sizes", or add a screenshot of it, then build again. Without it the sizes would only be a guess.`);
       }
       bar.step(known.table.length ? `Laying out ${known.table.length} listed rooms` : 'Laying out the rooms', given.furnish ? 0.6 : 0.8, 75);
       let raw = await sample.json(housePrompt({ link, notes, pictures, web: false, facts: known.facts, table: known.table, views }), { ...ask, onText: seen(9000) });

@@ -425,7 +425,21 @@ boot();
 // ------------------------------------------------------------------ host page or installed web app
 
 if (import.meta.env.MODE !== 'artifact') {
-  if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Offline use is off:', e.message));
+  if ('serviceWorker' in navigator && import.meta.env.PROD) {
+    const updating = Boolean(navigator.serviceWorker.controller); // not on the very first visit
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    }).catch((e) => console.warn('Offline use is off:', e.message));
+    // A new version takes over at once while the page is fresh, later only when you look away
+    let ready = false;
+    if (updating) navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (ready) return;
+      ready = true;
+      if (performance.now() < 15000) { location.reload(); return; }
+      toast('A new version is ready. Reload to use it.');
+      document.addEventListener('visibilitychange', () => { if (document.hidden) location.reload(); });
+    });
+  }
   let prompt = null;
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); prompt = e; $('btn-install').hidden = false; });
   $('btn-install').addEventListener('click', async () => { await prompt?.prompt(); $('btn-install').hidden = true; });

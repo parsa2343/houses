@@ -4,7 +4,7 @@
  * - Cache-first (with runtime caching) for immutable Vite-hashed JS/CSS/icons so the app works offline.
  */
 
-const CACHE_NAME = 'planwalk-3d-v16';
+const CACHE_NAME = 'planwalk-3d-v17';
 const APP_SHELL = [
   './',
   './index.html',
@@ -46,7 +46,8 @@ self.addEventListener('fetch', (event) => {
   // Network-first for HTML/navigation requests so updates propagate right away
   if (request.mode === 'navigate' || request.destination === 'document') {
     event.respondWith(
-      fetch(request)
+      // Past the browser's own ten-minute copy, which would hide a new version
+      fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();

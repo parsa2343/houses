@@ -11,7 +11,8 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { buildPartGeometry } from './partMesh.js';
 import { slotMaterial } from './materials.js';
 import { itemParts, itemSlots } from '../furniture/catalog.js';
-import { LAMPS, warmthOf } from '../furniture/warmth.js';
+import { pictureOf } from '../furniture/pictures.js';
+import { isLamp, warmthOf } from '../furniture/warmth.js';
 import { getAsset } from '../state/assets.js';
 import { corners, isFlat } from '../geometry/fit.js';
 
@@ -69,13 +70,17 @@ function geometryFor(item) {
 }
 
 /** Stretch 0..1 UVs over a flat panel so a picture fills its frame once. */
-function fitUV(g) {
+function fitUV(g, weave) {
   const out = g.clone();
+  if (weave) out.setAttribute('uv1', out.attributes.uv.clone()); // the weave keeps its own scale
   out.computeBoundingBox();
   const { min, max } = out.boundingBox;
   const p = out.attributes.position;
   const uv = out.attributes.uv;
-  for (let i = 0; i < p.count; i++) uv.setXY(i, (p.getX(i) - min.x) / (max.x - min.x), (p.getY(i) - min.y) / (max.y - min.y));
+  // Lying flat (a rug), the picture's bottom edge is the front
+  const flat = max.y - min.y < Math.min(max.x - min.x, max.z - min.z);
+  const to = out.attributes.uv1 || uv;
+  for (let i = 0; i < p.count; i++) to.setXY(i, (p.getX(i) - min.x) / (max.x - min.x), flat ? (max.z - p.getZ(i)) / (max.z - min.z) : (p.getY(i) - min.y) / (max.y - min.y));
   return out;
 }
 
@@ -104,9 +109,10 @@ export function buildFurniture(item, onReady) {
   const slots = itemSlots(item);
   for (const [slot, geo] of geometryFor(item)) {
     const s = { ...(slots[slot] || { kind: 'painted', color: '#b8b0a4' }) };
-    if (s.kind === 'light' && LAMPS.has(item.model)) { s.warmth = warmthOf(item); s.on = item.options?.on; }
+    if (s.kind === 'light' && isLamp(item)) { s.warmth = warmthOf(item); s.on = item.options?.on; }
+    if (s.picture && !item.slots?.[slot]) s.image = pictureOf(s.picture); // a colour of your own replaces the picture
     const mat = slotMaterial(item.textureUrl && slot === Object.keys(slots)[0] ? { ...s, image: item.textureUrl } : s);
-    const mesh = new THREE.Mesh(mat.userData.fitUV ? fitUV(geo) : geo, mat);
+    const mesh = new THREE.Mesh(mat.userData.fitUV ? fitUV(geo, mat.userData.weave) : geo, mat);
     mesh.name = slot;
     mesh.userData.sharedGeo = true;
     mesh.castShadow = s.kind !== 'glass' && !(item.category === 'rug') && s.kind !== 'light';

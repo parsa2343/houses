@@ -5,13 +5,14 @@ import { Walkthrough3D, mountOf } from './scene/walkthrough3D.js';
 import { loadPhotos } from './scene/photos.js';
 import { exportBlenderPython, exportGLB, exportOBJ } from './export/exporters.js';
 import { SAMPLE_PLANS } from './data/samplePlans.js';
-import { placeInRoom } from './geometry/fit.js';
+import { isFlat, placeInRoom, snapItem } from './geometry/fit.js';
 import { roomAt, roomNames, roomsOf } from './geometry/rooms.js';
 import { defaultFactor, fmt, parseLength } from './utils/units.js';
 import { $, h, isNarrow, loadImage, readFile, toast } from './ui/dom.js';
 import { initLibrary } from './ui/library.js';
 import { initInspector } from './ui/inspector.js';
 import { initPlanPanel } from './ui/planPanel.js';
+import { initDragIn } from './ui/dragIn.js';
 import { initCustom } from './ui/custom.js';
 import { initWalkControls } from './ui/walkControls.js';
 import { loadAutosave, saveFile, writeAutosave } from './platform.js';
@@ -160,7 +161,7 @@ function add(item, how = 'wall') {
     // Lights hang and rugs lie anywhere; small things go on the selected piece or on a surface
     if (item.category === 'rug' || mount === 'ceiling') at = { ...room.center, rotation: item.category === 'rug' && (room.width < room.depth) !== (item.width < item.depth) ? Math.PI / 2 : 0, fits: true };
     else if (mount === 'small') {
-      const tops = state.furniture.filter((f) => mountOf(f) === 'floor' && f.height > 0.3 && f.height < 1.2 && ['nightstand', 'side-table', 'sideboard', 'console', 'dresser', 'desk', 'tv-stand', 'dining-table', 'coffee-table', 'round-table'].includes(f.model) && roomAt(rooms, f.x, f.y)?.id === room.id);
+      const tops = state.furniture.filter((f) => mountOf(f) === 'floor' && f.height > 0.3 && f.height < 1.2 && (f.surface || ['nightstand', 'side-table', 'sideboard', 'console', 'dresser', 'desk', 'tv-stand', 'dining-table', 'coffee-table', 'round-table'].includes(f.model)) && roomAt(rooms, f.x, f.y)?.id === room.id);
       const on = (sel && tops.includes(sel) && sel) || tops[0];
       if (on) { at = { x: on.x, y: on.y, rotation: on.rotation, fits: true }; item.elevation = on.height; } else { at = placeInRoom({ ...item, elevation: 0 }, room, state, how); item.elevation = 0; }
     } else at = placeInRoom(item, room, state, how);
@@ -171,7 +172,45 @@ function add(item, how = 'wall') {
   toast(at.fits ? `${item.name} added. Drag it into place.` : `${item.name} does not fit in the free space here. Move or remove something first.`);
 }
 
-const library = initLibrary(store, { add, openCustom: (q) => { custom.open(q); } });
+/** Dragging out of the library: the piece joins the room as soon as it is over the view. */
+let stepped = false;
+const draggable = initDragIn({
+  started() { if (isNarrow()) $('panel').classList.add('aside'); },
+  enter(item, place) {
+    endSwap();
+    if (mountOf(item) === 'ceiling') item.elevation = Math.max(0, state.settings.wallHeight - item.height);
+    if (mountOf(item) === 'small') item.elevation = 0;
+    const at = (roomsOf(state).find((r) => r.id === state.focusRoom) || roomsOf(state)[0])?.center || { x: 0, y: 0 };
+    const before = store.history.length;
+    const placed = store.addFurniture({ ...item, x: at.x, y: at.y });
+    stepped = store.history.length > before;
+    if (state.mode === '3d') viewer.dragIn(placed, place);
+    return placed;
+  },
+  move(item, e) {
+    if (state.mode === '3d') { viewer.dragTo(e); return; }
+    const r = $('stage').getBoundingClientRect();
+    const p = editor.screenToWorld(e.clientX - r.left, e.clientY - r.top);
+    Object.assign(item, isFlat(item) || e.altKey ? p : snapItem({ ...item, ...p }, state));
+    store.emit('move');
+  },
+  leave(item) {
+    viewer.drag = null;
+    state.furniture = state.furniture.filter((f) => f.id !== item.id);
+    if (state.selected?.id === item.id) state.selected = null;
+    if (stepped) store.history.pop();
+    $('panel').classList.remove('aside');
+    store.emit('geometry');
+  },
+  drop(item) {
+    $('panel').classList.remove('aside');
+    if (state.mode === '3d') viewer.endDragIn(); else store.emit('geometry');
+    openPanel(isNarrow() ? null : 'objects');
+    toast(`${item.name} added.`);
+  },
+});
+
+const library = initLibrary(store, { add, draggable, openCustom: (q) => { custom.open(q); } });
 const custom = initCustom(store, { add });
 const inspector = initInspector(store, app);
 const plan = initPlanPanel(store, app);

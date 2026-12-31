@@ -20,7 +20,7 @@ import { buildFurniture, placeFurniture, furnitureColliders } from './furnitureB
 import { setLampLevel, slotMaterial } from './materials.js';
 import { isIndoors, keepIndoors, pointInPolygon, roomAt, roomNames, sidesOf } from '../geometry/rooms.js';
 import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
-import { LAMPS, WARMTH, isLit, lampColor, warmthOf } from '../furniture/warmth.js';
+import { WARMTH, isLamp, isLit, lampColor, warmthOf } from '../furniture/warmth.js';
 import { loadLight, saveLight } from '../platform.js';
 import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
@@ -372,8 +372,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** Every room has a ceiling light. It comes on by itself in the evening only where there is no lamp. */
   ceilingLights() {
-    const lit = new Set(this.store.state.furniture.filter((f) => LAMPS.has(f.model)).map((f) => roomAt(this.rooms, f.x, f.y)?.id));
-    const hung = this.store.state.furniture.filter((f) => f.model === 'pendant');
+    const lit = new Set(this.store.state.furniture.filter(isLamp).map((f) => roomAt(this.rooms, f.x, f.y)?.id));
+    const hung = this.store.state.furniture.filter((f) => f.model === 'pendant' || (f.lamp && f.category === 'ceiling'));
     return this.rooms.map((r) => {
       let { x } = r.center;
       const z = r.center.y;
@@ -402,8 +402,13 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** Every lamp and ceiling light; `on` is undefined where it follows the time of day. */
   lamps() {
-    const lamps = this.store.state.furniture.filter((f) => LAMPS.has(f.model));
+    const lamps = this.store.state.furniture.filter(isLamp);
     const out = lamps.map((f) => {
+      if (f.lamp) {
+        const [a, b, c] = f.lamp.at;
+        const [cos, sin] = [Math.cos(f.rotation || 0), Math.sin(f.rotation || 0)];
+        return { x: f.x + a * f.width * cos - c * f.depth * sin, z: f.y + a * f.width * sin + c * f.depth * cos, y: (f.elevation || 0) + b * f.height, power: f.lamp.power, color: lampColor(warmthOf(f)), on: f.options?.on };
+      }
       const arc = f.model === 'arc-lamp' || f.options?.style === 'arc';
       const dx = arc ? f.width / 2 - 0.16 : 0;
       return {
@@ -693,6 +698,20 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.store.emit('selection');
   }
 
+  /** A piece on its way in from the library follows the pointer, as if it had been picked up here. */
+  dragIn(item, place) {
+    const mount = mountOf(item);
+    const y = mount === 'ceiling' ? item.elevation + item.height * 0.2 : 0;
+    this.drag = { item, mount, place, started: true, dx: 0, dz: 0, dy: mount === 'wall' ? -item.height / 2 : 0, plane: new THREE.Plane(new THREE.Vector3(0, 1, 0), -y) };
+  }
+
+  endDragIn() {
+    this.drag = null;
+    this.refreshColliders();
+    this.applyDaylight();
+    this.store.emit('geometry');
+  }
+
   dragTo(e) {
     const { item, mount, plane, dx, dz, dy } = this.drag;
     const ray = this.ray(e);
@@ -715,13 +734,21 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       } else {
         if (!p || Math.hypot(p.x - this.bounds.cx, p.z - this.bounds.cz) > 40) return;
         const pos = { ...item, x: p.x + dx, y: p.z + dz };
+        // Straight from the library, a sofa or cabinet turns its back to the wall it is held near
+        if (this.drag.place === 'wall' && mount === 'floor' && !e.altKey) {
+          const a = this.againstWall(item, p.x, p.z);
+          if (a.rotation !== undefined) {
+            item.rotation = a.rotation;
+            if (Math.hypot(a.x - p.x, a.y - p.z) < 0.45) Object.assign(pos, a);
+          }
+        }
         const s = e.altKey || isFlat(item) || mount === 'ceiling' ? pos : snapItem(pos, state);
         item.x = Math.round(s.x * 1000) / 1000;
         item.y = Math.round(s.y * 1000) / 1000;
       }
     }
     const f = this.furnitureObjects.get(item.id);
-    if (f) placeFurniture(f.obj, item);
+    if (f) { placeFurniture(f.obj, item); f.obj.visible = true; }
     this.changed();
     this.store.emit('move');
   }
@@ -879,7 +906,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const key = JSON.stringify([item.model, item.glb, item.specId, item.width, item.depth, item.height, item.options, item.slots, item.textureUrl?.length]);
       const { on, warmth, ...fixed } = item.options || {};
       shape.push([item.model, item.glb, item.specId, item.width, item.depth, item.height, fixed, item.slots, item.textureUrl?.length, item.x, item.y, item.rotation, item.elevation]);
-      if (LAMPS.has(item.model)) lamps.push([on, warmth]);
+      if (isLamp(item)) lamps.push([on, warmth]);
       let f = this.furnitureObjects.get(item.id);
       if (!f || f.key !== key) {
         if (f) this.furnitureGroup.remove(f.obj);
@@ -896,7 +923,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.updateVisibility();
     this.fixtures = [];
     for (const f of this.store.state.furniture) {
-      const kind = LAMPS.has(f.model) ? 'lamp' : f.model === 'toilet' ? 'toilet' : null;
+      const kind = isLamp(f) ? 'lamp' : f.model === 'toilet' ? 'toilet' : null;
       const obj = kind && this.furnitureObjects.get(f.id)?.obj;
       if (obj) this.fixtures.push({ kind, id: f.id, x: f.x, z: f.y, box: new THREE.Box3().setFromObject(obj).expandByScalar(0.06) });
     }

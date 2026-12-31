@@ -267,7 +267,13 @@ export function slotMaterial(slot) {
     default: m = std({ roughness: 0.7 });
   }
   hideRepeat(m, kind);
-  if (image && kind !== 'art') { for (const k of ['TILE_FREE', 'TILE_ROWS', 'TILE_CELLS']) delete m.defines[k]; m.map = imageTexture(image, 0.5); m.color.set(0xffffff); }
+  if (image && slot.picture && kind !== 'art') {
+    for (const k of ['TILE_FREE', 'TILE_ROWS', 'TILE_CELLS']) delete m.defines[k];
+    m.map = new THREE.TextureLoader().load(image);
+    Object.assign(m.map, { colorSpace: THREE.SRGBColorSpace, channel: 1, anisotropy: 8 });
+    m.userData.fitUV = m.userData.weave = true;
+    m.color.set(0xffffff);
+  } else if (image && kind !== 'art') { for (const k of ['TILE_FREE', 'TILE_ROWS', 'TILE_CELLS']) delete m.defines[k]; m.map = imageTexture(image, 0.5); m.color.set(0xffffff); }
   m.userData.shared = true;
   cache.set(key, m);
   return m;

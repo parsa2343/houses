@@ -1,5 +1,6 @@
 /** Details panel: the selected piece, wall or opening; otherwise the room in view, or the list of rooms. */
-import { LAMPS, WARMTH, isLit, warmthOf } from '../furniture/warmth.js';
+import { resolvePicture } from '../furniture/pictures.js';
+import { WARMTH, isLamp, isLit, warmthOf } from '../furniture/warmth.js';
 import { MATERIALS } from '../furniture/parts.js';
 import { MODELS, itemSlots, sizeForOption, usedSlots } from '../furniture/catalog.js';
 import { FLOORS } from '../scene/materials.js';
@@ -109,7 +110,7 @@ export function initInspector(store, app) {
       })))));
     }
 
-    if (LAMPS.has(item.model)) {
+    if (isLamp(item)) {
       const shown = h('output', {}, `${warmthOf(item)} K`);
       const lit = isLit(item, store.state.settings.evening);
       out.push(section('Light', h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(lit), onclick: () => { store.pushHistory(); item.options = { ...item.options, on: !lit }; commit(); } }, lit ? 'Turn off' : 'Turn on'),
@@ -160,11 +161,12 @@ export function initInspector(store, app) {
     const u = units();
     return section('Product',
       has ? h('div', { class: 'product' },
-        p.photo ? h('img', { src: p.photo, alt: '' }) : item.glb ? null : thumb(`p-${item.id}-${item.width}-${item.depth}-${item.height}-${JSON.stringify(item.slots)}`, { ...item }, ''),
+        resolvePicture(p.photo) ? h('img', { src: resolvePicture(p.photo), alt: '' }) : item.glb ? null : thumb(`p-${item.id}-${item.width}-${item.depth}-${item.height}-${JSON.stringify(item.slots)}`, { ...item }, ''),
         h('div', {}, p.brand && h('span', { class: 'note' }, p.brand), h('strong', {}, item.name)),
         h('p', { class: 'product-row' }, h('span', {}, fmtDims([item.width, item.depth, item.height], u)), p.price && h('b', {}, p.price)),
         p.description && h('p', { class: 'note wide' }, p.description),
-        shop && h('a', { class: 'wide', href: shop, target: '_blank', rel: 'noopener noreferrer' }, p.brand ? `View at ${p.brand}` : 'View product')) : null,
+        p.checked && h('p', { class: 'note wide' }, `Price seen on ${p.checked}. Check the store for today's.`),
+        shop && h('a', { class: 'btn primary wide', href: shop, target: '_blank', rel: 'noopener noreferrer' }, p.brand ? `View at ${p.brand}` : 'View product')) : null,
       h('details', {}, h('summary', {}, has ? 'Edit product details' : 'Add shop, price and link'),
         h('div', { class: 'duo' }, field('Shop or brand', h('input', { type: 'text', value: p.brand || '', maxlength: 40, onchange: set('brand') })), field('Price', h('input', { type: 'text', value: p.price || '', maxlength: 24, onchange: set('price') }))),
         field('Link', h('input', { type: 'text', inputmode: 'url', value: p.url || '', placeholder: 'https://', onchange: set('url') }))));

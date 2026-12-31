@@ -88,6 +88,8 @@ function normaliseItem(f) {
   }
   if (item.glb && f.glbDataUrl) item.category = 'solid';
   if (f.source) item.source = f.source;
+  if (f.lamp) item.lamp = f.lamp;
+  if (f.surface) item.surface = true;
   return item;
 }
 

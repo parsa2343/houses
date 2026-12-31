@@ -1,6 +1,8 @@
 /** Lamps and the warmth of their light, 1000 K (ember) to 5000 K (daylight white). */
 
 export const LAMPS = new Set(['floor-lamp', 'arc-lamp', 'table-lamp', 'pendant']);
+/** Catalogue products carry their own bulb. */
+export const isLamp = (item) => Boolean(item?.lamp) || LAMPS.has(item?.model);
 export const WARMTH = { min: 1000, max: 5000, usual: 2700 };
 
 const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);

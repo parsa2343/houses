@@ -361,6 +361,13 @@ test('an open plan has no walls in it, a bay stands out from its wall, and stair
   assert.ok(Math.abs(main.furniture.at(-1).x) < 0.02);
 });
 
+test('a balcony and the way its steps go are kept when a house is opened again', () => {
+  const store = new Store();
+  store.loadPlanData({ walls: [{ id: 'a', x1: 0, y1: 0, x2: 4, y2: 0 }], doors: [{ wallId: 'a', t: 0.5, balcony: { width: 3, depth: 1.5 }, steps: 'left' }] });
+  const [d] = JSON.parse(store.exportProjectJSON()).doors;
+  assert.deepEqual([d.balcony, d.steps], [{ width: 3, depth: 1.5 }, 'left']);
+});
+
 test('no staircase shuts off a room: every room of a narrow house can be walked to', () => {
   const room = (name, x, y, w, d) => ({ name, x, y, w, d });
   const upper = [room('Linen closet', 224, 0, 319, 157), room('Bedroom', 224, 157, 319, 321), room('Bathroom', 128, 478, 415, 265), room('Master bedroom', 128, 743, 415, 587), room('Walk-in closet 1', 0, 934, 128, 132), room('Walk-in closet 2', 0, 1066, 128, 264), { ...room('Upstairs hall', 0, 0, 224, 478), more: [{ x: 0, y: 478, w: 128, d: 456 }] }];

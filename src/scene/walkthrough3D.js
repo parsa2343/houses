@@ -174,7 +174,8 @@ export class Walkthrough3D {
 
   planOf(s) {
     const levels = this.real.floors();
-    const { walls, doors, windows, furniture, roomMeta, spawn } = levels[s.index];
+    // A storey on its way out has no place in the plan any more
+    const { walls = [], doors = [], windows = [], furniture = [], roomMeta = [], spawn = null } = levels[s.index] || {};
     return Object.create(this.real, { state: { writable: true, value: { ...this.real.state, levels, level: s.index, walls, doors, windows, furniture, roomMeta, spawn, focusRoom: null, selected: null } } });
   }
 

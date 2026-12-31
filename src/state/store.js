@@ -451,6 +451,7 @@ export class Store {
       doors: (data.doors || []).filter((d) => known.has(d.wallId)).map((d) => ({
         id: d.id || genId('d'), wallId: d.wallId, t: d.t, width: d.width ?? 0.92, height: d.height ?? 2.1,
         style: d.style || 'single', swingDir: d.swingDir ?? 1, hingeSide: d.hingeSide ?? 'start',
+        ...(d.balcony ? { balcony: { ...d.balcony } } : {}), ...(d.steps ? { steps: d.steps } : {}),
       })),
       windows: (data.windows || []).filter((w) => known.has(w.wallId)).map((w) => ({
         id: w.id || genId('win'), wallId: w.wallId, t: w.t, width: w.width ?? 1.4, height: w.height ?? 1.35, sillHeight: w.sillHeight ?? 0.9,

@@ -13,6 +13,7 @@ import { detectRooms, pointInPolygon, roomAt } from '../geometry/rooms.js';
 import { genId } from '../state/store.js';
 import { matchLevel, stopsAll } from './matchRooms.js';
 import { track } from './progress.js';
+import { tracePlans } from './tracePlan.js';
 
 const MOST = 100;
 const AT_ONCE = 24; // more are read in sets of this many, so that each stays large enough to see
@@ -22,12 +23,13 @@ export const WHY = {
   image_rejected: 'One of the pictures could not be used. Remove it and try again.', not_authorized: 'This page may not ask Claude. Allow it when the page asks, then try again.',
   not_granted: 'This page was not allowed to use Claude.', invalid_json: 'The answer was cut off. Try again, or with fewer pictures.', session_expired: 'Sign in to Claude again, then try again.',
 };
-const FROM = { listing: '', owner: 'Room sizes are from what you gave.', pictures: 'No room sizes were found, so they are measured from the pictures.', estimated: 'No room sizes were found, so they are estimates. Paste the listing\'s room table for the real ones.' };
+const TRACED = 'Walls, doors and what is drawn come from your floor plan. ';
+const FROM = { plan: `${TRACED}The sizes are the plan's own.`, drawn: `${TRACED}It prints no sizes, so the scale comes from the doors, beds and fixtures on it. If you know one real length, use Scale in the Floor plan view.`, listing: '', owner: 'Room sizes are from what you gave.', pictures: 'No room sizes were found, so they are measured from the pictures.', estimated: 'No room sizes were found, so they are estimates. Paste the listing\'s room table for the real ones.' };
 
 export function initHouse(store, app) {
   const dlg = h('dialog', { id: 'house-dialog', 'aria-labelledby': 'house-title' });
   const body = h('div', { class: 'dlg-body' });
-  dlg.append(h('div', { class: 'dlg-head' }, h('h2', { id: 'house-title' }, 'Design a house'), h('button', { type: 'button', class: 'btn small', onclick: () => dlg.close() }, 'Close')), body);
+  dlg.append(h('div', { class: 'dlg-head' }, h('h2', { id: 'house-title' }, 'New home from a link, plans and photos'), h('button', { type: 'button', class: 'btn small', onclick: () => dlg.close() }, 'Close')), body);
   document.body.append(dlg);
 
   const given = { link: '', notes: '', pictures: [], furnish: true };
@@ -36,6 +38,7 @@ export function initHouse(store, app) {
   let note = '';
   let bar = null;
   let adding = ''; // how far reading the pictures is
+  let bare = false; // Claude could not read the plan: offer to find its walls by their darkness alone
   let anyway = false; // nothing about the rooms was found, and an invented layout is fine
 
   /** What a picture looks like at 32 x 32, to tell copies in other sizes. */
@@ -48,7 +51,7 @@ export function initHouse(store, app) {
     return Array.from({ length: 1024 }, (_, i) => data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11);
   }
 
-  async function add(files) {
+  async function add(files, plan = false) {
     if (adding) { toast('Wait until the last pictures are in.'); return; }
     const all = files.filter((q) => q.type.startsWith('image/') && q.type !== 'image/svg+xml');
     const left = { small: 0, copies: 0, over: 0 };
@@ -63,9 +66,11 @@ export function initHouse(store, app) {
           const p = { w: img.width, h: img.height, mark: markOf(img) };
           const twin = given.pictures.find((q) => sameOne(q, p));
           if (twin) left.copies++;
+          if (twin && plan) twin.plan = true;
           if (twin && twin.w >= p.w) continue;
           if (!twin && given.pictures.length >= MOST) { left.over++; continue; }
-          p.url = resizeImageToDataUrl(img, 1500, 0.88);
+          if (plan) p.plan = true;
+          p.url = plan || twin?.plan ? resizeImageToDataUrl(img, 2200, 0.93) : resizeImageToDataUrl(img, 1500, 0.88);
           p.img = await loadImage(p.url);
           if (twin) Object.assign(twin, p); else given.pictures.push(p);
         } catch { toast(`${f.name} could not be read. Use JPG, PNG or WebP.`); }
@@ -76,6 +81,13 @@ export function initHouse(store, app) {
     render();
   }
   dlg.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length && !busy && !ready) { e.preventDefault(); add(f); } });
+
+  /** The floor plans, or all other pictures, with a button for more. */
+  function strip(plan, label) {
+    const mine = given.pictures.map((p, i) => [p, i]).filter(([p]) => Boolean(p.plan) === plan);
+    return h('div', { class: 'photo-strip big many' }, mine.map(([p, i]) => h('button', { type: 'button', 'aria-label': `Remove ${plan ? 'floor plan' : 'picture'} ${i + 1}`, title: 'Remove', onclick: () => { given.pictures.splice(i, 1); render(); } }, h('img', { src: p.url, alt: '' }), h('span', { class: 'tick' }, '×'))),
+      given.pictures.length < MOST && !adding && h('label', { class: 'btn' }, mine.length ? 'Add more' : label, h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr', onchange: (e) => { const f = [...e.target.files]; e.target.value = ''; add(f, plan); } })));
+  }
 
   function render() {
     if (busy) {
@@ -89,8 +101,9 @@ export function initHouse(store, app) {
       body.replaceChildren(...[
         h('p', { role: 'status' }, note),
         ...house.work.map((w, i) => h('section', { class: 'photo-room' }, h('h3', {}, house.levels[i].name), h('p', { class: 'note' }, w.rooms.map((r) => { const [p, q] = r.size || [r.x1 - r.x0 - 0.14, r.y1 - r.y0 - 0.14]; const off = r.listed && Math.max(Math.abs(p - r.listed[0]), Math.abs(q - r.listed[1])) > 0.03; return `${r.name} ${fmt(p, u)} × ${fmt(q, u)}${off ? ` (listed ${fmt(r.listed[0], u)} × ${fmt(r.listed[1], u)})` : ''}`; }).join(', ')))),
-        !house.seen && h('p', { class: 'note' }, h('strong', {}, 'No photos were given, so the layout, colours and furniture are guesses. '), 'Choose Change what I gave and add the listing\'s photos to match the real rooms.'),
-        !house.report.rows && h('p', { class: 'note' }, 'For the real sizes, add a screenshot of the listing\'s room table, or paste it, and build again.'),
+        house.traced && !house.seen && h('p', { class: 'note' }, 'No photos were given, so colours and materials are neutral. Add photos here, or tap a room later and add photos of it.'),
+        !house.traced && !house.seen && h('p', { class: 'note' }, h('strong', {}, 'No photos were given, so the layout, colours and furniture are guesses. '), 'Choose Change what I gave and add the listing\'s photos to match the real rooms.'),
+        !house.traced && !house.report.rows && h('p', { class: 'note' }, 'For the real sizes, add a screenshot of the listing\'s room table, or paste it, and build again.'),
         house.report.left.length > 0 && h('p', { class: 'note' }, `In the room table but not placed: ${house.report.left.join(', ')}.`),
         house.report.guessed.length && h('p', { class: 'note' }, `Not shown anywhere, so estimated: ${house.report.guessed.join('; ')}.`),
         house.missed?.length > 0 && h('p', { class: 'note' }, `Seen but without a free place: ${house.missed.slice(0, 12).join(', ')}.`),
@@ -98,7 +111,8 @@ export function initHouse(store, app) {
         house.match && h('p', { class: 'note' }, house.match.stopped ? 'Your Claude usage limit stopped the comparison with your photos. Compare again later.' : `Compared with your photos: ${house.match.done} ${house.match.done === 1 ? 'difference' : 'differences'} put right.${house.match.left.length ? ` Still different: ${house.match.left.slice(0, 10).join('; ')}.` : ''}`),
         house.report.sources.length && h('p', { class: 'note' }, 'Found on ', ...house.report.sources.flatMap((s, i) => [i ? ', ' : '', h('a', { href: s, target: '_blank', rel: 'noopener noreferrer' }, new URL(s).hostname.replace(/^www\./, ''))])),
         h('div', { class: 'actions' },
-          h('button', { type: 'button', class: 'btn primary', onclick: () => { ready = null; note = ''; dlg.close(); app.openRooms({ levels: house.levels, level: house.level, settings: house.settings }, house.report.name); toast('Switch storeys on the right, or take the stairs in Walk. Save keeps it under a name in My houses.', 7000); } }, 'Open in 3D'),
+          h('button', { type: 'button', class: 'btn primary', onclick: async () => { if (!(await app.leave())) return; ready = null; note = ''; dlg.close(); app.openRooms({ levels: house.levels, level: house.level, settings: house.settings, inside: house.traced && !house.seen }, house.report.name); toast(`${house.levels.length > 1 ? 'Switch storeys on the right, or take the stairs in Walk. ' : ''}Save keeps it under a name in My houses.`, 6000); } }, 'Open in 3D'),
+          house.levels.length === 1 && h('button', { type: 'button', class: 'btn', onclick: async () => { if (await app.asStorey(house.levels[0], 'this floor')) dlg.close(); } }, 'Use it as a storey'),
           house.match && h('button', { type: 'button', class: 'btn', onclick: () => again() }, 'Compare once more'),
           h('button', { type: 'button', class: 'btn', onclick: () => { ready = null; note = ''; render(); } }, 'Change what I gave')),
       ].filter(Boolean));
@@ -106,13 +120,14 @@ export function initHouse(store, app) {
     }
     body.replaceChildren(...[
       field('Listing link or number', h('input', { type: 'text', inputmode: 'url', value: given.link, placeholder: 'realtor.ca, centris.ca or another listing', oninput: (e) => { given.link = e.target.value; } })),
-      h('p', { class: 'note' }, 'A link alone gives sizes and facts at best: Claude cannot see the photos behind it. To get the real rooms, colours and kitchen, add the listing\'s photos below. On a computer, save the listing\'s photo page as Webpage, Complete, choose Add pictures, open the folder it made and select everything in it.'),
-      h('div', { class: 'photo-room' }, h('div', { class: 'photo-strip big many' }, given.pictures.map((p, i) => h('button', { type: 'button', 'aria-label': `Remove picture ${i + 1}`, title: 'Remove', onclick: () => { given.pictures.splice(i, 1); render(); } }, h('img', { src: p.url, alt: '' }), h('span', { class: 'tick' }, '×'))),
-        given.pictures.length < MOST && !adding && h('label', { class: 'btn' }, given.pictures.length ? 'Add more' : 'Add pictures', h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'sr', onchange: (e) => { const f = [...e.target.files]; e.target.value = ''; add(f); } }))),
-        h('p', { class: 'note' }, `${given.pictures.length ? `${given.pictures.length} of up to ${MOST} pictures.` : `Up to ${MOST} pictures.`} Include every room, the stairs, the front, and the room table. Icons and copies are left out by themselves. Pasting with Ctrl+V works too.${given.pictures.length > AT_ONCE ? ' This many take longer and use more of your Claude limit.' : ''}`)),
+      h('p', { class: 'note' }, 'Give any of these, or all of them together. The link gives facts and room sizes, a floor plan gives the walls, and photos give the real look.'),
+      h('section', { class: 'photo-room' }, h('h3', {}, 'Floor plans'), strip(true, 'Add floor plans'),
+        h('p', { class: 'note' }, 'One picture for each storey, or one with all of them. The walls are traced from it, so photos only add the look.')),
+      h('section', { class: 'photo-room' }, h('h3', {}, 'Photos and room table'), strip(false, 'Add photos'),
+        h('p', { class: 'note' }, `${given.pictures.length ? `${given.pictures.length} of up to ${MOST} pictures.` : `Up to ${MOST} pictures.`} Include every room, the stairs, the front, and a screenshot of the room table. On a computer, save the listing\'s photo page as Webpage, Complete, and select everything in the folder it made: icons and copies are left out by themselves.${given.pictures.length > AT_ONCE ? ' This many take longer and use more of your Claude limit.' : ''}`)),
       field('Room sizes or anything else you know', h('textarea', { rows: 4, placeholder: 'Paste the room table here, for example: Main level, Kitchen 12 ft 4 in x 10 ft 6 in', oninput: (e) => { given.notes = e.target.value; } }, given.notes)),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: given.furnish, onchange: (e) => { given.furnish = e.target.checked; } }), 'Furnish the rooms'),
-      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', disabled: Boolean(adding), onclick: () => build() }, 'Build the house'), anyway && h('button', { type: 'button', class: 'btn', onclick: () => build(true) }, 'Build an estimate')),
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', disabled: Boolean(adding), onclick: () => build() }, 'Build the home'), bare && given.pictures.some((p) => p.plan) && h('button', { type: 'button', class: 'btn', onclick: async () => { const p = given.pictures.find((q) => q.plan); if (await app.tracePlain(p.img, p.url)) dlg.close(); } }, 'Trace the walls without Claude'), anyway && h('button', { type: 'button', class: 'btn', onclick: () => build(true) }, 'Build an estimate')),
       h('p', { class: 'note', role: 'status' }, adding || note),
     ].filter(Boolean));
   }
@@ -155,8 +170,8 @@ export function initHouse(store, app) {
       for (const r of rooms) {
         let m = l.roomMeta.find((q) => pointInPolygon(q.x, q.y, r.poly));
         if (!m) { m = { ...r.center }; l.roomMeta.push(m); }
-        if (!seen.has(r.id)) m.guess = true; else m.photos = cams[i].filter((c) => c.room === r.id).length || 1;
-        if (house.work[i].rooms.some((q) => q.listed && q.name === m.name)) m.sized = true;
+        if (!seen.has(r.id)) { if (!l.traced) m.guess = true; }  else m.photos = cams[i].filter((c) => c.room === r.id).length || 1;
+        if (l.traced || house.work[i].rooms.some((q) => q.listed && q.name === m.name)) m.sized = true;
       }
     });
     house.unseen = house.levels.flatMap((l) => l.roomMeta.filter((m) => m.guess && m.name).map((m) => `${m.name} (${l.name.toLowerCase()})`));
@@ -212,9 +227,11 @@ export function initHouse(store, app) {
     if (!link && !given.pictures.length && given.notes.trim().length < 20) { stop('Add a listing link, pictures, or the room sizes first.'); return; }
     const run = new AbortController();
     busy = run;
-    anyway = false;
-    bar = track('Designing the house');
-    bar.step(link ? 'Looking up the listing' : 'Reading what you gave', 0.35, link ? 80 : 40);
+    anyway = bare = false;
+    bar = track('Designing the home');
+    let drawn = given.pictures.flatMap((p, i) => (p.plan ? [i + 1] : []));
+    const alone = drawn.length === given.pictures.length && drawn.length > 0 && !link && given.notes.trim().length < 20; // a plan and nothing else
+    bar.step(link ? 'Looking up the listing' : alone ? 'Tracing your floor plan' : 'Reading what you gave', 0.35, link ? 80 : 40);
     note = 'This can take a few minutes.';
     render();
     try {
@@ -261,18 +278,36 @@ export function initHouse(store, app) {
       const notes = given.notes.trim().slice(0, 8000);
       const seen = (size) => (onText) => { const len = onText?.text?.length || 0; if (len) bar.seen(len / size); };
       let known = readLookup({});
-      try { const q = await sample.json(lookupPrompt({ link, notes, pictures, web, views }), { ...ask, ...(web ? { webSearch: true } : {}) }); known = readLookup(q?.table || q?.facts ? q : q?.data ?? q); } catch (e) { if (run.signal.aborted) return; if (WHY[e?.code] && e.code !== 'invalid_json') throw e; console.warn('Looking up:', e?.code || e?.message); }
+      if (!alone) try { const q = await sample.json(lookupPrompt({ link, notes, pictures, web, views }), { ...ask, ...(web ? { webSearch: true } : {}) }); known = readLookup(q?.table || q?.facts ? q : q?.data ?? q); } catch (e) { if (run.signal.aborted) return; if (WHY[e?.code] && e.code !== 'invalid_json') throw e; console.warn('Looking up:', e?.code || e?.message); }
       if (run.signal.aborted) return;
-      if (!known.table.length && !guess && (link || (!pictures && notes.length < 20))) { // a listing is built from its own measurements, or not without asking
+      if (most) drawn = [...new Set([...drawn, ...known.plans, ...views.filter((v) => v.kind === 'plan').map((v) => v.picture)])].filter((n) => given.pictures[n - 1]).sort((a, b) => a - b).slice(0, 6);
+      if (!drawn.length && !known.table.length && !guess && (link || (!pictures && notes.length < 20))) { // a listing is built from its own measurements, or not without asking
         anyway = true;
         throw new Error(`The room sizes of this listing could not be found${known.facts ? `. All that was found: ${known.facts}` : ''}. Open the listing, copy its room table and paste it under "Room sizes", or add a screenshot of it, then build again. Without it the sizes would only be a guess.`);
       }
-      bar.step(known.table.length ? `Laying out ${known.table.length} listed rooms` : 'Laying out the rooms', given.furnish ? 0.6 : 0.8, 75);
-      let raw = await sample.json(housePrompt({ link, notes, pictures, web: false, facts: known.facts, table: known.table, views }), { ...ask, onText: seen(9000) });
+      // Floor plans come first: what they draw is copied, never laid out anew
+      const traced = drawn.length && most ? await tracePlans(sample, drawn.map((n) => given.pictures[n - 1]), { notes, table: known.table, facts: known.facts, most, signal: run.signal, onstage: (t, k) => bar.step(t, 0.4 + 0.2 * (k + 0.3), 70) }) : null;
+      if (run.signal.aborted) return;
+      if (drawn.length && !traced) {
+        bare = true;
+        if (alone) throw new Error('The floor plan could not be read. Try a larger or straighter picture of it, or let the app trace its walls by their darkness alone.');
+      }
+      const shown = traced ? chosen.filter((n) => !drawn.includes(n)) : chosen; // the photos: the walls are known from here on
+      const count = shown.length;
+      if (traced) { if (count) ask.images = await sheets(most, shown); else delete ask.images; }
+      const storeysListed = new Set(known.table.map((t) => t.storey.toLowerCase().trim())).size;
+      const whole = traced && storeysListed <= traced.storeys.length;
+      if (!whole) bar.step(known.table.length ? `Laying out ${known.table.length} listed rooms` : 'Laying out the rooms', given.furnish ? 0.6 : 0.8, 75);
+      let raw = whole ? { name: 'Home from your floor plan' } : await sample.json(housePrompt({ link, notes, pictures: count, web: false, facts: known.facts, table: known.table, views, traced: traced?.storeys }), { ...ask, onText: seen(9000) });
       if (run.signal.aborted) return;
       raw = raw?.storeys ? raw : raw?.data ?? raw;
+      if (traced) {
+        const same = (a, b) => a.name.toLowerCase() === String(b?.name || '').toLowerCase();
+        const more = (Array.isArray(raw.storeys) ? raw.storeys : []).map((s) => traced.storeys.find((t) => same(t, s)) || s).filter((s) => Array.isArray(s?.rooms) && s.rooms.length);
+        raw = { ...raw, storeys: whole ? traced.storeys : [...traced.storeys.filter((t) => !more.includes(t)), ...more], sizes: traced.why === 'objects' ? 'drawn' : 'plan' };
+      }
       let house = houseFrom(raw, known);
-      if (pictures) {
+      if (pictures && !traced) {
         // A second look: the plan as it came out, next to the pictures it was made from
         for (let round = 0; round < 2; round++) try {
           bar.step(round ? 'Checking the corrected plan once more' : 'Checking the plan against your pictures', given.furnish ? 0.68 + round * 0.06 : 0.9 + round * 0.06, 70);
@@ -288,29 +323,36 @@ export function initHouse(store, app) {
         } catch (e) { if (run.signal.aborted) return; console.warn('Checking:', e?.code || '', e?.message); break; }
         if (run.signal.aborted) return;
       }
-      house.seen = pictures;
+      house.seen = count;
+      if (traced) {
+        house.traced = true;
+        if (!link && !known.look) house.settings.outside = house.levels.some((l) => l.doors.some((d) => d.balcony)); // nothing else tells what stands around it
+        const kept = raw.storeys.filter((s) => s.rooms?.length);
+        house.levels.forEach((l, i) => { if (kept[i]?.exact) { l.traced = true; l.drawn = kept[i].furniture.flatMap((f) => { const p = house.spot(f, i); return p ? [{ ...f, x: p.x * 100, y: p.y * 100 }] : []; }); } });
+      }
       if (views.length) house.views = views;
-      let bare = 0;
+      let empty = 0;
       if (given.furnish) {
         const all = house.levels.length;
         let through = 0;
-        const stage = () => bar.step(all === 1 ? 'Furnishing the rooms' : `Furnishing: ${through} of ${all} storeys done`, 0.74 + ((pictures ? 0.12 : 0.23) * (through + 1)) / all, 45);
+        const stage = () => bar.step(all === 1 ? 'Furnishing the rooms' : `Furnishing: ${through} of ${all} storeys done`, 0.74 + ((count ? 0.12 : 0.23) * (through + 1)) / all, 45);
         stage();
         await Promise.all(house.levels.map(async (l, i) => {
-          try { const q = await sample.json(furnishPrompt(house, i, pictures), ask); if (!furnish(house, i, q)) bare++; l.cameras = readCameras(q?.cameras ? q : q?.data ?? q, l, total); } catch (e) { if (!run.signal.aborted) { bare++; console.warn('Furnishing:', e?.code || '', e?.message); } }
+          if (!count && l.drawn?.length > 2) { furnish(house, i, { furniture: l.drawn }); return; }
+          try { const q = await sample.json(furnishPrompt(house, i, count), ask); if (!furnish(house, i, q)) empty++; l.cameras = readCameras(q?.cameras ? q : q?.data ?? q, l, total); } catch (e) { if (!run.signal.aborted) { if (l.drawn?.length) furnish(house, i, { furniture: l.drawn }); else empty++; console.warn('Furnishing:', e?.code || '', e?.message); } }
           through++;
           if (busy === run && through < all) stage();
         }));
         if (run.signal.aborted) return;
         house.levels.forEach((l, i) => { for (const k of ['furniture', 'doors', 'windows']) for (const q of l[k]) q.id ||= genId(k[0]); const w = clearWays(l, stairsOf(house.levels[i - 1])); house.missed = [...(house.missed || []), ...w.out]; });
-        markGuesses(house, pictures);
-        if (pictures) await compare(house, sample, most, run.signal);
+        markGuesses(house, count);
+        if (count) await compare(house, sample, most, run.signal);
         if (run.signal.aborted) return;
       }
       const n = house.work.reduce((s, w) => s + w.rooms.length, 0);
       const flights = house.levels.reduce((s, l) => s + l.furniture.filter((f) => f.model === 'stairs').length, 0);
       ready = { house };
-      note = `${house.report.name}: ${n} ${n === 1 ? 'room' : 'rooms'} on ${house.levels.length} ${house.levels.length === 1 ? 'storey' : 'storeys'}${flights ? `, ${flights} ${flights === 1 ? 'staircase' : 'staircases'}` : ''}. ${house.report.rows ? `${house.report.set} of the ${house.report.rows} listed room sizes are used.` : FROM[house.report.sizes]}${bare ? ` ${bare === 1 ? 'One storey' : `${bare} storeys`} could not be furnished.` : ''}`;
+      note = `${house.report.name}: ${n} ${n === 1 ? 'room' : 'rooms'} on ${house.levels.length} ${house.levels.length === 1 ? 'storey' : 'storeys'}${flights ? `, ${flights} ${flights === 1 ? 'staircase' : 'staircases'}` : ''}. ${house.report.rows ? `${house.report.set} of the ${house.report.rows} listed room sizes are used.` : FROM[house.report.sizes]}${empty ? ` ${empty === 1 ? 'One storey' : `${empty} storeys`} could not be furnished.` : ''}`;
       if (unread) note += ` ${unread} of the ${total} pictures could not be read.`;
     } catch (e) {
       if (run.signal.aborted) return;
@@ -323,5 +365,8 @@ export function initHouse(store, app) {
     if (!dlg.open) dlg.showModal();
   }
 
-  return { open() { claudeSample(); render(); dlg.showModal(); } };
+  return {
+    /** files: pictures to start with; plan: whether they are floor plans. */
+    open(files = [], plan = false) { claudeSample(); if (files.length && ready) ready = null; render(); if (!dlg.open) dlg.showModal(); if (files.length && !busy) add([...files], plan); },
+  };
 }

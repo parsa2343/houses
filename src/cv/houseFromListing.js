@@ -44,12 +44,12 @@ ${link ? `\nThe listing: ${link.url || 'Centris'}${link.number ? `, listing numb
 Copy each size letter by letter as printed, with its unit (12.4 X 10.6 P, 12 ft ,4 in X 10 ft ,6 in, 3.76 m x 3.2 m). Never convert, round, or invent one: a room without a printed size is left out of the table. Take the look of the outside from pictures or the description, and leave out what nothing shows.
 
 ANSWER with JSON only:
-{"table":[{"storey":"Ground floor","name":"Kitchen","size":"12.4 X 10.6 P"}],"from":"listing","facts":"Semi-detached, 1997, three storeys above a finished basement, 3 bedrooms with one in the mezzanine, 1 bathroom and 1 powder room, living area 1,540 sq ft","found":"where the table was, in a few words","sources":["https://…"],
+{"table":[{"storey":"Ground floor","name":"Kitchen","size":"12.4 X 10.6 P"}],"from":"listing","facts":"Semi-detached, 1997, three storeys above a finished basement, 3 bedrooms with one in the mezzanine, 1 bathroom and 1 powder room, living area 1,540 sq ft","found":"where the table was, in a few words","sources":["https://…"],${pictures ? '"plans":[2],' : ''}
 "look":{"house":"semi","walls":"brick","wallColor":"#9a6a55","upper":"siding","upperColor":"#d9d4c8","roof":"gable","roofColor":"#4a4644","doorColor":"#2f3d38","garage":false}}
-from is listing, owner (typed by them), plan (a floor plan) or none. house is detached, semi or row. walls and upper (the storeys above the first) are brick, stone, siding or stucco. roof is gable, hip or flat.`;
+${pictures ? 'plans are the numbers of the pictures that are drawn floor plans. ' : ''}from is listing, owner (typed by them), plan (a floor plan) or none. house is detached, semi or row. walls and upper (the storeys above the first) are brick, stone, siding or stucco. roof is gable, hip or flat.`;
 }
 
-export function housePrompt({ link, notes, pictures, web, facts = '', table = [], views = [] }) {
+export function housePrompt({ link, notes, pictures, web, facts = '', table = [], views = [], traced = [] }) {
   return `Rebuild a real house as floor plans, one per storey, true to scale, from what the owner gives below.
 
 WHAT THERE IS
@@ -71,7 +71,11 @@ HOW TO DECIDE
 - Listed sizes are fixed. Stairs, landings, halls, niches and closets take space of their own beside a listed room, never out of it, unless a picture shows the stairs standing in that room. A bay window or alcove does not count in a listed size. All storeys stand within the same outer walls: add up the listed rooms, walls and stairs along x and along y on every storey, and make the house as wide and as deep as the storey that needs the most. On the other storeys the rest is hall, stairs and closets. If listed rooms do not fit next to each other, one of them lies the other way round.
 - Without such sizes, measure from the pictures against doors (203 cm), counters (91 cm), beds and ceilings, and check that the floor areas add up to the building's size.
 - Arrange the rooms as the pictures, plans and good sense say: what is seen through a doorway is next door, bedrooms and bathrooms open to a hall, wet rooms lie together, windows are on outer walls, upper storeys stand on the lower ones. Include every room of the listing, its bathrooms, halls and closets, and a basement or garage if it has one.
-- Never invent a source. Say honestly in "sizes" where the sizes come from: listing (a room table or plan of this house), owner, pictures, or estimated. Name in "guessed" what nothing showed.
+- Never invent a source. Say honestly in "sizes" where the sizes come from: listing (a room table or plan of this house), owner, pictures, or estimated. Name in "guessed" what nothing showed.${traced.length ? `
+
+TRACED FROM THE OWNER'S FLOOR PLAN
+These storeys are exact already. Leave them out of your answer, apart from their name, and draw only the others, in the same coordinates, so that outer walls and stairs stand on top of each other:
+${JSON.stringify(traced.map(({ name, rooms, stairs }) => ({ name, rooms: rooms.map(({ name, x, y, w, d, more }) => ({ name, x, y, w, d, more })), stairs })))}` : ''}
 
 COORDINATES
 Centimetres, seen from above, the same axes on every storey so that they stand on top of each other. x runs right, y runs down, the street side is at the bottom. Each room is a rectangle: x, y is its top left corner, w its size along x, d along y. Measure to the middle of the walls (add 12 to an inside size). Neighbours share their edge exactly, and a storey has no gaps: together its rooms fill one simple outline. Give every number to the centimetre. An L-shaped room has a second rectangle in "more", and so has an alcove, such as a dormer with a desk in it: a rectangle that stands out beyond the low wall, as wide as the alcove, with its window at the end. "corners" cut a corner off a room with an angled wall: corner is top-left, top-right, bottom-left or bottom-right, x and y how much is cut off along each side, door the door in it if there is one. A bay window is not part of the rectangle: give it in "bays".
@@ -111,9 +115,10 @@ function readStoreys(raw, table) {
     const names = new Set();
     const rooms = [];
     for (const q of list(s?.rooms, 30)) {
-      const rects = [q, ...list(q?.more, 3)].map((r) => {
+      const least = s.exact ? 0.35 : 0.6;
+      const rects = [q, ...list(q?.more, 6)].map((r) => {
         const [x, y, w, d] = ['x', 'y', 'w', 'd'].map((k) => num(r?.[k], -6000, 6000, NaN) / 100);
-        return w >= 0.6 && d >= 0.6 && w < 40 && d < 40 && Number.isFinite(x + y) ? { x0: x, y0: y, x1: x + w, y1: y + d } : null;
+        return w >= least && d >= least && w < 40 && d < 40 && Number.isFinite(x + y) ? { x0: x, y0: y, x1: x + w, y1: y + d } : null;
       }).filter(Boolean);
       if (!rects.length) continue;
       const base = text(q.name, 40, 'Room');
@@ -142,12 +147,22 @@ const reachOf = (level) => level.bounds.map((b, k) => {
   return r;
 });
 
+/** A column or shaft as one thick piece of wall that bounds no room itself. */
+function filling(q, id, height) {
+  const [w, d] = [q.x1 - q.x0, q.y1 - q.y0];
+  const [cx, cy] = [(q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2];
+  const t = Math.min(w, d);
+  const half = Math.max(0.05, Math.abs(w - d) / 2); // the ends of a wall reach half its thickness further
+  return { id, solid: true, x1: r3(w > d ? cx - half : cx), y1: r3(w > d ? cy : cy - half), x2: r3(w > d ? cx + half : cx), y2: r3(w > d ? cy : cy + half), thickness: r3(t), height, paint: [] };
+}
+
 /** Fills one storey's grid and draws a wall wherever two cells belong to different rooms. */
 function layOut(storey) {
   const { rooms, height } = storey;
   const bare = new Set(list(storey.raw.doors, 60).filter((d) => d?.style === 'open').map((d) => list(d.between, 2).map((n) => text(n, 40).toLowerCase()).sort().join('|')));
   const noWall = (a, b) => a >= 0 && b >= 0 && bare.has([rooms[a].name.toLowerCase(), rooms[b].name.toLowerCase()].sort().join('|'));
-  const lines = (a, b) => [...new Set(rooms.flatMap((r) => r.rects.flatMap((q) => [q[a], q[b]])))].sort((p, q) => p - q);
+  const blocks = storey.blocks || [];
+  const lines = (a, b) => [...new Set([...rooms.flatMap((r) => r.rects), ...blocks].flatMap((q) => [q[a], q[b]]))].sort((p, q) => p - q);
   const [xs, ys] = [lines('x0', 'x1'), lines('y0', 'y1')];
   const [nx, ny] = [xs.length - 1, ys.length - 1];
   const own = Array.from({ length: nx }, () => Array(ny).fill(-1));
@@ -156,10 +171,12 @@ function layOut(storey) {
   [...rooms.keys()].sort((a, b) => size(rooms[b]) - size(rooms[a])).forEach((k) => {
     for (const q of rooms[k].rects) for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (xs[i] >= q.x0 - 1e-6 && xs[i + 1] <= q.x1 + 1e-6 && ys[j] >= q.y0 - 1e-6 && ys[j + 1] <= q.y1 + 1e-6) own[i][j] = k;
   });
+  // Columns and shafts are nobody's: -2, where -1 is outside
+  for (const q of blocks) for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (xs[i] >= q.x0 - 1e-6 && xs[i + 1] <= q.x1 + 1e-6 && ys[j] >= q.y0 - 1e-6 && ys[j + 1] <= q.y1 + 1e-6) own[i][j] = -2;
   const at = (i, j) => (i < 0 || j < 0 || i >= nx || j >= ny ? -1 : own[i][j]);
   // Slivers between two rooms are drawing error and join one of them
   for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
-    if (own[i][j] >= 0) continue;
+    if (own[i][j] !== -1) continue;
     if (xs[i + 1] - xs[i] < 0.6 && at(i - 1, j) >= 0 && at(i + 1, j) >= 0) own[i][j] = at(i - 1, j);
     else if (ys[j + 1] - ys[j] < 0.6 && at(i, j - 1) >= 0 && at(i, j + 1) >= 0) own[i][j] = at(i, j - 1);
   }
@@ -167,9 +184,10 @@ function layOut(storey) {
   const outside = new Set();
   const key = (i, j) => i * 1000 + j;
   const flood = (start, seen, ok) => { const todo = [start]; while (todo.length) { const [i, j] = todo.pop(); if (seen.has(key(i, j)) || !ok(i, j)) continue; seen.add(key(i, j)); todo.push([i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]); } };
-  const empty = (i, j) => i >= -1 && j >= -1 && i <= nx && j <= ny && at(i, j) < 0;
+  const empty = (i, j) => i >= -1 && j >= -1 && i <= nx && j <= ny && at(i, j) === -1;
   flood([-1, -1], outside, empty);
-  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (own[i][j] < 0 && !outside.has(key(i, j))) {
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) if (own[i][j] === -1 && !outside.has(key(i, j))) {
+    if (storey.raw.exact && (xs[i + 1] - xs[i] < 0.45 || ys[j + 1] - ys[j] < 0.45)) { own[i][j] = -2; continue; } // thick wall, drawn as one
     const hole = new Set();
     flood([i, j], hole, empty);
     const n = rooms.filter((r) => /^Hall/.test(r.name)).length;
@@ -184,7 +202,8 @@ function layOut(storey) {
     for (let m = 0; m < count; m++) {
       const [a, b] = pair(m);
       if (a === b) { wall = seg = null; continue; }
-      const outer = a < 0 || b < 0;
+      if (a < 0 && b < 0 && !(storey.raw.exact && Math.min(a, b) === -2)) { wall = seg = null; continue; }
+      const outer = a === -1 || b === -1;
       const [from, to] = [along[m], along[m + 1]];
       const open = noWall(a, b);
       if (!wall || wall.outer !== outer || wall.open !== open || (open && !(seg.a === a && seg.b === b))) { wall = { id: `${vertical ? 'v' : 'h'}${k}_${m}`, outer, open, from, to, pos, vertical }; walls.push(wall); }
@@ -206,12 +225,12 @@ function layOut(storey) {
   return {
     at: room, box: { x0: xs[0], y0: ys[0], x1: xs[nx], y1: ys[ny] }, solids: [],
     segs, bounds: cells, meta: roomMeta, bays: [], doors: walls.filter((w) => w.open).map((w) => ({ wallId: w.id, t: 0.5, width: r3(w.to - w.from), height, style: 'open', swingDir: 1, hingeSide: 'start' })), windows: [], furniture: [], taken: [], roomMeta: roomMeta.filter(Boolean),
-    walls: walls.map((w) => ({ id: w.id, x1: w.vertical ? w.pos : w.from, y1: w.vertical ? w.from : w.pos, x2: w.vertical ? w.pos : w.to, y2: w.vertical ? w.to : w.pos, thickness: w.outer ? OUTER : INNER, height, paint: [] })),
+    walls: [...blocks.map((q, i) => filling(q, `solid${i}`, height)), ...walls.map((w) => ({ id: w.id, x1: w.vertical ? w.pos : w.from, y1: w.vertical ? w.from : w.pos, x2: w.vertical ? w.pos : w.to, y2: w.vertical ? w.to : w.pos, thickness: w.outer ? OUTER : INNER, height, paint: [] }))],
   };
 }
 
 const SIDE = { left: (s, k) => s.wall.vertical && s.b === k, right: (s, k) => s.wall.vertical && s.a === k, top: (s, k) => !s.wall.vertical && s.b === k, bottom: (s, k) => !s.wall.vertical && s.a === k };
-const outerOf = (level, k) => level.segs.filter((s) => (s.a === k && s.b < 0) || (s.b === k && s.a < 0));
+const outerOf = (level, k) => level.segs.filter((s) => (s.a === k && s.b === -1) || (s.b === k && s.a === -1));
 
 /** Opens the outer wall of room `k` into a bay window: angled walls that stand out from it, each with its own window. */
 function bay(level, k, q, want, height) {
@@ -290,14 +309,17 @@ export function houseFrom(raw, known = {}) {
   if (!storeys.length) throw new Error('No rooms could be made out. Add the listing\'s room table, or more pictures.');
   const guessed = list(raw.guessed, 8).filter((g) => typeof g === 'string').map((g) => g.slice(0, 90));
   // One set of lines for all storeys, so walls stand on walls; and the middle of the house at zero
-  let all = storeys.flatMap((s) => s.rooms.flatMap((r) => r.rects));
+  for (const s of storeys) s.blocks = list(s.raw.solids, 20).map((q) => ({ x0: q.x / 100, y0: q.y / 100, x1: (q.x + q.w) / 100, y1: (q.y + q.d) / 100 })).filter((q) => q.x1 - q.x0 > 0.15 && q.y1 - q.y0 > 0.15);
+  const edges = () => storeys.flatMap((s) => [...s.rooms.flatMap((r) => r.rects), ...s.blocks]);
+  let all = edges();
   const snap = (tol) => {
     const [sx, sy] = [snapper(all.flatMap((q) => [q.x0, q.x1]), tol), snapper(all.flatMap((q) => [q.y0, q.y1]), tol)];
     for (const q of all) Object.assign(q, { x0: sx(q.x0), x1: sx(q.x1), y0: sy(q.y0), y1: sy(q.y1) });
   };
-  snap(0.16);
+  snap(storeys.every((s) => s.raw.exact) ? 0.1 : 0.16);
   const moved = fitSizes(storeys, INNER, OUTER);
-  all = storeys.flatMap((s) => s.rooms.flatMap((r) => r.rects));
+  if (table.length) storeys.forEach((s, i) => { for (const q of s.blocks) Object.assign(q, { x0: moved[i][0](q.x0), x1: moved[i][0](q.x1), y0: moved[i][1](q.y0), y1: moved[i][1](q.y1) }); });
+  all = edges();
   if (table.length) snap(0.012);
   const [mx, my] = [['x0', 'x1'], ['y0', 'y1']].map(([a, b]) => (Math.min(...all.map((q) => q[a])) + Math.max(...all.map((q) => q[b]))) / 2);
   for (const q of all) Object.assign(q, { x0: r3(q.x0 - mx), x1: r3(q.x1 - mx), y0: r3(q.y0 - my), y1: r3(q.y1 - my) });
@@ -371,16 +393,26 @@ export function houseFrom(raw, known = {}) {
       else if (join(p, q, where(d, i), { style: q < 0 && ['closet', 'passage'].includes(style) ? 'double' : style, width: num(d.width, 60, 500, style === 'patio' ? 180 : style === 'garage' ? 244 : 81) / 100, ...(d.height ? { height: Math.min(num(d.height, 180, 400, 205) / 100, height - 0.1) } : {}) }) && q < 0) {
         out = true;
         const made = level.doors[n];
-        if (made && d.balcony && typeof d.balcony === 'object') made.balcony = { width: num(d.balcony.width, 100, 1000, 240) / 100, depth: num(d.balcony.depth, 80, 500, 140) / 100 };
+        if (made && d.balcony && typeof d.balcony === 'object') made.balcony = { width: num(d.balcony.width, 100, 2500, 240) / 100, depth: num(d.balcony.depth, 80, 500, 140) / 100, ...(d.balcony.shift ? { shift: num(d.balcony.shift, -1200, 1200, 0) / 100 } : {}), ...(d.balcony.high ? { high: true } : {}) };
         if (made && ['front', 'left', 'right'].includes(d.steps)) made.steps = d.steps;
       }
     }
+    // A door read from a plan hangs and opens as it is drawn
+    for (const d of list(src.doors, 60)) {
+      const [p, hang, to] = [where(d, i), where(d.hang, i), where(d.to, i)];
+      if (!p || !hang) continue;
+      const near = level.doors.filter((o) => o.style !== 'open').map((o) => { const w = level.walls.find((q) => q.id === o.wallId); return { o, w, x: w.x1 + (w.x2 - w.x1) * o.t, y: w.y1 + (w.y2 - w.y1) * o.t }; }).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
+      if (!near || Math.hypot(near.x - p.x, near.y - p.y) > 0.5) continue;
+      const vertical = Math.abs(near.w.x1 - near.w.x2) < 0.01;
+      near.o.hingeSide = (vertical ? hang.y < near.y : hang.x < near.x) ? 'start' : 'end';
+      if (to) near.o.swingDir = (vertical ? to.x < near.x : to.y > near.y) ? 1 : -1;
+    }
     // Every room can be walked into: from where you arrive, a door is added wherever the plan left a room shut
     const inRoom = (p) => level.bounds.findIndex((b) => p && p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y1);
-    const faces = (k) => level.segs.some((s) => (s.a === k && s.b < 0) || (s.b === k && s.a < 0));
+    const faces = (k) => outerOf(level, k).length > 0;
     const order = [...rooms.keys()].filter((k) => level.meta[k]).sort((a, b) => hallish(b) - hallish(a) || PRIVATE.test(rooms[a].name) - PRIVATE.test(rooms[b].name));
     if (i === entry && !out) { // the front door is on the street side, in a hall if one is there
-      const front = level.segs.filter((s) => s.b < 0 && s.a >= 0 && !s.wall.vertical && s.wall.pos > level.box.y1 - 1.5);
+      const front = level.segs.filter((s) => s.b === -1 && s.a >= 0 && !s.wall.vertical && s.wall.pos > level.box.y1 - 1.5);
       const street = front.sort((p, q) => hallish(q.a) - hallish(p.a) || PRIVATE.test(rooms[p.a].name) - PRIVATE.test(rooms[q.a].name)).find((s) => put(level, [s], null, { height: Math.min(2.05, height - 0.1), into: s.a, style: 'single', width: 0.91 }));
       const k = order.find(faces);
       if (!street && k !== undefined) join(k, -1, null, { style: 'single', width: 0.91 });
@@ -420,8 +452,11 @@ export function houseFrom(raw, known = {}) {
     for (const w of list(src.windows, 60)) {
       const k = find(w?.room);
       if (k === null || k < 0) continue;
-      const side = outer(k).filter((s) => !SIDE[w.side] || SIDE[w.side](s, k));
-      if (glaze(k, side.length ? side : outer(k), where(w, i), w)) { panes++; if (w.shape === 'octagon') level.windows.at(-1).shape = 'octagon'; }
+      const side = outer(k).filter((s) => (!SIDE[w.side] || SIDE[w.side](s, k)) && (w.flat === undefined || s.wall.vertical !== w.flat));
+      const spot = where(w, i);
+      // On a plan the wall nearest to where the glass is drawn is its wall
+      const nearest = w.flat === undefined || !spot ? side : side.filter((s) => Math.abs((s.wall.vertical ? spot.x : spot.y) - s.wall.pos) < 0.5);
+      if (glaze(k, nearest.length ? nearest : side.length ? side : outer(k), spot, w)) { panes++; if (w.shape === 'octagon') level.windows.at(-1).shape = 'octagon'; }
     }
     if (!panes) for (const k of order) if (!/closet|garde-robe|garage|storage|rangement/i.test(rooms[k].name) && outer(k).length) glaze(k, outer(k), null);
 
@@ -454,13 +489,13 @@ export function houseFrom(raw, known = {}) {
     });
   });
   return {
-    level: entry, views: list(raw.views, 30).filter((v) => v && typeof v === 'object').map((v) => ({ picture: num(v.picture, 1, 999, 0), room: text(v.room, 40), from: text(v.from, 160), sees: text(v.sees, 400), lines: text(v.lines, 500) })).filter((v) => v.sees),
+    spot: where, level: entry, views: list(raw.views, 30).filter((v) => v && typeof v === 'object').map((v) => ({ picture: num(v.picture, 1, 999, 0), room: text(v.room, 40), from: text(v.from, 160), sees: text(v.sees, 400), lines: text(v.lines, 500) })).filter((v) => v.sees),
     settings: { crown: raw.crown === true, recessed: raw.recessed === true, casing: raw.casing === true, windowFrame: hex(raw.windowFrame), wallHeight: storeys[entry].height, raise: num(raw.raise, 0, 300, 0) / 100,
       attic: raw.attic && typeof raw.attic === 'object' ? { knee: num(raw.attic.knee, 30, 240, 120) / 100, angle: num(raw.attic.angle, 15, 60, 35), ridge: raw.attic.ridge === 'y' ? 'y' : 'x', skylights: list(raw.attic.skylights, 6).map((q) => where(q, levels.length - 1)).filter(Boolean) } : null, outside: true, look: readLook(known.look) },
     levels: levels.map(({ walls, doors, windows, furniture, roomMeta, spawn }, i) => ({ name: storeys[i].name, walls, doors, windows, furniture, roomMeta, spawn })),
     work: levels.map((l, i) => ({ taken: l.taken, stairs: [l.stairs, l.arrive].filter(Boolean), at: l.at, reach: reachOf(l), bays: l.bays.map((y) => ({ ...y, room: names[i][y.room] })), height: storeys[i].height, rooms: storeys[i].rooms.map((r, k) => ({ k, name: r.name, listed: r.want || null, size: r.size || null, ...l.bounds[k] })).filter((r) => r.x1 > r.x0) })),
     report: {
-      name: text(raw.name, 80, 'House'), sizes: table.length ? 'listing' : raw.sizes === 'pictures' || raw.sizes === 'owner' ? raw.sizes : 'estimated', guessed, off, rows: table.length,
+      name: text(raw.name, 80, 'House'), sizes: table.length ? 'listing' : ['pictures', 'owner', 'plan', 'drawn'].includes(raw.sizes) ? raw.sizes : 'estimated', guessed, off, rows: table.length,
       set: storeys.reduce((n, q) => n + q.rooms.filter((r) => r.listed).length, 0), left: table.filter((t) => !storeys.some((q) => q.rooms.some((r) => r.listed === t))).map((t) => t.name),
       sources: [...new Set([...list(known.sources, 4), ...list(raw.sources, 4)])].slice(0, 5).map((u) => { try { const l = new URL(u); return l.protocol === 'https:' ? l.href : null; } catch { return null; } }).filter(Boolean),
     },
@@ -477,7 +512,7 @@ export function readLook(q) {
 }
 
 /** The answer to lookupPrompt: { table, facts, look, sources, found }. */
-export const readLookup = (q) => ({ table: readTable(q?.table), facts: text(q?.facts, 600), look: q?.look, sources: list(q?.sources, 4), found: text(q?.found, 160) });
+export const readLookup = (q) => ({ table: readTable(q?.table), facts: text(q?.facts, 600), look: q?.look, sources: list(q?.sources, 4), found: text(q?.found, 160), plans: list(q?.plans, 10).map(Number).filter(Number.isInteger) });
 
 const cm = (v) => Math.round(v * 100);
 const extras = (m) => {
@@ -496,7 +531,7 @@ export function furnishPrompt(house, i, pictures) {
 ${pictures && house.views?.length ? `\nWHAT THE PICTURES SHOW\n${viewLines(house.views.filter((v) => !['table', 'plan', 'other'].includes(v.kind)))}\n` : ''}
 THE PLAN, in centimetres seen from above, x to the right and y down, ceiling ${cm(house.work[i].height)}:
 ${house.work[i].rooms.map((r) => `- ${r.name}: x ${cm(r.x0 + 0.08)} to ${cm(r.x1 - 0.08)}, y ${cm(r.y0 + 0.08)} to ${cm(r.y1 - 0.08)}`).join('\n')}
-${shared.length ? `No wall stands between ${shared.join('; ')}. Pieces may stand across such a line, and no cabinet can hang on it.\n` : ''}${house.work[i].bays.length ? `Bay windows, beyond the wall line: ${house.work[i].bays.map((y) => `${y.room}, ${y.side} side, from ${cm(y.lo)} to ${cm(y.hi)} along it, ${cm(y.d)} deep`).join('; ')}. A bay belongs to its room and pieces may stand in it.\n` : ''}Doors at ${level.doors.filter((d) => d.style !== 'open').map(on).join('; ') || 'none'}. Windows at ${level.windows.map(on).join('; ') || 'none'}. Keep doors, the ways between them and these stair areas free: ${house.work[i].taken.map((p) => `x ${cm(Math.min(...p.map((q) => q.x)))} to ${cm(Math.max(...p.map((q) => q.x)))}, y ${cm(Math.min(...p.map((q) => q.y)))} to ${cm(Math.max(...p.map((q) => q.y)))}`).join('; ') || 'none'}.
+${level.drawn?.length ? `\nThe home's own floor plan shows these pieces. Fixtures, kitchen runs and wardrobes stay exactly there. Movable furniture stays there too, unless a picture shows it elsewhere. Give all of them, with the looks the pictures show, and add what the pictures show besides:\n${JSON.stringify(level.drawn.map(({ model, x, y, rot, width, depth }) => ({ model, x: Math.round(x), y: Math.round(y), rot, width: width && Math.round(width), depth: depth && Math.round(depth) })))}\n` : ''}${shared.length ? `No wall stands between ${shared.join('; ')}. Pieces may stand across such a line, and no cabinet can hang on it.\n` : ''}${house.work[i].bays.length ? `Bay windows, beyond the wall line: ${house.work[i].bays.map((y) => `${y.room}, ${y.side} side, from ${cm(y.lo)} to ${cm(y.hi)} along it, ${cm(y.d)} deep`).join('; ')}. A bay belongs to its room and pieces may stand in it.\n` : ''}Doors at ${level.doors.filter((d) => d.style !== 'open').map(on).join('; ') || 'none'}. Windows at ${level.windows.map(on).join('; ') || 'none'}. Keep doors, the ways between them and these stair areas free: ${house.work[i].taken.map((p) => `x ${cm(Math.min(...p.map((q) => q.x)))} to ${cm(Math.max(...p.map((q) => q.x)))}, y ${cm(Math.min(...p.map((q) => q.y)))} to ${cm(Math.max(...p.map((q) => q.y)))}`).join('; ') || 'none'}.
 
 Each piece uses the closest of these models (usual width x depth x height in cm):
 ${CATALOG.filter((m) => m.id !== 'stairs').map((m) => `${m.id} ${cm(m.width)}x${cm(m.depth)}x${cm(m.height)}${pictures ? extras(m) : ''}`).join(', ')}
@@ -587,10 +622,11 @@ export function furnish(house, i, raw) {
       const s = [0.92, 0.84, 0.75].find((k) => { [item.width, item.depth] = [was[0] * k, was[1] * k]; return fit(wide) || fit(r); });
       if (!s) { miss(item, r); continue; }
     }
+    const cupboard = (r.x1 - r.x0) * (r.y1 - r.y0) < 2.5 && Math.min(r.x1 - r.x0, r.y1 - r.y0) < 1.2; // what stands in it stands right behind its door
     const flat = item.category === 'rug';
     if (!flat && !['ceiling', 'small'].includes(item.category)) Object.assign(item, snapItem(item, { walls: solid, doors: [], windows: [], furniture: [] }, 0.15));
     const at = corners(item, -0.02);
-    const blocked = (q) => { const c = corners(q, -0.02); return taken.some((p) => overlaps(c, p)) || (!flat && q.elevation < 1.9 && ways.some((p) => overlaps(c, p))) || (!flat && angled.some((w) => overlaps(c, wallRect(w)))); };
+    const blocked = (q) => { const c = corners(q, -0.02); return taken.some((p) => overlaps(c, p)) || (!flat && q.elevation < 1.9 && !cupboard && ways.some((p) => overlaps(c, p))) || (!flat && angled.some((w) => overlaps(c, wallRect(w)))); };
     if (!/^half-wall/.test(item.model) && blocked(item)) {
       // In the way of stairs, a door or an angled wall: the nearest free place, along its own wall first
       const [cs, sn] = [Math.cos(item.rotation || 0), Math.sin(item.rotation || 0)];

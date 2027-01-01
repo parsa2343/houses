@@ -219,12 +219,14 @@ export class BlueprintEditor {
     const spanX = Math.max(2, maxX - minX);
     const spanY = Math.max(2, maxY - minY);
     const pad = Math.min(90, this.width * 0.08);
-    const zx = (this.width - pad * 2) / spanX;
+    const tools = this.canvas.parentElement.querySelector('.toolbar')?.offsetWidth || 0;
+    const left = this.width < 700 && tools ? tools + 8 : 0; // on a phone the tools would cover the plan
+    const zx = (this.width - left - pad * 2) / spanX;
     const zy = (this.height - pad * 2) / spanY;
     this.zoom = Math.max(14, Math.min(180, Math.min(zx, zy)));
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
-    this.panX = this.width / 2 - cx * this.zoom;
+    this.panX = (this.width + left) / 2 - cx * this.zoom;
     this.panY = this.height / 2 - cy * this.zoom;
     this.render();
   }

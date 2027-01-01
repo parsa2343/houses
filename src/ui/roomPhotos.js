@@ -96,7 +96,7 @@ export function initRoomPhotos(store, app) {
     }
     if (ready) {
       body.replaceChildren(h('p', { role: 'status' }, note), ready.guessed.length ? h('p', { class: 'note' }, `Not visible in the photos, so estimated: ${ready.guessed.join('; ')}.`) : '',
-        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: () => { const r = ready; ready = null; note = ''; dlg.close(); app.openRooms(r.plan); toast('Walls, doors and sizes can be changed in the Floor plan view. Undo brings your last plan back.', 7000); } }, 'Open in 3D'), h('button', { type: 'button', class: 'btn', onclick: () => { ready = null; note = ''; render(); } }, 'Back to the photos')));
+        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: async () => { if (!(await app.leave())) return; const r = ready; ready = null; note = ''; dlg.close(); app.openRooms(r.plan); toast('Walls, doors and sizes can be changed in the Floor plan view. Undo brings your last plan back.', 7000); } }, 'Open in 3D'), h('button', { type: 'button', class: 'btn', onclick: () => { ready = null; note = ''; render(); } }, 'Back to the photos')));
       return;
     }
     const marked = open && open.ref;

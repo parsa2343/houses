@@ -25,26 +25,26 @@ export function initPlanPanel(store, app) {
     return h('label', { class: 'field' }, h('span', { class: 'row' }, label, out), h('input', { type: 'range', min, max, step, value, oninput: (e) => { out.textContent = show(+e.target.value); oninput(+e.target.value); } }));
   };
 
-  async function loadPlan(file) {
-    if (!file?.type.startsWith('image/')) { toast('Choose a picture of the plan: PNG, JPG, WebP or SVG.'); return; }
-    const url = await readFile(file);
-    const image = await loadImage(url);
+  /** The walls of a plan picture by their darkness alone, as a new home. Resolves to false when the open one is kept. */
+  async function tracePlain(image, url) {
+    if (!(await app.leave())) return false;
     s().settings.pixelsPerMeter = Math.max(20, Math.round(Math.max(image.width, image.height) / 12)); // about 12 m wide until calibrated
-    s().blueprint = { image, url, name: file.name, widthPx: image.width, heightPx: image.height, opacity: 0.55, visible: true };
+    s().blueprint = { image, url, name: 'the floor plan', widthPx: image.width, heightPx: image.height, opacity: 0.55, visible: true };
     app.setMode('2d');
     app.drawPlan();
-    await during('Finding walls, doors and rooms', () => detect(true));
+    await during('Finding walls, doors and rooms', () => detect(true, true));
     app.fitPlan();
+    return true;
   }
 
   let reading = 0;
   /** `auto` tries several darkness levels; afterwards the slider decides. */
-  function detect(auto = false) {
+  function detect(auto = false, whole = false) {
     const { blueprint, cv, settings } = s();
     const r = readPlan(blueprint.image, { threshold: cv.threshold, auto, fixedScale: Boolean(blueprint.measured), pixelsPerMeter: settings.pixelsPerMeter, minWallMeters: cv.minWallMeters, mergeGapMeters: cv.mergeGapMeters, defaultWallHeight: settings.wallHeight, defaultWallThickness: settings.wallThickness });
     settings.pixelsPerMeter = r.pixelsPerMeter;
     const big = r.rooms[0];
-    store.loadPlanData({ walls: r.walls, doors: r.doors, windows: r.windows, ...(big ? { spawn: { ...big.center, angle: big.width >= big.depth ? 0 : Math.PI / 2 } } : {}) }, { keepBlueprint: true });
+    store.loadPlanData({ walls: r.walls, doors: r.doors, windows: r.windows, ...(big ? { spawn: { ...big.center, angle: big.width >= big.depth ? 0 : Math.PI / 2 } } : {}) }, { keepBlueprint: true, whole });
     if (!r.walls.length) { toast('No walls found. Raise the wall darkness, or trace them with the Wall tool.', 5000); return; }
     const n = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
     app.setTool('select');
@@ -93,16 +93,16 @@ export function initPlanPanel(store, app) {
       return Array.from({ length: n }, (_, i) => { const p = [a0 + ((a1 - a0) * (i + 0.5)) / n, i % 2 ? b1 - 1.1 : b0 + 1.1]; return ridge === 'y' ? { x: p[1], y: p[0] } : { x: p[0], y: p[1] }; });
     };
     root.replaceChildren(...[
-      h('section', { class: 'sec' }, h('h3', {}, 'My houses'), h('p', { class: 'note' }, 'Save this home under a name, and open the ones you saved.'), h('div', { class: 'actions' }, btn('Save or open a house', () => app.myHouses()))),
-      h('section', { class: 'sec' }, h('h3', {}, 'Start from'),
-        h('div', { class: 'actions' }, pick('Upload a floor plan', (f) => loadPlan(f[0]), false, 'primary'), btn('Design a house', () => app.house()), btn('Build room by room', () => app.buildUp()), btn('Use room photos', () => app.roomPhotos()), btn('Empty room', () => app.newRoom())),
-        field('Sample homes', h('select', { onchange: (e) => { const p = SAMPLE_PLANS[e.target.value]; if (p) app.loadPlan(p); } }, h('option', { value: '' }, 'Choose…'), Object.entries(SAMPLE_PLANS).map(([k, p]) => h('option', { value: k }, p.label))))),
+      h('section', { class: 'sec' }, h('h3', {}, 'My houses'), h('p', { class: 'note' }, 'Save this home under a name, and open the ones you saved.'), h('div', { class: 'actions' }, btn('New project', () => app.newProject(), 'primary'), btn('Save or open a house', () => app.myHouses()))),
+      h('section', { class: 'sec' }, h('h3', {}, 'Start a new home from'),
+        h('div', { class: 'actions' }, btn('A link, floor plans and photos', () => app.house()), btn('Build room by room', () => app.buildUp()), btn('Use room photos', () => app.roomPhotos()), btn('Empty room', () => app.newRoom())),
+        field('Sample homes', h('select', { onchange: async (e) => { const p = SAMPLE_PLANS[e.target.value]; e.target.value = ''; if (p && await app.leave()) { app.loadPlan(p); app.settled(); } } }, h('option', { value: '' }, 'Choose…'), Object.entries(SAMPLE_PLANS).map(([k, p]) => h('option', { value: k }, p.label))))),
       bp.image && h('section', { class: 'sec' }, h('h3', {}, 'Plan picture'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: bp.visible, onchange: (e) => { bp.visible = e.target.checked; app.drawPlan(); } }), `Show ${bp.name}`),
         slider('Picture strength', 10, 100, 1, Math.round(bp.opacity * 100), (v) => `${v}%`, (v) => { bp.opacity = v / 100; app.drawPlan(); }),
         slider('Wall darkness', 40, 230, 1, cv.threshold, String, (v) => { cv.threshold = v; }),
         slider('Shortest wall', 0.25, 2, 0.05, cv.minWallMeters, (v) => fmt(v, st.units), (v) => { cv.minWallMeters = v; }),
-        h('div', { class: 'actions' }, btn('Find walls again', () => during('Finding walls, doors and rooms', () => detect(false))), btn('Set scale', () => { app.setMode('2d'); app.setTool('calibrate'); }))),
+        h('div', { class: 'actions' }, btn('Find walls again', async () => { const many = s().levels.length > 1; if ((many || s().furniture.length) && (await app.choose(many ? `Replace the ${s().levels[s().level].name}?` : 'Replace this floor?', 'Its walls, doors and furniture are replaced by what is found on the picture.', [['', 'Cancel'], ['yes', 'Replace it', 'danger']])) !== 'yes') return; during('Finding walls, doors and rooms', () => detect(false)); }), btn('Set scale', () => { app.setMode('2d'); app.setTool('calibrate'); }))),
       floorsSection(),
       h('section', { class: 'sec' }, h('h3', {}, 'Building'),
         h('div', { class: 'sec-head' }, h('span', { class: 'note' }, 'Measurements in'), unitSwitch(st.units, app.setUnits)),
@@ -154,5 +154,5 @@ export function initPlanPanel(store, app) {
       h('section', { class: 'sec' }, h('div', { class: 'actions' }, btn('Clear everything', () => { store.clearWalls(); toast('Cleared. Undo brings it back.'); }, 'danger'))),
     ].filter(Boolean));
   }
-  return { render, loadPlan };
+  return { render, tracePlain };
 }

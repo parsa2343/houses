@@ -369,6 +369,8 @@ function waysOut({ walls, doors, rooms }) {
  */
 function deck(lot, { d, x, z, nx, nz }, base, drop, turn) {
   const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(nz, 0, -nx), new THREE.Vector3(0, 1, 0), new THREE.Vector3(nx, 0, nz)).setPosition(x, base, z);
+  const off = drop > 0.1 ? 0 : (d.balcony?.shift || 0) * (nz - nx); // a balcony can run on further to one side of its door
+  if (off) m.multiply(new THREE.Matrix4().makeTranslation(off, 0, 0));
   const box = (k, ...q) => lot.box(k, ...q, m);
   const w = Math.max(d.width + 0.3, d.balcony?.width || d.width + 0.9) / 2;
   const steps = drop > 0.1 ? Math.ceil(drop / 0.18) : 0;
@@ -417,7 +419,7 @@ function deck(lot, { d, x, z, nx, nz }, base, drop, turn) {
     at(px, pz) {
       const [a, v] = [(px - x) * nz - (pz - z) * nx, (px - x) * nx + (pz - z) * nz];
       if (v < -0.3) return null;
-      if (Math.abs(a) < w - 0.12 && v < deep - 0.12) return v < 0.15 && Math.abs(a) > d.width / 2 ? null : 0;
+      if (Math.abs(a - off) < w - 0.12 && v < deep - 0.12) return v < 0.15 && Math.abs(a) > d.width / 2 ? null : 0;
       const p = s ? a * s - w + 0.12 : v - deep + 0.12;
       if (p < 0 || p >= run + 0.12 || (s ? v < v0 + 0.1 || v > v1 - 0.1 : Math.abs(a) > wide - 0.1)) return null;
       return -Math.min(steps - 1, Math.floor(Math.max(0, p - 0.12) / RUN) + 1) * rise;

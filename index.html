@@ -30,6 +30,7 @@
         <div class="menu">
           <button id="btn-menu" class="btn primary" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu-list">Save</button>
           <div id="menu-list" class="menu-list" hidden>
+            <button type="button" data-act="new"><b>New project</b><span>From a link, floor plans and photos, or from nothing</span></button>
             <button type="button" data-act="houses"><b>My houses</b><span>Save this one under a name, open others</span></button>
             <button type="button" data-act="save"><b>Project file</b><span>A file you can reopen on any device</span></button>
             <button type="button" data-act="open"><b>Open project</b><span>Load a saved project file</span></button>
@@ -48,10 +49,12 @@
       <div id="stage">
         <div id="start" role="status"><p>Building your rooms</p><div class="job-bar"><i></i></div></div>
         <nav class="seg views" aria-label="View">
-          <button type="button" data-view="room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM12 12l8-4.500M12 12v9M12 12L4 7.500"/></svg>3D view</button>
-          <button type="button" data-view="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h8M12 4v9M12 17v3"/></svg>Floor plan</button>
-          <button type="button" data-view="walk"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="5" r="2"/><path d="M9 21l3-6-2-3 1-4 3 2 3 1M12 15l3 6M7 12l1-3 3-1"/></svg>Walk</button>
+          <button type="button" data-view="room"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM12 12l8-4.500M12 12v9M12 12L4 7.500"/></svg><span>3D view</span></button>
+          <button type="button" data-view="plan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 11h8M12 4v9M12 17v3"/></svg><span>Floor plan</span></button>
+          <button type="button" data-view="walk"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="5" r="2"/><path d="M9 21l3-6-2-3 1-4 3 2 3 1M12 15l3 6M7 12l1-3 3-1"/></svg><span>Walk</span></button>
         </nav>
+        <button type="button" class="fold" id="fold-tools" aria-label="Tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></button>
+        <button type="button" class="fold right" id="fold-floors" aria-label="Storeys" aria-controls="floors" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4"/></svg></button>
         <div id="floors" class="seg" role="group" aria-label="Storey" hidden></div>
         <section id="view-2d" class="view" aria-label="Floor plan">
           <canvas id="blueprint-canvas"></canvas>
@@ -65,7 +68,7 @@
           </div>
           <div id="door-style" class="seg float" role="group" aria-label="Door type" hidden><button type="button" data-door="single">Single</button><button type="button" data-door="double">Double</button><button type="button" data-door="closet">Closet</button></div>
           <p id="editor-hint" class="hint"></p>
-          <div id="drop-overlay" hidden><p>Drop the floor plan picture here</p></div>
+          <div id="drop-overlay" hidden><p>Drop floor plans here to start a new project</p></div>
         </section>
 
         <section id="view-3d" class="view" aria-label="3D room">

@@ -271,12 +271,16 @@ dialog h2 { font-size: 18px; }
   input[type='color'] { width: 48px; height: 40px; }
   .tool { min-width: 44px; justify-content: center; }
   .views { top: 8px; }
-  .views svg { display: none; }
-  .toolbar { top: 66px; left: 8px; }
+  .views { padding: 3px; }
+  .views button { padding: 0; width: 44px; min-height: 38px !important; justify-content: center; }
+  .views button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fold:not([hidden]) { display: grid; }
+  .no-tools .toolbar, .no-floors #floors { display: none; }
+  .toolbar { top: 60px; left: 8px; }
   .toolbar .tool { min-width: 48px; min-height: 44px; }
   .toolbar .tool span { display: none; }
   .toolbar select { width: 48px; font-size: 13px; }
-  .seg.float { top: 124px; }
+  .seg.float { top: 62px; }
   #btn-add { left: 8px; bottom: 8px; }
   .zoom { right: 8px; bottom: 8px; }
   .zoom #btn-in, .zoom #btn-out { display: none; }
@@ -284,7 +288,7 @@ dialog h2 { font-size: 18px; }
   .only-narrow { display: inline-flex; }
   #sel-bar { left: 50%; bottom: 60px; }
   body:has(#sel-bar.for-room:not([hidden])) #progress { bottom: calc(var(--dock) + 92px); }
-  #workspace:has(#panel.open) :is(#btn-add, .zoom, .toolbar, .views, #sel-bar, .hint) { display: none; }
+  #workspace:has(#panel.open) :is(#btn-add, .zoom, .toolbar, .views, .fold, #sel-bar, .hint) { display: none; }
   #toast { bottom: auto; top: 128px; }
   .preview:not(:empty) { grid-template-columns: 1fr; }
 }
@@ -458,6 +462,13 @@ button.angle[aria-expanded='true'] { background: var(--accent); color: #fff; }
 .lens.right { left: auto; right: 6px; }
 .lens[hidden] { display: none; }
 
+/* Shows or hides the tools and the storeys, on a phone only */
+.fold { display: none; place-items: center; position: absolute; top: 8px; left: 8px; z-index: 3; width: 44px; height: 44px; border: 0; border-radius: 10px; background: var(--surface); color: var(--ink-2); box-shadow: var(--lift); cursor: pointer; }
+.fold.right { left: auto; right: 8px; }
+.fold svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.fold[aria-expanded='true'] { background: var(--accent-soft); color: var(--accent); }
+.actions.stacked { display: grid; gap: 8px; }
+
 /* Storeys, the highest on top */
 #floors { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); z-index: 3; display: flex; flex-direction: column; background: var(--surface); box-shadow: var(--lift); padding: 4px; border-radius: 10px; max-width: 132px; }
 #floors[hidden] { display: none; }
@@ -465,7 +476,7 @@ button.angle[aria-expanded='true'] { background: var(--accent); color: #fff; }
 .floor-row { display: flex; gap: 8px; }
 .floor-row input { flex: 1; min-width: 0; }
 @media (max-width: 760px) {
-  #floors { right: 8px; top: 124px; transform: none; max-width: 104px; font-size: 13px; }
+  #floors { right: 8px; top: 60px; transform: none; max-width: 104px; font-size: 13px; }
   #workspace:has(#panel.open) #floors { display: none; }
 }
 

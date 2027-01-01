@@ -17,6 +17,9 @@ export function initHouses(store, app) {
   let wish = ''; // a name to suggest
   let edit = null; // { id, what: 'rename' | 'delete' }
   let busy = false;
+  let changed = false; // work that no saved house holds
+  let top;
+  store.subscribe((_, reason) => { if (['geometry', 'settings', 'planLoaded'].includes(reason) || (reason === 'level' && store.history.at(-1) !== top)) changed = true; top = store.history.at(-1); }); // only looking at another storey changes nothing
 
   const btn = (text, onclick, cls = '') => h('button', { type: 'button', class: `btn ${cls}`, disabled: busy, onclick }, text);
   const guard = (work, wrong) => async () => { if (busy) return; busy = true; render(); try { await work(); } catch (e) { console.warn(wrong, e?.code || e?.message); toast(`${wrong} ${e?.code ? 'Try again in a moment.' : e?.message || ''}`, 5000); } busy = false; render(); };
@@ -29,7 +32,7 @@ export function initHouses(store, app) {
   };
   async function save(name, over) {
     name = name.trim().slice(0, 60);
-    if (!name) { toast('Give the house a name first.'); return; }
+    if (!name) { toast('Give the house a name first.'); return false; }
     const old = over && list.find((q) => q.id === over);
     await during(`Saving ${name}`, async (t) => {
       t.step(`Saving ${name}`, 0.95, 4);
@@ -37,9 +40,11 @@ export function initHouses(store, app) {
       const place = await saveHouse(about, JSON.stringify(JSON.parse(store.exportProjectJSON())), old);
       be({ id: about.id, name });
       store.emit('settings');
+      changed = false;
       toast(place === 'account' ? `${name} is saved. It opens on any device where you use this page.` : `${name} is saved in this browser only.`, 5000);
     });
     await refresh();
+    return true;
   }
 
   /** A house someone sent, or one saved to a file. */
@@ -50,10 +55,23 @@ export function initHouses(store, app) {
       const good = (l) => Array.isArray(l?.walls) && l.walls.length > 0 && l.walls.every((w) => ['x1', 'y1', 'x2', 'y2'].every((k) => Number.isFinite(w?.[k])));
       if (!(Array.isArray(data?.levels) && data.levels.length ? data.levels.every(good) : good(data))) throw new Error('no plan in it');
       const name = String(data.name || f.name.replace(/\.json$/i, '').replace(/[-_]+/g, ' ')).slice(0, 60);
+      if (!(await leave())) return;
       dlg.close();
       app.openRooms({ ...data, settings: { ...data.settings, saved: null } }, name);
+      changed = true;
       toast(`${name} is open. Save it here to keep it.`, 5000);
     } catch (e) { console.warn('Open a file:', e.message); toast('That file is not a house saved from this app.', 5000); }
+  }
+
+  /** Before another home opens: save this one, let it go, or stay. Resolves to false to stay. */
+  async function leave() {
+    if (!changed || !store.floors().some((l) => l.walls.length)) return true;
+    const on = now();
+    const r = await app.choose(on ? `Save your changes to ${on.name}?` : 'Save the home you have open?', 'Another home is about to take its place.', [['', 'Cancel'], ['go', "Don't save"], ['save', on ? 'Save changes' : 'Save it first', 'primary']]);
+    if (r !== 'save') return r === 'go';
+    let name = on?.name;
+    if (!on) { name = (await app.ask('Save this home', [['Name', wish]], 'Save', ''))?.[0]; if (!name?.trim()) return false; }
+    try { await refresh(); return await save(name, on?.id); } catch (e) { console.warn('Saving:', e?.code || e?.message); toast('The house could not be saved, so it stays open. Try again in a moment.', 5000); return false; }
   }
 
   const holder = h('div', { class: 'houses' });
@@ -71,9 +89,11 @@ export function initHouses(store, app) {
         h('div', { class: 'actions' }, ...(mode === 'rename' ? [btn('Save name', finish, 'primary small'), btn('Cancel', () => { edit = null; render(); }, 'small')]
           : mode === 'delete' ? [btn('Delete for good', guard(async () => { await deleteHouse(q); edit = null; if (now()?.id === q.id) be(null); list = list.filter((p) => p !== q); toast(`${q.name} is deleted.`); }, 'It could not be deleted.'), 'danger small'), btn('Keep', () => { edit = null; render(); }, 'small')]
             : [btn('Open', guard(async () => {
+              if (!(await leave())) return;
               const data = JSON.parse(await during(`Opening ${q.name}`, (t) => { t.step(`Opening ${q.name}`, 0.95, 4); return openHouse(q); }));
               dlg.close();
               app.openRooms({ ...data, settings: { ...data.settings, saved: { id: q.id, name: q.name } } });
+              changed = false;
               toast(`${q.name} is open. Undo brings back what you had before.`, 4500);
             }, 'It could not be opened.'), 'primary small'), btn('Rename', () => { edit = { id: q.id, what: 'rename' }; render(); holder.querySelector('input')?.select(); }, 'small'), btn('Delete', () => { edit = { id: q.id, what: 'delete' }; render(); }, 'small')])));
     }), ...[state === 'loading' && h('p', { class: 'note', role: 'status' }, 'Looking for your houses…'),
@@ -86,6 +106,7 @@ export function initHouses(store, app) {
     const fresh = guard(() => save(name.value), 'The house could not be saved.');
     const over = guard(() => save(name.value, current.id), 'The house could not be saved.');
     body.replaceChildren(
+      h('div', { class: 'actions' }, btn('New project', () => { dlg.close(); app.newProject(); })),
       h('section', { class: 'photo-room' }, h('label', { class: 'field' }, h('span', {}, 'Name of the house in view'), name),
         h('div', { class: 'actions' }, current ? btn(`Save changes to ${current.name}`, over, 'primary') : btn('Save this house', fresh, 'primary'), current && btn('Save as a new one', fresh),
           h('label', { class: 'btn' }, 'Open a file', h('input', { type: 'file', accept: '.json,application/json', class: 'sr', onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; openFile(f); } })))),
@@ -93,6 +114,9 @@ export function initHouses(store, app) {
     paintList();
   }
   return {
+    leave,
+    changed: () => changed,
+    settle(v) { changed = v; },
     open() { edit = null; state = 'loading'; render(); dlg.showModal(); refresh(); },
     /** Another home was opened, which may bring a name. */
     fresh(name = '') { wish = name; },

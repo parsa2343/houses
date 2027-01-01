@@ -335,6 +335,9 @@ export function clearSize(poly) {
  * edges: [{wallId,u0,u1,nx,ny,mx,my}] with the normal pointing out of the room; gaps: open stretches of its outline.
  */
 export function detectRooms(walls = []) {
+  // A solid block, such as a column, bounds no room, and no room lies inside the walls around it
+  const blocks = walls.filter((w) => w.solid);
+  if (blocks.length) walls = walls.filter((w) => !w.solid);
   const graph = buildWallGraph([...walls, ...closeGaps(walls)]);
   const { nodes } = graph;
   const rooms = [];
@@ -342,7 +345,7 @@ export function detectRooms(walls = []) {
     const sides = loop.map((l) => ({ from: nodes[l.from], to: nodes[l.to], wall: l.e.wall }));
     const poly = innerOutline(sides);
     const area = Math.abs(polygonArea(poly));
-    if (poly.length < 3 || area < MIN_AREA * 0.6) continue;
+    if (poly.length < 3 || area < MIN_AREA * 0.6 || blocks.some((b) => pointInPolygon((b.x1 + b.x2) / 2, (b.y1 + b.y2) / 2, outer))) continue;
     const xs = poly.map((p) => p.x);
     const ys = poly.map((p) => p.y);
     const bounds = { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };

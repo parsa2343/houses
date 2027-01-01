@@ -218,6 +218,19 @@ const app = {
   /** Ceiling height of the storey in view. */
   height: () => Math.max(0, ...state.walls.map((w) => w.height || 0)) || state.settings.wallHeight,
   house: () => house.open(),
+  tracePlain: (image, url) => plan.tracePlain(image, url),
+  /** A sample is open: nothing of anyone's work is in it yet. */
+  settled: () => houses.settle(false),
+  /** One storey of a new home in place of a storey of this one, which the person picks by name. */
+  async asStorey(level, name) {
+    const floors = store.floors();
+    const k = await choose('Replace which storey?', `Everything on the storey you pick is replaced by ${name}. Undo brings it back.`, [...floors.map((l, i) => [String(i), `Replace ${l.name}`, 'danger']).reverse(), ['', 'Cancel']], true);
+    if (k === '') return false;
+    store.replaceLevel(+k, level);
+    if (state.mode === '3d') sync(); else editor.fitToContent();
+    toast(`${floors[+k].name} is replaced.`, 5000);
+    return true;
+  },
   addFloor(where) {
     const floors = store.floors();
     const here = floors[state.level];
@@ -236,8 +249,18 @@ const app = {
     if (old) old.height = rise;
     toast(item || old ? `${name} added, with stairs ${where === 'above' ? 'up from' : 'up to'} the ${was.toLowerCase()}. Draw its rooms in the Floor plan view.` : `${name} added. No free place for stairs was found: move furniture aside and add a Staircase from Furniture.`, 7000);
   },
+  /** Asks what becomes of unsaved work before another home takes its place. False: stay. */
+  leave: () => houses.leave(),
+  async newProject() {
+    const how = await choose('New project', 'How do you want to start? The home you have open stays until the new one is ready.', [
+      ['plans', 'From a link, floor plans and photos', 'primary'], ['rooms', 'Room by room'], ['empty', 'One empty room'], ['', 'Cancel']], true);
+    if (how === 'plans') house.open();
+    else if (how === 'rooms') app.buildUp();
+    else if (how === 'empty') app.newRoom();
+  },
   /** An empty home, to be built up from its first room. */
-  buildUp() {
+  async buildUp() {
+    if (!(await app.leave())) return;
     if (view() !== 'plan') setView('plan');
     app.loadPlan({ walls: [], doors: [], windows: [], furniture: [], roomMeta: [], settings: { attic: null, saved: null } });
     houses.fresh('');
@@ -291,7 +314,7 @@ const app = {
     houses.fresh(name);
     plan.render();
     if (view() !== 'room') setView('room');
-    if (hasOutside(state)) viewer.setOutside(true); // a house is first seen from the street
+    if (hasOutside(state) && !data.inside) viewer.setOutside(true); // a house is first seen from the street
   },
   async newRoom() {
     const u = state.settings.units;
@@ -299,6 +322,7 @@ const app = {
     if (!r) return;
     const [w, d] = r.map((v) => parseLength(v, defaultFactor(u)));
     if (!(w > 0.8 && w < 40 && d > 0.8 && d < 40)) { toast('Those sizes could not be used. Try ' + `${fmt(4.2, u)} and ${fmt(3.6, u)}.`); return; }
+    if (!(await app.leave())) return;
     const t = 0.15;
     const [x, y] = [(w + t) / 2, (d + t) / 2];
     const H = state.settings.wallHeight;
@@ -399,6 +423,19 @@ const houses = initHouses(store, app);
 
 // ------------------------------------------------------------------ dialogs
 
+/** A question with a button for each answer: [value, label, class]. Resolves to the value, '' when dismissed. */
+function choose(title, note, answers, stacked = false) {
+  const dlg = $('ask-dialog');
+  return new Promise((res) => {
+    $('ask-form').replaceChildren(h('h2', { id: 'ask-title' }, title), note ? h('p', { class: 'note' }, note) : '',
+      h('div', { class: `actions ${stacked ? 'stacked' : 'end'}` }, answers.map(([v, label, cls = '']) => h('button', { type: 'button', class: `btn ${cls}`, onclick: () => dlg.close(v) }, label))));
+    dlg.returnValue = '';
+    dlg.addEventListener('close', () => res(dlg.returnValue || ''), { once: true });
+    dlg.showModal();
+  });
+}
+app.choose = choose;
+app.ask = ask;
 /** Small in-page form; resolves to the typed strings, or null when dismissed. */
 function ask(title, fields, action, note) {
   const dlg = $('ask-dialog');
@@ -450,7 +487,7 @@ const drop = $('drop-overlay');
 $('stage').addEventListener('dragenter', (e) => { e.preventDefault(); drags++; drop.hidden = false; });
 $('stage').addEventListener('dragover', (e) => e.preventDefault());
 $('stage').addEventListener('dragleave', () => { if (--drags <= 0) { drags = 0; drop.hidden = true; } });
-$('stage').addEventListener('drop', (e) => { e.preventDefault(); drags = 0; drop.hidden = true; const f = e.dataTransfer.files[0]; if (f) plan.loadPlan(f).catch((err) => toast(err.message)); });
+$('stage').addEventListener('drop', (e) => { e.preventDefault(); drags = 0; drop.hidden = true; const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith('image/')); if (files.length) house.open(files, true); });
 
 // ------------------------------------------------------------------ room view controls
 
@@ -464,11 +501,18 @@ function goOutside() {
   }
   viewer.setOutside(true);
 }
+// On a phone the tools and the storeys fold away behind two small buttons
+for (const side of ['tools', 'floors']) {
+  const b = $(`fold-${side}`);
+  const set = (off) => { $('workspace').classList.toggle(`no-${side}`, off); b.setAttribute('aria-expanded', String(!off)); };
+  set(Boolean(await readPref(`hide-${side}`)));
+  b.addEventListener('click', () => { const off = !$('workspace').classList.contains(`no-${side}`); set(off); writePref(`hide-${side}`, off); });
+}
 function renderFloors() {
   const { levels, level } = state;
   const garden = hasOutside(state);
   const out = garden && state.mode === '3d' && viewer.showOutside;
-  $('floors').hidden = levels.length < 2 && !garden;
+  $('floors').hidden = $('fold-floors').hidden = levels.length < 2 && !garden;
   if ($('floors').hidden) return;
   const inside = levels.length ? levels : [{ name: 'Inside' }];
   $('floors').replaceChildren(...[garden && h('button', { type: 'button', 'aria-pressed': String(out), onclick: goOutside }, 'Outside'),
@@ -663,6 +707,7 @@ menu.addEventListener('click', async (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (!act) return;
   if (act === 'open') { $('input-project').click(); return; }
+  if (act === 'new') { app.newProject(); return; }
   if (act === 'houses') { houses.open(); return; }
   try { toast(`Saved ${await ACTS[act]()}`); } catch (err) { console.error(err); toast(`That could not be saved. ${err.message || ''}`); }
 });
@@ -673,6 +718,7 @@ $('input-project').addEventListener('change', async (e) => {
   try {
     const data = JSON.parse(await readFile(f, 'Text'));
     if (!Array.isArray(data.walls)) throw new Error('no walls');
+    if (!(await app.leave())) return;
     app.loadPlan(data);
     houses.fresh(f.name.replace(/\.json$/i, ''));
     toast(`Opened ${f.name}`);
@@ -686,7 +732,7 @@ function autosave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const { image, ...bp } = state.blueprint;
-    writeAutosave({ project: store.exportProjectJSON(), roomPhotos: state.roomPhotos, blueprint: image ? bp : null });
+    writeAutosave({ project: store.exportProjectJSON(), changed: houses.changed(), roomPhotos: state.roomPhotos, blueprint: image ? bp : null });
   }, 700);
 }
 
@@ -703,6 +749,7 @@ async function boot() {
     state.focusRoom = roomAt(roomsOf(state), ...first.focusAt)?.id || null;
   }
   store.history = [];
+  houses.settle(saved ? saved.changed !== false : false);
   setTool('select');
   setDoor('single');
   setTab('library');

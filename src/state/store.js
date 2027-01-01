@@ -151,6 +151,19 @@ export class Store {
     this.showLevel(at, floors);
   }
 
+  /** Puts another storey in the place of one, over the same middle. */
+  replaceLevel(at, data) {
+    this.pushHistory();
+    const floors = this.floors();
+    const old = floors[at];
+    const mid = (walls, a) => { const v = walls.flatMap((w) => [w[`${a}1`], w[`${a}2`]]); return v.length ? (Math.min(...v) + Math.max(...v)) / 2 : 0; };
+    const [dx, dy] = old.walls.length ? ['x', 'y'].map((a) => mid(old.walls, a) - mid(data.walls, a)) : [0, 0];
+    const move = (q) => ({ ...q, x: q.x + dx, y: q.y + dy });
+    floors[at] = { id: genId('level'), name: old.name, ...this.readLevel({ ...data, walls: data.walls.map((w) => ({ ...w, x1: w.x1 + dx, x2: w.x2 + dx, y1: w.y1 + dy, y2: w.y2 + dy })), furniture: (data.furniture || []).map(move), roomMeta: (data.roomMeta || []).map(move), spawn: data.spawn ? move(data.spawn) : null }) };
+    this.showLevel(at, floors);
+    this.pictures.delete(old.id);
+  }
+
   removeLevel() {
     const floors = this.floors();
     if (floors.length < 2) return;
@@ -455,7 +468,7 @@ export class Store {
     const walls = (data.walls || []).map((w) => ({
       id: w.id || genId('w'), x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2,
       thickness: w.thickness ?? settings.wallThickness, height: w.height ?? settings.wallHeight,
-      photoUrl: w.photoUrl || null, color: w.color || null,
+      photoUrl: w.photoUrl || null, color: w.color || null, ...(w.solid ? { solid: true } : {}),
       paint: Array.isArray(w.paint) ? w.paint.filter((p) => p && typeof p.color === 'string').map((p) => ({ ...p })) : [],
     }));
     const known = new Set(walls.map((w) => w.id));
@@ -475,14 +488,14 @@ export class Store {
     };
   }
 
-  loadPlanData(data, { keepBlueprint = false } = {}) {
+  loadPlanData(data, { keepBlueprint = false, whole = !keepBlueprint } = {}) {
     this.pushHistory();
     loadAssets(data.assets);
     if (data.levels?.length) {
       const level = Math.max(0, Math.min(data.levels.length - 1, data.level || 0));
       this.state.levels = data.levels.map((l, i) => ({ id: l.id || genId('level'), name: String(l.name || `Floor ${i + 1}`).slice(0, 40), ...this.readLevel(i === level && data.walls ? data : l) }));
       this.state.level = level;
-    } else if (!keepBlueprint) { this.state.levels = []; this.state.level = 0; } // a plan picture fills only the storey in view
+    } else if (whole) { this.state.levels = []; this.state.level = 0; } // a plan picture fills only the storey in view
     if (!keepBlueprint) this.pictures.clear();
     Object.assign(this.state, data.levels?.length ? pickLevel(this.state.levels[this.state.level]) : this.readLevel(data));
     this.state.focusRoom = data.focusRoom ?? null;

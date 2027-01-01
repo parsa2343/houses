@@ -24,6 +24,7 @@ import { Store } from '../src/state/store.js';
 import { addRoom, removeRoom } from '../src/geometry/addRoom.js';
 import { clearWays } from '../src/geometry/walkways.js';
 import { applyChanges, describe, readCameras } from '../src/cv/matchPhotos.js';
+import { readTrace, scaleOf, snapTrace, stackTraced, toStoreys } from '../src/cv/planTrace.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 
 const near = (a, b, tol = 1e-4, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} expected ${b}, got ${a}`);
@@ -551,4 +552,37 @@ test('photos correct the size of a guessed room, never of a measured one', () =>
   near(room('Hall').width, 2.3, 0.011);
   near(room('Kitchen').width, 2.89, 0.011);
   near(room('Living room').width, 3.68, 0.011);
+});
+
+test('a traced floor plan gets its edges from the picture, keeps its doors and columns, and comes out at its printed size', () => {
+  // 1 unit is 1 pixel is 1 cm: two rooms side by side with a 12 cm wall between them, a column in a corner, glass on the right
+  const [w, h] = [1000, 700];
+  const lum = new Uint8Array(w * h).fill(250);
+  const fill = (x0, y0, x1, y1, v) => { for (let y = y0; y < y1; y++) lum.fill(v, y * w + x0, y * w + x1); };
+  fill(80, 80, 920, 620, 10);
+  fill(100, 100, 500, 600, 250);
+  fill(512, 100, 900, 600, 250);
+  fill(100, 100, 160, 180, 10); // the column
+  fill(500, 300, 512, 382, 250); // the doorway
+  const raw = { storeys: [{ name: 'Flat', rooms: [{ name: 'Bedroom', rects: [[165, 104, 494, 183], [96, 176, 503, 596]] }, { name: 'Living room', rects: [[507, 95, 905, 606]] }], solids: [[94, 96, 163, 176]],
+    doors: [{ between: ['Bedroom', 'Living room'], a: [506, 304], b: [505, 379], hinge: 'b', to: [450, 340], style: 'single' }, { between: ['Living room', 'outside'], a: [600, 610], b: [690, 610], hinge: 'a', to: [640, 560] }],
+    windows: [{ room: 'Living room', a: [910, 200], b: [910, 500], full: true }], furniture: [{ model: 'bed', box: [250, 397, 402, 600], rot: 180 }, { model: 'no-such-piece', box: [0, 0, 50, 50] }] }], known: [{ a: [100, 300], b: [500, 300], cm: 400, from: 'printed' }] };
+  const trace = snapTrace(readTrace(raw), { lum, w, h });
+  const [bed, living] = trace.storeys[0].rooms;
+  assert.deepEqual(living.rects[0], { x0: 512, y0: 100, x1: 900, y1: 600 });
+  assert.ok(Math.abs(bed.rects[1].x0 - 100) <= 1 && Math.abs(bed.rects[1].x1 - 500) <= 1);
+  assert.deepEqual(scaleOf(trace), { cm: 1, why: 'printed' });
+  const storeys = stackTraced(toStoreys(trace, 1));
+  const house = houseFrom({ storeys, sizes: 'plan' });
+  const level = house.levels[0];
+  const rooms = detectRooms(level.walls);
+  assert.equal(rooms.length, 2, 'the column is no room and no wall of one');
+  const size = (name) => { const m = level.roomMeta.find((q) => q.name === name); const r = rooms.find((q) => pointInPolygon(m.x, m.y, q.poly)); return [r.width, r.depth]; };
+  for (const [got, want] of [[size('Bedroom'), [4, 5]], [size('Living room'), [3.88, 5]]]) got.forEach((v, i) => assert.ok(Math.abs(v - want[i]) < 0.011, `${v} is ${want[i]} on the plan`));
+  const between = level.doors.find((d) => Math.abs(d.width - 0.82) < 0.06 && level.walls.find((q) => q.id === d.wallId && Math.abs(q.x1 - q.x2) < 0.01));
+  assert.deepEqual([between.hingeSide, between.swingDir], ['end', 1], 'it hangs and opens as it is drawn');
+  assert.equal(level.walls.filter((q) => q.solid).length, 1);
+  assert.equal(level.windows.length, 1);
+  const spot = house.spot(storeys[0].furniture[0], 0);
+  assert.ok(spot && storeys[0].furniture.length === 1);
 });

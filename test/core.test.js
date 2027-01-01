@@ -21,6 +21,9 @@ import { furnish, houseFrom, readLink } from '../src/cv/houseFromListing.js';
 import { readSize, readTable } from '../src/cv/roomSizes.js';
 import { endsOf, heightAt, isStairs } from '../src/furniture/stairs.js';
 import { Store } from '../src/state/store.js';
+import { addRoom, removeRoom } from '../src/geometry/addRoom.js';
+import { clearWays } from '../src/geometry/walkways.js';
+import { applyChanges, describe, readCameras } from '../src/cv/matchPhotos.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 
 const near = (a, b, tol = 1e-4, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} expected ${b}, got ${a}`);
@@ -477,4 +480,63 @@ test('a room takes the size typed in: one wall moves, the room behind it gives w
   }
   const far = store.resizeRoom(at('A'), 'x', 30, 'right');
   assert.ok(far.why === 'wall' && at('B').width > 0.4, 'the room behind it is never lost');
+});
+
+/** A home of three rooms, built up one after the other. */
+function builtUp() {
+  let n = 0;
+  const newId = (p) => p + n++;
+  const level = { walls: [], doors: [], windows: [], furniture: [], roomMeta: [] };
+  const room = (name) => { const m = level.roomMeta.find((q) => q.name === name); return detectRooms(level.walls).find((r) => pointInPolygon(m.x, m.y, r.poly)); };
+  const add = (name, width, depth, next, more = {}) => addRoom(level, { name, width, depth, next: next && room(next).id, newId, ...more });
+  add('Living room', 3.68, 4.71);
+  add('Kitchen', 2.89, 4.17, 'Living room', { side: 'top', join: 'open' });
+  add('Hall', 1.93, 2.84, 'Living room', { side: 'left', line: 'end' });
+  return { level, room, add, newId };
+}
+
+test('a home built room by room keeps every size that was given', () => {
+  const { level, room, add, newId } = builtUp();
+  const sizes = { 'Living room': [3.68, 4.71], Kitchen: [2.89, 4.17], Hall: [1.93, 2.84] };
+  const check = (names) => { for (const k of names) { near(room(k).width, sizes[k][0], 0.002, k); near(room(k).depth, sizes[k][1], 0.002, k); } };
+  check(Object.keys(sizes));
+  assert.equal(level.doors.length, 3);
+  const before = JSON.stringify(level);
+  assert.ok(add('Study', 9, 9, 'Living room', { side: 'top', line: 'start' }).error);
+  assert.equal(JSON.stringify(level), before, 'a room that does not fit changes nothing');
+  assert.ok(removeRoom(level, room('Kitchen').id, newId));
+  check(['Living room', 'Hall']);
+  assert.equal(detectRooms(level.walls).length, 2);
+  assert.ok([...level.doors, ...level.windows].every((d) => level.walls.some((w) => w.id === d.wallId)));
+});
+
+test('furniture is moved out of the way between doors', () => {
+  const { level, room } = builtUp();
+  const r = room('Hall');
+  const cabinet = { ...newItem('dresser'), id: 'c', x: r.bounds.maxX - 0.5, y: r.center.y, width: 0.9, depth: 0.9, rotation: 0 }; // right before the only door
+  const sofa = { ...newItem('sofa'), id: 's', width: 1.5, x: room('Living room').center.x, y: room('Living room').bounds.minY + 1.6, rotation: 0 };
+  level.furniture = [cabinet, sofa];
+  const was = { x: sofa.x, y: sofa.y };
+  const { moved, out } = clearWays(level);
+  assert.equal(moved.length, 1);
+  assert.equal(out.length, 0);
+  assert.ok(pointInPolygon(cabinet.x, cabinet.y, r.outer));
+  assert.deepEqual({ x: sofa.x, y: sofa.y }, was, 'what is not in the way stays');
+  assert.equal(clearWays(level).moved.length, 0);
+});
+
+test('changes from photos are checked before they are made', () => {
+  const { level, newId } = builtUp();
+  level.furniture = [{ ...newItem('sofa'), id: 'sofa1', x: 0, y: 1, rotation: 0 }];
+  const d = describe(level);
+  const doors = level.doors.length;
+  const walls = JSON.stringify(level.walls.map((w) => [w.x1, w.y1, w.x2, w.y2]));
+  const r = applyChanges(level, d, { alike: 4, left: ['light'], changes: [null, { do: 'remove', id: 'd1' }, { do: 'change', id: 'f1', color: '#112233' }, { do: 'add', model: 'armchair', x: 9000, y: 0 }, { do: 'add', model: 'armchair', x: 100, y: -100, rot: 0 }, { do: 'move', id: 'f77', x: 0, y: 0 }, { do: 'floor', room: 'Kitchen', style: 'walnut' }] }, { height: 2.44, newId });
+  assert.deepEqual(r.left, ['light']);
+  assert.equal(level.furniture.length, 2, 'nothing is put outside');
+  assert.ok(level.doors.length >= doors - 1);
+  assert.equal(level.roomMeta.find((m) => m.name === 'Kitchen').floorStyle, 'walnut');
+  assert.equal(JSON.stringify(level.walls.map((w) => [w.x1, w.y1, w.x2, w.y2])), walls, 'sizes stay');
+  const [cam] = readCameras({ cameras: [{ photo: 1, room: 'Kitchen', x: 0, y: 900, toX: 0, toY: -300 }, { photo: 9 }] }, level, 4);
+  assert.ok(detectRooms(level.walls).some((q) => pointInPolygon(cam.x, cam.y, q.poly)), 'a camera is brought inside');
 });

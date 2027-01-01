@@ -6,12 +6,17 @@ import { claudeSample } from '../platform.js';
 import { fmt } from '../utils/units.js';
 import { field, h, loadImage, readFile, toast } from './dom.js';
 import { PLAN_KEY, planPicture } from './planPicture.js';
+import { readCameras } from '../cv/matchPhotos.js';
+import { clearWays } from '../geometry/walkways.js';
+import { stairsOf } from '../geometry/storeys.js';
+import { genId } from '../state/store.js';
+import { matchLevel, stopsAll } from './matchRooms.js';
 import { track } from './progress.js';
 
 const MOST = 100;
 const AT_ONCE = 24; // more are read in sets of this many, so that each stays large enough to see
 const TINY = 200; // icons and buttons saved along with a page
-const WHY = {
+export const WHY = {
   usage_limit: 'Your Claude usage limit is reached. Try again when it resets.', rate_limited: 'Claude is busy or your limit is reached. Try again in a while.',
   image_rejected: 'One of the pictures could not be used. Remove it and try again.', not_authorized: 'This page may not ask Claude. Allow it when the page asks, then try again.',
   not_granted: 'This page was not allowed to use Claude.', invalid_json: 'The answer was cut off. Try again, or with fewer pictures.', session_expired: 'Sign in to Claude again, then try again.',
@@ -88,9 +93,11 @@ export function initHouse(store, app) {
         house.report.left.length > 0 && h('p', { class: 'note' }, `In the room table but not placed: ${house.report.left.join(', ')}.`),
         house.report.guessed.length && h('p', { class: 'note' }, `Not shown anywhere, so estimated: ${house.report.guessed.join('; ')}.`),
         house.missed?.length > 0 && h('p', { class: 'note' }, `Seen but without a free place: ${house.missed.slice(0, 12).join(', ')}.`),
+        house.match && h('p', { class: 'note' }, house.match.stopped ? 'Your Claude usage limit stopped the comparison with your photos. Compare again later.' : `Compared with your photos: ${house.match.done} ${house.match.done === 1 ? 'difference' : 'differences'} put right.${house.match.left.length ? ` Still different: ${house.match.left.slice(0, 10).join('; ')}.` : ''}`),
         house.report.sources.length && h('p', { class: 'note' }, 'Found on ', ...house.report.sources.flatMap((s, i) => [i ? ', ' : '', h('a', { href: s, target: '_blank', rel: 'noopener noreferrer' }, new URL(s).hostname.replace(/^www\./, ''))])),
         h('div', { class: 'actions' },
           h('button', { type: 'button', class: 'btn primary', onclick: () => { ready = null; note = ''; dlg.close(); app.openRooms({ levels: house.levels, level: house.level, settings: house.settings }, house.report.name); toast('Switch storeys on the right, or take the stairs in Walk. Save keeps it under a name in My houses.', 7000); } }, 'Open in 3D'),
+          house.match && h('button', { type: 'button', class: 'btn', onclick: () => again() }, 'Compare once more'),
           h('button', { type: 'button', class: 'btn', onclick: () => { ready = null; note = ''; render(); } }, 'Change what I gave')),
       ].filter(Boolean));
       return;
@@ -134,6 +141,49 @@ export function initHouse(store, app) {
       out.push(new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88)));
     }
     return Promise.all(out);
+  }
+
+  /** Every storey against the photos of it: the same views side by side, and what differs put right. */
+  async function compare(house, sample, most, signal) {
+    const todo = house.levels.map((l, i) => i).filter((i) => house.levels[i].cameras?.length);
+    const sum = { done: 0, left: [], alike: [] };
+    let through = 0;
+    const stage = () => bar.step(`Comparing the rooms with your photos: ${through} of ${todo.length} storeys done`, 0.86 + (0.11 * (through + 1)) / todo.length, 50);
+    if (!todo.length) return;
+    stage();
+    const photos = given.pictures.map((p, k) => ({ n: k + 1, img: p.img }));
+    await Promise.all(todo.map(async (i) => {
+      const l = house.levels[i];
+      try {
+        const r = await matchLevel(sample, { levels: house.levels, i, settings: { ...store.state.settings, ...house.settings }, photos, cameras: l.cameras, signal, most });
+        sum.done += r.done;
+        if (r.alike !== null) sum.alike.push(r.alike);
+        sum.left.push(...r.left.map((t) => `${l.name}: ${t}`));
+      } catch (e) { if (signal.aborted) return; if (stopsAll(e)) sum.stopped = true; console.warn('Comparing:', e?.code || '', e?.message); }
+      through++;
+      if (through < todo.length) stage();
+    }));
+    house.match = sum;
+  }
+
+  async function again() {
+    const { house } = ready;
+    const run = new AbortController();
+    busy = run;
+    bar = track('Comparing with your photos');
+    note = 'Every room is compared with its photos once more.';
+    render();
+    try {
+      const sample = await claudeSample();
+      const limits = await sample.limits().catch(() => ({}));
+      await compare(house, sample, limits?.images?.maxCount || 6, run.signal);
+      if (run.signal.aborted) return;
+      note = house.match?.done ? `${house.match.done} more ${house.match.done === 1 ? 'difference' : 'differences'} put right.` : 'No more differences were found that could be put right.';
+    } catch (e) { if (run.signal.aborted) return; note = WHY[e?.code] || 'The rooms could not be compared. Try again.'; }
+    busy = null;
+    bar.done();
+    render();
+    if (!dlg.open) dlg.showModal();
   }
 
   async function build(guess = false) {
@@ -205,13 +255,18 @@ export function initHouse(store, app) {
       let house = houseFrom(raw, known);
       if (pictures) {
         // A second look: the plan as it came out, next to the pictures it was made from
-        bar.step('Checking the plan against your pictures', given.furnish ? 0.76 : 0.96, 70);
-        try {
+        for (let round = 0; round < 2; round++) try {
+          bar.step(round ? 'Checking the corrected plan once more' : 'Checking the plan against your pictures', given.furnish ? 0.68 + round * 0.06 : 0.9 + round * 0.06, 70);
           const room = most > 1 ? await sheets(most - 1, chosen) : [];
           let better = room.length && await sample.json(`${checkPrompt(raw, pictures, views, house.report.off)}\n${PLAN_KEY}`, { images: [await planPicture(house), ...room], modelTier: 'complex', signal: run.signal, onText: seen(9000) });
           better = better?.storeys || better?.mistakes ? better : better?.data ?? better;
-          if (Array.isArray(better?.storeys) && better.storeys.length >= raw.storeys.length) house = houseFrom({ ...raw, ...better, views: raw.views }, known);
-        } catch (e) { if (run.signal.aborted) return; console.warn('Checking:', e?.code || '', e?.message); }
+          if (!Array.isArray(better?.storeys) || better.storeys.length < raw.storeys.length) break; // nothing wrong is left
+          const was = house.report.off.length;
+          const next = houseFrom({ ...raw, ...better, views: raw.views }, known);
+          if (next.report.off.length > was) break; // never at the cost of a listed size
+          raw = { ...raw, ...better, views: raw.views };
+          house = next;
+        } catch (e) { if (run.signal.aborted) return; console.warn('Checking:', e?.code || '', e?.message); break; }
         if (run.signal.aborted) return;
       }
       house.seen = pictures;
@@ -220,13 +275,16 @@ export function initHouse(store, app) {
       if (given.furnish) {
         const all = house.levels.length;
         let through = 0;
-        const stage = () => bar.step(all === 1 ? 'Furnishing the rooms' : `Furnishing: ${through} of ${all} storeys done`, 0.76 + (0.21 * (through + 1)) / all, 45);
+        const stage = () => bar.step(all === 1 ? 'Furnishing the rooms' : `Furnishing: ${through} of ${all} storeys done`, 0.74 + ((pictures ? 0.12 : 0.23) * (through + 1)) / all, 45);
         stage();
         await Promise.all(house.levels.map(async (l, i) => {
-          try { if (!furnish(house, i, await sample.json(furnishPrompt(house, i, pictures), ask))) bare++; } catch (e) { if (!run.signal.aborted) { bare++; console.warn('Furnishing:', e?.code || '', e?.message); } }
+          try { const q = await sample.json(furnishPrompt(house, i, pictures), ask); if (!furnish(house, i, q)) bare++; l.cameras = readCameras(q?.cameras ? q : q?.data ?? q, l, total); } catch (e) { if (!run.signal.aborted) { bare++; console.warn('Furnishing:', e?.code || '', e?.message); } }
           through++;
           if (busy === run && through < all) stage();
         }));
+        if (run.signal.aborted) return;
+        house.levels.forEach((l, i) => { for (const k of ['furniture', 'doors', 'windows']) for (const q of l[k]) q.id ||= genId(k[0]); const w = clearWays(l, stairsOf(house.levels[i - 1])); house.missed = [...(house.missed || []), ...w.out]; });
+        if (pictures) await compare(house, sample, most, run.signal);
         if (run.signal.aborted) return;
       }
       const n = house.work.reduce((s, w) => s + w.rooms.length, 0);

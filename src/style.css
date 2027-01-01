@@ -211,6 +211,8 @@ input[type='color'] { width: 40px; height: 32px; padding: 2px; border: 1px solid
 .gaps dt, .facts dt { font-size: 13px; color: var(--ink-2); }
 .gaps dd, .facts dd { font-weight: 600; }
 .gaps dd { font-size: 13px; }
+.builder > summary { font-weight: 600; cursor: pointer; padding: 2px 0; }
+.builder-body { display: grid; gap: 10px; padding-top: 10px; }
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 16px 14px; }
 .slot { display: grid; gap: 7px; padding-bottom: 6px; }
 .slot-top { display: grid; grid-template-columns: 1fr 128px; align-items: center; }

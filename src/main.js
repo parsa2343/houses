@@ -17,7 +17,10 @@ import { degrees, initTurnHandle, turnControls } from './ui/rotate.js';
 import { initSheet } from './ui/sheet.js';
 import { initDragIn } from './ui/dragIn.js';
 import { initCustom } from './ui/custom.js';
-import { initHouse } from './ui/house.js';
+import { WHY, initHouse } from './ui/house.js';
+import { matchRoom } from './ui/matchRooms.js';
+import { cornerOf } from './ui/builder.js';
+import { addRoom, removeRoom } from './geometry/addRoom.js';
 import { SLAB } from './furniture/stairs.js';
 import { outerShell, placeStairs, stairsOf, takenBy } from './geometry/storeys.js';
 import { initWalkControls } from './ui/walkControls.js';
@@ -106,6 +109,25 @@ function setView(v) {
 for (const b of document.querySelectorAll('.views [data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
 
 // ------------------------------------------------------------------ actions shared by the panels
+
+const NAMES = ['Ground floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor'];
+const nameAbove = (name, n) => (/base|sous/i.test(name) ? 'Ground floor' : NAMES.includes(name) && NAMES[NAMES.indexOf(name) + 1]) || `Floor ${n + 1}`;
+
+/** Puts stairs between the storey in view and its neighbours wherever both now have room for them. Returns which, in words. */
+function joinStoreys() {
+  const floors = store.floors();
+  const said = [];
+  for (const i of [state.level - 1, state.level]) {
+    const [low, high] = [floors[i], floors[i + 1]];
+    if (!low || !high || stairsOf(low).length || !low.walls.length || !high.walls.length) continue;
+    const item = placeStairs(low, high, app.height() + SLAB, null, stairsOf(floors[i - 1]).flatMap((f) => takenBy(f, 'top')));
+    if (!item) continue;
+    item.id = genId('furn');
+    if (i === state.level) state.furniture = [...state.furniture, item]; else state.levels[i].furniture = [...state.levels[i].furniture, item];
+    said.push(`${low.name.toLowerCase()} and the ${high.name.toLowerCase()}`);
+  }
+  return said.join(', and the ');
+}
 
 const app = {
   sync,
@@ -201,8 +223,7 @@ const app = {
     const here = floors[state.level];
     if (!here.walls.length) { toast('Draw the walls of this storey first.'); return; }
     const walls = outerShell(here, genId);
-    const NAMES = ['Ground floor', 'Second floor', 'Third floor', 'Fourth floor', 'Fifth floor'];
-    const name = where === 'below' ? 'Basement' : NAMES[NAMES.indexOf(here.name) + 1] || (/base/i.test(here.name) ? 'Ground floor' : `Floor ${floors.length + 1}`);
+    const name = where === 'below' ? 'Basement' : nameAbove(here.name, floors.length);
     const fresh = { name, walls, doors: [], windows: [], furniture: [], roomMeta: [], spawn: { ...here.spawn } };
     const [low, high] = where === 'above' ? [here, fresh] : [fresh, here];
     const below = where === 'above' && floors[state.level - 1];
@@ -215,6 +236,52 @@ const app = {
     if (old) old.height = rise;
     toast(item || old ? `${name} added, with stairs ${where === 'above' ? 'up from' : 'up to'} the ${was.toLowerCase()}. Draw its rooms in the Floor plan view.` : `${name} added. No free place for stairs was found: move furniture aside and add a Staircase from Furniture.`, 7000);
   },
+  /** An empty home, to be built up from its first room. */
+  buildUp() {
+    if (view() !== 'plan') setView('plan');
+    app.loadPlan({ walls: [], doors: [], windows: [], furniture: [], roomMeta: [], settings: { attic: null, saved: null } });
+    houses.fresh('');
+    openPanel('room');
+    toast('Add the first room with its size. Every next one joins a room that is there. Undo brings back what you had.', 6000);
+  },
+  /** Adds a room to this storey or a new one. Returns a point in it, or null. */
+  addRoom({ storey, over, ...room }) {
+    const height = app.height();
+    const floors = store.floors();
+    const here = floors[state.level];
+    const fail = (r) => { if (r.error) toast(r.error, 5000); return Boolean(r.error); };
+    let made;
+    if (storey === 'above' || storey === 'below') {
+      const name = storey === 'below' ? 'Basement' : nameAbove(here.name, floors.length);
+      const fresh = { name, walls: [], doors: [], windows: [], furniture: [], roomMeta: [] };
+      made = addRoom(fresh, { ...room, next: null, at: cornerOf(here, over), height, newId: genId });
+      if (fail(made)) return null;
+      fresh.doors = []; // stairs lead there
+      store.addLevel(storey, fresh);
+    } else {
+      store.pushHistory();
+      made = addRoom(state, { ...room, height, newId: genId });
+      if (fail(made)) { store.history.pop(); return null; }
+    }
+    const stairs = joinStoreys();
+    const now = roomAt(roomsOf(state), made.x, made.y);
+    state.selected = null;
+    state.focusRoom = null;
+    store.emit('geometry');
+    if (now) { state.selected = { type: 'floor', id: now.id }; if (state.mode === '2d') editor.fitToContent(); }
+    store.emit('selection');
+    toast(`${room.name} added.${stairs ? ` Stairs now join the ${stairs}.` : ''}`);
+    return made;
+  },
+  removeRoom(id) {
+    store.pushHistory();
+    const level = { walls: state.walls, doors: state.doors, windows: state.windows, furniture: state.furniture, roomMeta: state.roomMeta };
+    if (!removeRoom(level, id, genId)) { store.history.pop(); return; }
+    Object.assign(state, level, { selected: null, focusRoom: null });
+    store.emit('geometry');
+    toast('Room removed. Undo brings it back.');
+  },
+  matchRoom: (place, photos) => matchRoom(store, place, photos, { track, toast, why: WHY }),
   removeFloor() { const n = state.levels[state.level]?.name; store.removeLevel(); toast(`${n} removed. Undo brings it back.`); },
   roomPhotos: () => roomPhotos.open(),
   openRooms(data, name) {

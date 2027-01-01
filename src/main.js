@@ -26,6 +26,7 @@ import { outerShell, placeStairs, stairsOf, takenBy } from './geometry/storeys.j
 import { initWalkControls } from './ui/walkControls.js';
 import { loadAutosave, readPref, saveFile, writeAutosave, writePref } from './platform.js';
 import { quality } from './utils/quality.js';
+import { initPasteSizes } from './ui/pasteSizes.js';
 import { initHouses } from './ui/houses.js';
 import { during, track } from './ui/progress.js';
 import { groundOf, hasOutside } from './scene/outside.js';
@@ -309,6 +310,7 @@ const app = {
   matchRoom: (place, photos) => matchRoom(store, place, photos, { track, toast, why: WHY }),
   removeFloor() { const n = state.levels[state.level]?.name; store.removeLevel(); toast(`${n} removed. Undo brings it back.`); },
   roomPhotos: () => roomPhotos.open(),
+  pasteSizes: () => sizes.open(),
   openRooms(data, name) {
     app.loadPlan(data);
     houses.fresh(name);
@@ -418,6 +420,7 @@ const custom = initCustom(store, { add });
 const inspector = initInspector(store, app);
 const plan = initPlanPanel(store, app);
 const roomPhotos = initRoomPhotos(store, app);
+const sizes = initPasteSizes(store);
 const house = initHouse(store, app);
 const houses = initHouses(store, app);
 

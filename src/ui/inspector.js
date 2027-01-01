@@ -302,7 +302,7 @@ export function initInspector(store, app) {
       return [head(h('h2', {}, 'Rooms')), h('p', { class: 'note pad' }, 'No rooms yet. Add the first one here, draw walls in the Floor plan view, or upload a floor plan picture under Home.')];
     }
     const guessed = rooms.filter((r) => knownOf(r, store.state).guess).length;
-    return [head(h('h2', {}, 'Rooms')), h('p', { class: 'note pad' }, 'Sizes are measured between wall faces.'), guessed > 0 && h('p', { class: 'note pad' }, h('strong', {}, `${guessed} ${guessed === 1 ? 'room is' : 'rooms are'} a guess, because no photo showed ${guessed === 1 ? 'it' : 'them'}. `), 'Tap one and add photos to match it to the real room.'),
+    return [head(h('h2', {}, 'Rooms')), h('p', { class: 'note pad' }, 'Sizes are measured between wall faces.'), h('div', { class: 'actions pad' }, btn('Paste room sizes', () => app.pasteSizes())), guessed > 0 && h('p', { class: 'note pad' }, h('strong', {}, `${guessed} ${guessed === 1 ? 'room is' : 'rooms are'} a guess, because no photo showed ${guessed === 1 ? 'it' : 'them'}. `), 'Tap one and add photos to match it to the real room.'),
       h('ul', { class: 'list pad' }, rooms.map((r) => h('li', {}, h('button', { type: 'button', onclick: () => app.focusRoom(r.id) }, h('span', {}, names.get(r.id), knownOf(r, store.state).guess && h('span', { class: 'tag' }, ' No photo')), h('span', { class: 'num' }, fmtDims([r.width, r.depth], units()))))))];
   }
 

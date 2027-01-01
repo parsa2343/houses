@@ -3,7 +3,7 @@ import { checkPrompt, furnish, furnishPrompt, houseFrom, housePrompt, lookupProm
 import { choosePictures, notesPrompt, readNotes, sameOne } from '../cv/pictureNotes.js';
 import { resizeImageToDataUrl } from '../cv/photoAnalyzer.js';
 import { claudeSample } from '../platform.js';
-import { fmt } from '../utils/units.js';
+import { fmt, fmtDims } from '../utils/units.js';
 import { field, h, loadImage, readFile, toast } from './dom.js';
 import { PLAN_KEY, planPicture } from './planPicture.js';
 import { readCameras } from '../cv/matchPhotos.js';
@@ -13,6 +13,8 @@ import { detectRooms, pointInPolygon, roomAt } from '../geometry/rooms.js';
 import { genId } from '../state/store.js';
 import { matchLevel, stopsAll } from './matchRooms.js';
 import { track } from './progress.js';
+import { readPasted } from '../cv/pasteSizes.js';
+import { SAMPLE } from './pasteSizes.js';
 import { tracePlans } from './tracePlan.js';
 
 const MOST = 100;
@@ -82,6 +84,9 @@ export function initHouse(store, app) {
   }
   dlg.addEventListener('paste', (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length && !busy && !ready) { e.preventDefault(); add(f); } });
 
+  const told = h('p', { class: 'note', role: 'status' });
+  const sizesRead = () => { const { table } = readPasted(given.notes); return table.length ? `${table.length} room ${table.length === 1 ? 'size' : 'sizes'} read: ${table.map((t) => `${t.name} ${fmtDims([t.a, t.b], store.state.settings.units)}`).join(', ')}.` : ''; };
+
   /** The floor plans, or all other pictures, with a button for more. */
   function strip(plan, label) {
     const mine = given.pictures.map((p, i) => [p, i]).filter(([p]) => Boolean(p.plan) === plan);
@@ -104,6 +109,7 @@ export function initHouse(store, app) {
         house.traced && !house.seen && h('p', { class: 'note' }, 'No photos were given, so colours and materials are neutral. Add photos here, or tap a room later and add photos of it.'),
         !house.traced && !house.seen && h('p', { class: 'note' }, h('strong', {}, 'No photos were given, so the layout, colours and furniture are guesses. '), 'Choose Change what I gave and add the listing\'s photos to match the real rooms.'),
         !house.traced && !house.report.rows && h('p', { class: 'note' }, 'For the real sizes, add a screenshot of the listing\'s room table, or paste it, and build again.'),
+        house.traced && house.report.off.length > 0 && h('p', { class: 'note' }, `Kept as the plan draws them: ${house.report.off.map((q) => `${q.name} ${fmtDims(q.size, store.state.settings.units)}, listed ${fmtDims(q.listed, store.state.settings.units)}`).join('; ')}. Listings often measure an open room on into the next one.`),
         house.report.left.length > 0 && h('p', { class: 'note' }, `In the room table but not placed: ${house.report.left.join(', ')}.`),
         house.report.guessed.length && h('p', { class: 'note' }, `Not shown anywhere, so estimated: ${house.report.guessed.join('; ')}.`),
         house.missed?.length > 0 && h('p', { class: 'note' }, `Seen but without a free place: ${house.missed.slice(0, 12).join(', ')}.`),
@@ -125,7 +131,7 @@ export function initHouse(store, app) {
         h('p', { class: 'note' }, 'One picture for each storey, or one with all of them. The walls are traced from it, so photos only add the look.')),
       h('section', { class: 'photo-room' }, h('h3', {}, 'Photos and room table'), strip(false, 'Add photos'),
         h('p', { class: 'note' }, `${given.pictures.length ? `${given.pictures.length} of up to ${MOST} pictures.` : `Up to ${MOST} pictures.`} Include every room, the stairs, the front, and a screenshot of the room table. On a computer, save the listing\'s photo page as Webpage, Complete, and select everything in the folder it made: icons and copies are left out by themselves.${given.pictures.length > AT_ONCE ? ' This many take longer and use more of your Claude limit.' : ''}`)),
-      field('Room sizes or anything else you know', h('textarea', { rows: 4, placeholder: 'Paste the room table here, for example: Main level, Kitchen 12 ft 4 in x 10 ft 6 in', oninput: (e) => { given.notes = e.target.value; } }, given.notes)),
+      field('Room sizes or anything else you know', h('textarea', { rows: 5, placeholder: `Paste the room sizes here, for example:\n${SAMPLE}`, oninput: (e) => { given.notes = e.target.value; told.textContent = sizesRead(); } }, given.notes)), (told.textContent = sizesRead(), told),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: given.furnish, onchange: (e) => { given.furnish = e.target.checked; } }), 'Furnish the rooms'),
       h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', disabled: Boolean(adding), onclick: () => build() }, 'Build the home'), bare && given.pictures.some((p) => p.plan) && h('button', { type: 'button', class: 'btn', onclick: async () => { const p = given.pictures.find((q) => q.plan); if (await app.tracePlain(p.img, p.url)) dlg.close(); } }, 'Trace the walls without Claude'), anyway && h('button', { type: 'button', class: 'btn', onclick: () => build(true) }, 'Build an estimate')),
       h('p', { class: 'note', role: 'status' }, adding || note),
@@ -230,7 +236,8 @@ export function initHouse(store, app) {
     anyway = bare = false;
     bar = track('Designing the home');
     let drawn = given.pictures.flatMap((p, i) => (p.plan ? [i + 1] : []));
-    const alone = drawn.length === given.pictures.length && drawn.length > 0 && !link && given.notes.trim().length < 20; // a plan and nothing else
+    const pasted = readPasted(given.notes); // room sizes as copied from a listing need no Claude to be read
+    const alone = drawn.length === given.pictures.length && drawn.length > 0 && !link && (pasted.plain || given.notes.trim().length < 20); // a plan, maybe with its sizes, and nothing else
     bar.step(link ? 'Looking up the listing' : alone ? 'Tracing your floor plan' : 'Reading what you gave', 0.35, link ? 80 : 40);
     note = 'This can take a few minutes.';
     render();
@@ -278,8 +285,9 @@ export function initHouse(store, app) {
       const notes = given.notes.trim().slice(0, 8000);
       const seen = (size) => (onText) => { const len = onText?.text?.length || 0; if (len) bar.seen(len / size); };
       let known = readLookup({});
-      if (!alone) try { const q = await sample.json(lookupPrompt({ link, notes, pictures, web, views }), { ...ask, ...(web ? { webSearch: true } : {}) }); known = readLookup(q?.table || q?.facts ? q : q?.data ?? q); } catch (e) { if (run.signal.aborted) return; if (WHY[e?.code] && e.code !== 'invalid_json') throw e; console.warn('Looking up:', e?.code || e?.message); }
+      if (!alone && !(pasted.plain && !link && !pictures)) try { const q = await sample.json(lookupPrompt({ link, notes, pictures, web, views }), { ...ask, ...(web ? { webSearch: true } : {}) }); known = readLookup(q?.table || q?.facts ? q : q?.data ?? q); } catch (e) { if (run.signal.aborted) return; if (WHY[e?.code] && e.code !== 'invalid_json') throw e; console.warn('Looking up:', e?.code || e?.message); }
       if (run.signal.aborted) return;
+      if (pasted.table.length && pasted.table.length >= known.table.length) known.table = pasted.table;
       if (most) drawn = [...new Set([...drawn, ...known.plans, ...views.filter((v) => v.kind === 'plan').map((v) => v.picture)])].filter((n) => given.pictures[n - 1]).sort((a, b) => a - b).slice(0, 6);
       if (!drawn.length && !known.table.length && !guess && (link || (!pictures && notes.length < 20))) { // a listing is built from its own measurements, or not without asking
         anyway = true;

@@ -501,3 +501,9 @@ body:has(#jobs:not([hidden])) #progress { bottom: calc(var(--dock) + var(--jobs-
 .house-text strong { overflow-wrap: anywhere; line-height: 1.3; }
 .house-row .actions { grid-column: 2; }
 @media (max-width: 480px) { .house-row .actions { grid-column: 1/-1; } }
+
+/* Pasted room sizes and the rooms they go to */
+.size-rows { display: grid; gap: 10px; }
+.size-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 10px; align-items: center; }
+.size-row > span { display: grid; }
+.size-row select { width: 100%; min-width: 0; }

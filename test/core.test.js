@@ -24,6 +24,7 @@ import { Store } from '../src/state/store.js';
 import { addRoom, removeRoom } from '../src/geometry/addRoom.js';
 import { clearWays } from '../src/geometry/walkways.js';
 import { applyChanges, describe, readCameras } from '../src/cv/matchPhotos.js';
+import { matchRows, readPasted } from '../src/cv/pasteSizes.js';
 import { readTrace, scaleOf, snapTrace, stackTraced, toStoreys } from '../src/cv/planTrace.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 
@@ -585,4 +586,32 @@ test('a traced floor plan gets its edges from the picture, keeps its doors and c
   assert.equal(level.windows.length, 1);
   const spot = house.spot(storeys[0].furniture[0], 0);
   assert.ok(spot && storeys[0].furniture.length === 1);
+});
+
+test('a pasted list of room sizes is read and sets the rooms of the open home', () => {
+  const text = 'Living room\n13 ft ,2 in x 16 ft\nPrimary Bedroom\n9 ft x 13 ft ,2 in\nBedroom\n10 ft x 9 ft ,1 in\nKitchen\n9 ft ,9 in x 10 ft';
+  for (const t of [text, text.replace(/\n/g, ' ')]) {
+    const r = readPasted(t);
+    assert.ok(r.plain);
+    assert.deepEqual(r.table.map((q) => q.name), ['Living room', 'Primary Bedroom', 'Bedroom', 'Kitchen']);
+    near(r.table[0].a, 4.013, 0.002);
+    near(r.table[3].b, 3.048, 0.002);
+  }
+  assert.deepEqual(readPasted("Main level\nBedroom 2\n9 x 10'\nSecond level\nBath\t5' x 8'").table.map((q) => [q.storey, q.name]), [['Main level', 'Bedroom 2'], ['Second level', 'Bath']]);
+  assert.equal(readPasted('We like the living room and have 2 cats').table.length, 0);
+  // Two rows of two rooms, drawn roughly
+  const store = new Store();
+  const wall = (x1, y1, x2, y2) => ({ x1, y1, x2, y2, thickness: 0.12 });
+  store.loadPlanData({ walls: [wall(0, 0, 7.5, 0), wall(7.5, 0, 7.5, 8), wall(7.5, 8, 0, 8), wall(0, 8, 0, 0), wall(0, 5, 7.5, 5), wall(4.2, 0, 4.2, 5), wall(4.2, 5, 4.2, 8)], doors: [], windows: [], furniture: [],
+    roomMeta: [{ x: 2, y: 2, name: 'Living room' }, { x: 6, y: 2, name: 'Kitchen' }, { x: 2, y: 6.5, name: 'Bedroom 1' }, { x: 6, y: 6.5, name: 'Bedroom 2' }] });
+  const { table } = readPasted(text);
+  const rooms = detectRooms(store.state.walls);
+  const named = rooms.map((r) => ({ r, name: store.state.roomMeta.find((m) => pointInPolygon(m.x, m.y, r.poly)).name, w: r.width, d: r.depth }));
+  const rows = matchRows(named, table);
+  assert.deepEqual(rows.map((j) => named[j].name), ['Living room', 'Bedroom 1', 'Bedroom 2', 'Kitchen']);
+  const done = store.applySizes(table.map((t, i) => ({ room: named[rows[i]].r, name: t.name, a: t.a, b: t.b })));
+  for (const i of [0, 1]) done.rooms[i].got.forEach((v, k) => near(v, done.rooms[i].want[k], 0.01, table[i].name));
+  assert.equal(detectRooms(store.state.walls).length, 4);
+  store.undo();
+  near(detectRooms(store.state.walls)[0].width, rooms[0].width, 0.001);
 });

@@ -53,8 +53,24 @@ export function fitSizes(storeys, wall = 0.12, outer = 0.2) {
     const { a, b: c } = r.listed;
     const off = (p, q) => Math.abs(Math.log(w / d / (p / q)));
     r.want = off(a, c) <= off(c, a) ? [a, c] : [c, a];
+    // On a traced plan the walls are known. A size that is far from them was measured on into the next room
+    if (r.exact) {
+      const out = r.want.map((v, k) => Math.abs(v / ([w, d][k] - wall) - 1));
+      r.want = r.want.map((v, k) => (out[k] < (out[1 - k] < 0.12 ? 0.12 : 0.04) ? v : null));
+    }
   }
-  const scale = listed.map((r) => { const b = box(r); return Math.sqrt((r.want[0] * r.want[1]) / ((b.x1 - b.x0) * (b.y1 - b.y0))); }).sort((p, q) => p - q)[Math.floor(listed.length / 2)];
+  const scale = listed.some((r) => r.exact) ? 1 : listed.map((r) => { const b = box(r); return Math.sqrt((r.want[0] * r.want[1]) / ((b.x1 - b.x0) * (b.y1 - b.y0))); }).sort((p, q) => p - q)[Math.floor(listed.length / 2)];
+
+  /** Whether nothing of the home lies beyond a side of a room, though other parts of it reach further out. */
+  const bare = (s, r, axis, dir) => {
+    const b = box(r);
+    const [lo, hi, u, v] = axis ? ['y0', 'y1', 'x0', 'x1'] : ['x0', 'x1', 'y0', 'y1'];
+    const end = dir < 0 ? lo : hi;
+    const q = r.rects.filter((p) => Math.abs(p[end] - b[end]) < 0.01).sort((p, k) => k[v] - k[u] - p[v] + p[u])[0];
+    const at = b[end] + dir * 0.15;
+    const over = (p) => p[lo] < at && p[hi] > at && Math.min(p[v], q[v]) - Math.max(p[u], q[u]) > 0.1;
+    return ![...storeys[s].rooms.flatMap((o) => o.rects), ...(storeys[s].blocks || [])].some(over);
+  };
 
   const solve = (axis) => {
     const [lo, hi] = [`${'xy'[axis]}0`, `${'xy'[axis]}1`];
@@ -70,8 +86,8 @@ export function fitSizes(storeys, wall = 0.12, outer = 0.2) {
         const [i0, i1] = [l.indexOf(b[lo]), l.indexOf(b[hi])];
         const gaps = Array.from({ length: i1 - i0 }, (_, k) => first[s] + 1 + i0 + k);
         if (gaps.length === 1) vars[gaps[0]].min = Math.min(vars[gaps[0]].v, 0.75);
-        const edge = (wall + (i0 === 0 ? outer : wall)) / 2 - wall / 2 + ((wall + (i1 === l.length - 1 ? outer : wall)) / 2 - wall / 2);
-        if (r.want) add(gaps, [], r.want[axis] + edge, (r.rects.length > 1 || r.listed.rough ? 0.35 : 1) * LISTED);
+        const edge = ((i0 === 0 || bare(s, r, axis, -1) ? outer : wall) + (i1 === l.length - 1 || bare(s, r, axis, 1) ? outer : wall)) / 2;
+        if (r.want?.[axis]) add(gaps, [], r.want[axis] + edge, (r.rects.length > 1 || r.listed.rough ? 0.35 : 1) * LISTED);
       }
     });
     add([first[0]], [], vars[first[0]].v, 50);
@@ -133,6 +149,7 @@ function ownLines(rooms, wall, outer) {
     if (!r.want || r.rects.length > 1) continue;
     const q = r.rects[0];
     for (const [axis, lo, hi, u, v] of [[0, 'x0', 'x1', 'y0', 'y1'], [1, 'y0', 'y1', 'x0', 'x1']]) {
+      if (!r.want[axis]) continue;
       const beyond = (side) => Array.from({ length: 24 }, (_, i) => { const [a, b] = [side === hi ? q[hi] + 0.05 : q[lo] - 0.05, q[u] + ((q[v] - q[u]) * (i + 0.5)) / 24]; return axis ? at(b, a) : at(a, b); });
       const sides = [hi, lo].map((side) => ({ side, next: beyond(side) }));
       const half = ({ next }) => (next.some(Boolean) ? wall : outer) / 2;

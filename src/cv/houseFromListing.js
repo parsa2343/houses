@@ -12,6 +12,7 @@ import { pointOnWall } from '../geometry/faces.js';
 import { detectRooms, roomAt } from '../geometry/rooms.js';
 import { FLOORS } from '../scene/materials.js';
 import { hex, num, readPieces } from './roomFromPhotos.js';
+import { turned } from './pasteSizes.js';
 import { fitSizes, readTable } from './roomSizes.js';
 
 const [OUTER, INNER] = [0.2, 0.12];
@@ -128,7 +129,7 @@ function readStoreys(raw, table) {
       const row = Number.isInteger(+q.row) ? +q.row - 1 : -1;
       const listed = table[row] && !used.has(row) ? table[row] : null;
       if (listed) used.add(row);
-      rooms.push({ name, rects, listed, wallColor: hex(q.wallColor), floorStyle: Object.hasOwn(FLOORS, q.floor) ? q.floor : null, floorColor: hex(q.floorColor) });
+      rooms.push({ name, rects, listed, exact: Boolean(s.exact), wallColor: hex(q.wallColor), floorStyle: Object.hasOwn(FLOORS, q.floor) ? q.floor : null, floorColor: hex(q.floorColor) });
     }
     if (rooms.length) out.push({ raw: s, name: text(s.name, 40, `Floor ${out.length + 1}`), height: num(s.height, 190, 450, 244) / 100, rooms });
   }
@@ -485,7 +486,7 @@ export function houseFrom(raw, known = {}) {
       const m = l.meta[k] && roomAt(made, l.meta[k].x, l.meta[k].y);
       if (!m) return;
       r.size = [m.width, m.depth];
-      if (r.want && Math.max(Math.abs(m.width - r.want[0]), Math.abs(m.depth - r.want[1])) > 0.03) off.push({ name: r.name, storey: storeys[i].name, size: r.size, listed: r.want });
+      if (r.want && !r.want.every((v, n) => v && Math.abs(r.size[n] - v) <= 0.03)) off.push({ name: r.name, storey: storeys[i].name, size: r.size, listed: r.want.every(Boolean) ? r.want : turned(r.listed, ...r.size), open: r.want.includes(null) });
     });
   });
   return {
@@ -493,10 +494,10 @@ export function houseFrom(raw, known = {}) {
     settings: { crown: raw.crown === true, recessed: raw.recessed === true, casing: raw.casing === true, windowFrame: hex(raw.windowFrame), wallHeight: storeys[entry].height, raise: num(raw.raise, 0, 300, 0) / 100,
       attic: raw.attic && typeof raw.attic === 'object' ? { knee: num(raw.attic.knee, 30, 240, 120) / 100, angle: num(raw.attic.angle, 15, 60, 35), ridge: raw.attic.ridge === 'y' ? 'y' : 'x', skylights: list(raw.attic.skylights, 6).map((q) => where(q, levels.length - 1)).filter(Boolean) } : null, outside: true, look: readLook(known.look) },
     levels: levels.map(({ walls, doors, windows, furniture, roomMeta, spawn }, i) => ({ name: storeys[i].name, walls, doors, windows, furniture, roomMeta, spawn })),
-    work: levels.map((l, i) => ({ taken: l.taken, stairs: [l.stairs, l.arrive].filter(Boolean), at: l.at, reach: reachOf(l), bays: l.bays.map((y) => ({ ...y, room: names[i][y.room] })), height: storeys[i].height, rooms: storeys[i].rooms.map((r, k) => ({ k, name: r.name, listed: r.want || null, size: r.size || null, ...l.bounds[k] })).filter((r) => r.x1 > r.x0) })),
+    work: levels.map((l, i) => ({ taken: l.taken, stairs: [l.stairs, l.arrive].filter(Boolean), at: l.at, reach: reachOf(l), bays: l.bays.map((y) => ({ ...y, room: names[i][y.room] })), height: storeys[i].height, rooms: storeys[i].rooms.map((r, k) => ({ k, name: r.name, listed: r.want?.every(Boolean) ? r.want : null, size: r.size || null, ...l.bounds[k] })).filter((r) => r.x1 > r.x0) })),
     report: {
       name: text(raw.name, 80, 'House'), sizes: table.length ? 'listing' : ['pictures', 'owner', 'plan', 'drawn'].includes(raw.sizes) ? raw.sizes : 'estimated', guessed, off, rows: table.length,
-      set: storeys.reduce((n, q) => n + q.rooms.filter((r) => r.listed).length, 0), left: table.filter((t) => !storeys.some((q) => q.rooms.some((r) => r.listed === t))).map((t) => t.name),
+      set: storeys.reduce((n, q) => n + q.rooms.filter((r) => r.listed && r.want?.every(Boolean) !== false).length, 0), left: table.filter((t) => !storeys.some((q) => q.rooms.some((r) => r.listed === t))).map((t) => t.name),
       sources: [...new Set([...list(known.sources, 4), ...list(raw.sources, 4)])].slice(0, 5).map((u) => { try { const l = new URL(u); return l.protocol === 'https:' ? l.href : null; } catch { return null; } }).filter(Boolean),
     },
   };

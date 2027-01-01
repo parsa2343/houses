@@ -1,5 +1,5 @@
 /** Reads floor plan pictures with Claude: the plan with rulers goes out, its trace is drawn back over it and checked once more. */
-import { readTrace, retracePrompt, scaleOf, snapTrace, stackTraced, toStoreys, tracePrompt } from '../cv/planTrace.js';
+import { addRows, readTrace, retracePrompt, scaleOf, snapTrace, stackTraced, toStoreys, tracePrompt } from '../cv/planTrace.js';
 import { greyOf } from '../cv/wallDetector.js';
 import { h } from './dom.js';
 import { stopsAll } from './matchRooms.js';
@@ -88,7 +88,7 @@ export async function tracePlans(sample, plans, { notes, table, facts, most, sig
       if (better && count(better) >= count(trace) * 0.7) trace = snapTrace(better, grey);
     } catch (e) { if (signal?.aborted) return null; console.warn('Checking the trace:', e?.code || '', e?.message); }
     if (signal?.aborted) return null;
-    const scale = scaleOf(trace, table);
+    const scale = scaleOf(addRows(trace, table), table);
     why ??= scale.why;
     all.push(...toStoreys(trace, scale.cm));
   }

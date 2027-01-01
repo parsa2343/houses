@@ -6,8 +6,9 @@
  *   3D Y -> elevation (up)
  */
 
+import { applySizes } from '../geometry/applySizes.js';
 import { resizeRoom } from '../geometry/resize.js';
-import { roomAt, roomsOf } from '../geometry/rooms.js';
+import { pointInPolygon, roomAt, roomsOf } from '../geometry/rooms.js';
 import { LEGACY, MODELS } from '../furniture/catalog.js';
 import { assetsFor, loadAssets, putAsset } from './assets.js';
 
@@ -442,6 +443,22 @@ export class Store {
     return done;
   }
 
+  /** Listed sizes for several rooms of this storey, as one step to undo. */
+  applySizes(pairs) {
+    this.pushHistory();
+    const done = applySizes(this.state, pairs, { newId: genId, rescale: this.state.levels.length > 1 ? null : (f) => this.scaleBy(f) });
+    for (const [i, q] of done.rooms.entries()) {
+      const r = q.got && roomAt(roomsOf(this.state), q.at.x, q.at.y);
+      if (!r) continue;
+      let m = this.state.roomMeta.find((e) => pointInPolygon(e.x, e.y, r.poly));
+      if (!m) this.state.roomMeta.push(m = { x: q.at.x, y: q.at.y, name: pairs[i].name });
+      m.sized = true;
+    }
+    Object.assign(this.state, { selected: null, focusRoom: null });
+    this.emit('geometry');
+    return done;
+  }
+
   deleteSelected() {
     const sel = this.state.selected;
     if (!sel || sel.type === 'floor') return false;
@@ -533,7 +550,13 @@ export class Store {
   rescaleAll(factor) {
     if (!Number.isFinite(factor) || factor <= 0.05 || factor > 20) return;
     this.pushHistory();
+    this.scaleBy(factor);
+    this.emit('geometry');
+  }
+
+  scaleBy(factor) {
     for (const w of this.state.walls) {
+      if (w.solid) w.thickness *= factor;
       w.x1 *= factor;
       w.y1 *= factor;
       w.x2 *= factor;
@@ -547,7 +570,6 @@ export class Store {
     this.state.spawn.x *= factor;
     this.state.spawn.y *= factor;
     this.state.settings.pixelsPerMeter = this.state.settings.pixelsPerMeter / factor;
-    this.emit('geometry');
   }
 
   exportProjectJSON() {

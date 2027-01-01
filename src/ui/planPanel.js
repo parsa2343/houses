@@ -106,6 +106,7 @@ export function initPlanPanel(store, app) {
       floorsSection(),
       h('section', { class: 'sec' }, h('h3', {}, 'Building'),
         h('div', { class: 'sec-head' }, h('span', { class: 'note' }, 'Measurements in'), unitSwitch(st.units, app.setUnits)),
+        btn('Paste room sizes', () => app.pasteSizes()),
         field('Wall height', h('input', { type: 'text', value: fmt(app.height(), st.units), onchange: (e) => {
           const v = parseLength(e.target.value, defaultFactor(st.units));
           if (!(v >= 1.8 && v <= 6)) { toast(`Wall height can be ${fmt(1.8, st.units)} to ${fmt(6, st.units)}.`); render(); return; }

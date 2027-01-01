@@ -517,7 +517,7 @@ export class Store {
     Object.assign(this.state, data.levels?.length ? pickLevel(this.state.levels[this.state.level]) : this.readLevel(data));
     this.state.focusRoom = data.focusRoom ?? null;
     {
-      this.state.settings = { ...this.state.settings, outside: null, look: null, attic: null, raise: 0, saved: null, crown: false, recessed: false, ...data.settings };
+      this.state.settings = { ...this.state.settings, outside: null, kind: null, floor: null, views: [], look: null, attic: null, raise: 0, saved: null, crown: false, recessed: false, ...data.settings };
     }
     if (!keepBlueprint) {
       this.state.blueprint = {
@@ -582,7 +582,7 @@ export class Store {
         doors: this.state.doors,
         windows: this.state.windows,
         furniture: this.state.furniture,
-        assets: assetsFor(this.floors().flatMap((l) => l.furniture)),
+        assets: assetsFor(this.floors().flatMap((l) => l.furniture), this.state.settings.views),
         roomMeta: this.state.roomMeta,
         focusRoom: this.state.focusRoom,
         spawn: this.state.spawn,

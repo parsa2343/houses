@@ -8,7 +8,8 @@ import { SLAB } from '../furniture/stairs.js';
 import { FLOORS } from '../scene/materials.js';
 import { defaultFactor, fmt, parseLength } from '../utils/units.js';
 import { during, track } from './progress.js';
-import { hasOutside } from '../scene/outside.js';
+import { isApartment } from '../scene/outside.js';
+import { surroundings } from './surroundings.js';
 import { $, field, h, loadImage, readFile, select, toast, unitSwitch } from './dom.js';
 
 export function initPlanPanel(store, app) {
@@ -123,10 +124,10 @@ export function initPlanPanel(store, app) {
           field('Floor colour', h('input', { type: 'color', value: st.floorColor || FLOORS[st.floorStyle]?.color || '#cda57a', onchange: (e) => setting({ floorColor: e.target.value }) }))),
         (st.wallColor || st.floorColor) && btn('Reset colours', () => setting({ wallColor: null, floorColor: null }), 'small'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.showCeiling, onchange: (e) => setting({ showCeiling: e.target.checked }) }), 'Ceiling when walking'),
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: hasOutside(s()), onchange: (e) => setting({ outside: e.target.checked }) }), 'Show the outside, with a garden'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(s().settings.crown), onchange: (e) => setting({ crown: e.target.checked }) }), 'Crown moulding'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(s().settings.recessed), onchange: (e) => setting({ recessed: e.target.checked }) }), 'Recessed ceiling lights')),
-      h('section', { class: 'sec' }, h('h3', {}, 'Roof and entrance'),
+      surroundings(store, { setting, render }),
+      !isApartment(s()) && h('section', { class: 'sec' }, h('h3', {}, 'Roof and entrance'),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(st.attic), onchange: (e) => setting({ attic: e.target.checked ? { knee: 1.2, angle: 35, ridge: 'x', skylights: [] } : null }) }), 'Sloped ceilings on the top storey'),
         st.attic && h('div', { class: 'duo' }, size('Low wall', st.attic.knee, 0.3, 2.4, (v) => setting({ attic: { ...st.attic, knee: v } })),
           field('Slope in degrees', h('input', { type: 'number', min: 15, max: 60, value: st.attic.angle, onchange: (e) => setting({ attic: { ...st.attic, angle: Math.max(15, Math.min(60, +e.target.value || 35)) } }) }))),
@@ -149,8 +150,8 @@ export function initPlanPanel(store, app) {
           Object.assign(rp, { enabled: true, wallColor, floorColor, ceilingColor, wallTextureUrl, floorTextureUrl, floorRoughness, lightWarmth, lightBrightness, thumbs: imgs.slice(0, 5).map((i) => resizeImageToDataUrl(i, 120, 0.72)) });
           store.emit('geometry');
           toast('Matched walls, floor and light to your photos');
-        }, true), pick('Window view', async (f) => { rp.exteriorViewUrl = resizeImageToDataUrl(await loadImage(await readFile(f[0])), 2560, 0.88); store.emit('geometry'); toast('Your view shows through the windows when you walk'); }),
-        (rp.enabled || rp.exteriorViewUrl) && btn('Remove photos', () => { Object.assign(rp, { enabled: false, wallColor: null, floorColor: null, ceilingColor: null, wallTextureUrl: null, floorTextureUrl: null, exteriorViewUrl: null, thumbs: [] }); store.emit('geometry'); })),
+        }, true),
+        rp.enabled && btn('Remove photos', () => { Object.assign(rp, { enabled: false, wallColor: null, floorColor: null, ceilingColor: null, wallTextureUrl: null, floorTextureUrl: null, thumbs: [] }); store.emit('geometry'); })),
         rp.enabled && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: rp.useTextures, onchange: (e) => { rp.useTextures = e.target.checked; store.emit('geometry'); } }), 'Use surfaces from the photos')),
       h('section', { class: 'sec' }, h('div', { class: 'actions' }, btn('Clear everything', () => { store.clearWalls(); toast('Cleared. Undo brings it back.'); }, 'danger'))),
     ].filter(Boolean));

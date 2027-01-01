@@ -46,8 +46,8 @@ Copy each size letter by letter as printed, with its unit (12.4 X 10.6 P, 12 ft 
 
 ANSWER with JSON only:
 {"table":[{"storey":"Ground floor","name":"Kitchen","size":"12.4 X 10.6 P"}],"from":"listing","facts":"Semi-detached, 1997, three storeys above a finished basement, 3 bedrooms with one in the mezzanine, 1 bathroom and 1 powder room, living area 1,540 sq ft","found":"where the table was, in a few words","sources":["https://…"],${pictures ? '"plans":[2],' : ''}
-"look":{"house":"semi","walls":"brick","wallColor":"#9a6a55","upper":"siding","upperColor":"#d9d4c8","roof":"gable","roofColor":"#4a4644","doorColor":"#2f3d38","garage":false}}
-${pictures ? 'plans are the numbers of the pictures that are drawn floor plans. ' : ''}from is listing, owner (typed by them), plan (a floor plan) or none. house is detached, semi or row. walls and upper (the storeys above the first) are brick, stone, siding or stucco. roof is gable, hip or flat.`;
+"look":{"house":"semi","walls":"brick","wallColor":"#9a6a55","upper":"siding","upperColor":"#d9d4c8","roof":"gable","roofColor":"#4a4644","doorColor":"#2f3d38","garage":false},"kind":"house","floor":null}
+${pictures ? 'plans are the numbers of the pictures that are drawn floor plans. ' : ''}from is listing, owner (typed by them), plan (a floor plan) or none. kind is house, or apartment for a condo or flat in a building with other homes, and then floor is the storey it is on if that is told. house is detached, semi or row. walls and upper (the storeys above the first) are brick, stone, siding or stucco. roof is gable, hip or flat.`;
 }
 
 export function housePrompt({ link, notes, pictures, web, facts = '', table = [], views = [], traced = [] }) {
@@ -513,7 +513,7 @@ export function readLook(q) {
 }
 
 /** The answer to lookupPrompt: { table, facts, look, sources, found }. */
-export const readLookup = (q) => ({ table: readTable(q?.table), facts: text(q?.facts, 600), look: q?.look, sources: list(q?.sources, 4), found: text(q?.found, 160), plans: list(q?.plans, 10).map(Number).filter(Number.isInteger) });
+export const readLookup = (q) => ({ table: readTable(q?.table), facts: text(q?.facts, 600), look: q?.look, kind: ['house', 'apartment'].includes(q?.kind) ? q.kind : null, floor: Number.isFinite(+q?.floor) && +q.floor >= 1 ? Math.min(80, Math.round(+q.floor)) : null, sources: list(q?.sources, 4), found: text(q?.found, 160), plans: list(q?.plans, 10).map(Number).filter(Number.isInteger) });
 
 const cm = (v) => Math.round(v * 100);
 const extras = (m) => {

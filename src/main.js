@@ -29,7 +29,8 @@ import { quality } from './utils/quality.js';
 import { initPasteSizes } from './ui/pasteSizes.js';
 import { initHouses } from './ui/houses.js';
 import { during, track } from './ui/progress.js';
-import { groundOf, hasOutside } from './scene/outside.js';
+import { groundOf, hasOutside, isApartment } from './scene/outside.js';
+import { keepView } from './ui/surroundings.js';
 
 await loadPhotos();
 // Best can be more than a small device holds. If the page went down soon after starting with it, start in Auto.
@@ -316,7 +317,7 @@ const app = {
     houses.fresh(name);
     plan.render();
     if (view() !== 'room') setView('room');
-    if (hasOutside(state) && !data.inside) viewer.setOutside(true); // a house is first seen from the street
+    if (hasOutside(state) && !data.inside && !isApartment(state)) viewer.setOutside(true); // a house is first seen from the street
   },
   async newRoom() {
     const u = state.settings.units;
@@ -500,6 +501,7 @@ function goOutside() {
   if (view() === 'walk') {
     const g = groundOf(state);
     if (g !== state.level && state.levels.length) { store.showLevel(g); sync(); }
+    if (isApartment(state)) { toast('An apartment is walked from inside. Step onto the balcony, or look at the building in the 3D view.', 5000); return; }
     if (!viewer.yard) { toast('There is no front door yet. Add a door to an outer wall in the Floor plan view.', 5000); return; }
   }
   viewer.setOutside(true);
@@ -745,6 +747,9 @@ async function boot() {
     if (!saved) throw null;
     store.loadPlanData(JSON.parse(saved.project), {});
     Object.assign(state.roomPhotos, saved.roomPhotos || {});
+    // The one picture of the view that was kept apart from the home before
+    const old = state.roomPhotos.exteriorViewUrl;
+    if (old) { if (!state.settings.views?.length) state.settings.views = [keepView({ url: old })]; state.roomPhotos.exteriorViewUrl = null; }
     if (saved.blueprint?.url) state.blueprint = { ...saved.blueprint, image: await loadImage(saved.blueprint.url) };
   } catch {
     const first = SAMPLE_PLANS.apartment;

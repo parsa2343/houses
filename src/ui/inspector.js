@@ -122,7 +122,7 @@ export function initInspector(store, app) {
     if (isLamp(item)) {
       const shown = h('output', {}, `${warmthOf(item)} K`);
       const lit = isLit(item, store.state.settings.evening);
-      out.push(section('Light', h('button', { type: 'button', class: 'btn small', 'aria-pressed': String(lit), onclick: () => { store.pushHistory(); item.options = { ...item.options, on: !lit }; commit(); } }, lit ? 'Turn off' : 'Turn on'),
+      out.push(section('Light', h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: lit, onchange: (e) => { store.pushHistory(); item.options = { ...item.options, on: e.target.checked }; commit(); } }), lit ? 'On' : 'Off'),
         h('label', { class: 'field' }, h('span', { class: 'warmth-head' }, 'Warmth', shown),
         h('input', { type: 'range', class: 'warmth', min: WARMTH.min, max: WARMTH.max, step: 100, value: warmthOf(item), 'aria-label': 'Warmth in kelvin',
           oninput: (e) => { shown.textContent = `${e.target.value} K`; },
@@ -239,6 +239,15 @@ export function initInspector(store, app) {
       })), d.style !== 'open' && h('div', { class: 'duo' }, length('Width', () => d.width, (v) => { d.width = v; }, 0.5, 2.8), length('Height', () => d.height, (v) => { d.height = v; }, 1.7, 3))),
       app.leadsOut(d.id) && section('Outside this door', h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(d.balcony), onchange: (e) => { store.pushHistory(); d.balcony = e.target.checked ? { width: Math.max(2.4, d.width + 0.6), depth: 1.4 } : null; commit(); } }), app.leadsOut(d.id) === 'above' ? 'Balcony' : 'Terrace or landing'),
         d.balcony && h('div', { class: 'duo' }, length('Width', () => d.balcony.width, (v) => { d.balcony = { ...d.balcony, width: v }; }, 1, 10), length('Depth', () => d.balcony.depth, (v) => { d.balcony = { ...d.balcony, depth: v }; }, 0.8, 5)),
+        d.balcony && (() => {
+          const put = (patch) => { store.pushHistory(); d.balcony = { ...d.balcony, ...patch }; commit(); };
+          const b = d.balcony;
+          const tone = (label, k, or) => field(label, h('input', { type: 'color', value: b[k] || or, onchange: (e) => put({ [k]: e.target.value }) }));
+          return [h('div', { class: 'duo' }, field('Railing', select({ bars: 'Bars', glass: 'Glass', wood: 'Wood boards', solid: 'Solid' }, b.rail || 'bars', (v) => put({ rail: v, railColor: null }))), tone('Railing colour', 'railColor', { wood: '#9a7a5a', solid: '#e4ddd0' }[b.rail] || '#f1efe9')),
+            h('div', { class: 'duo' }, field('Floor', select({ concrete: 'Concrete', wood: 'Wood boards', tile: 'Tile' }, b.floor || 'concrete', (v) => put({ floor: v, floorColor: null }))), tone('Floor colour', 'floorColor', { wood: '#9a7a5a', tile: '#ffffff' }[b.floor] || '#ffffff')),
+            field('Walls at its ends', select({ none: 'None', left: 'On the left', right: 'On the right', both: 'On both sides' }, b.screens || 'none', (v) => put({ screens: v === 'none' ? null : v }))),
+            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: b.covered ?? store.state.settings.kind === 'apartment', onchange: (e) => put({ covered: e.target.checked }) }), 'Covered from above')];
+        })(),
         app.leadsOut(d.id) === 'garden' && store.state.settings.raise > 0.1 && field('Steps', select({ auto: 'Where they fit', front: 'Straight out', left: 'To the left', right: 'To the right' }, d.steps || 'auto', (v) => { store.pushHistory(); d.steps = v === 'auto' ? null : v; commit(); }))),
       section(null, actions(app.canSwing(d.id) && btn(app.isDoorOpen(d.id) ? 'Close door' : 'Open door', (e) => { e.currentTarget.textContent = app.swingDoor(d.id) ? 'Close door' : 'Open door'; }), !['closet', 'passage', 'patio', 'garage', 'open'].includes(d.style) && btn('Flip swing', () => { store.pushHistory(); d.swingDir = -(d.swingDir || 1); commit(); }), !['closet', 'passage', 'patio', 'garage', 'open'].includes(d.style) && btn('Flip hinge', () => { store.pushHistory(); d.hingeSide = d.hingeSide === 'end' ? 'start' : 'end'; commit(); }), btn('Remove', () => app.remove(), 'danger')))];
   }

@@ -27,6 +27,8 @@ import { applyChanges, describe, readCameras } from '../src/cv/matchPhotos.js';
 import { matchRows, readPasted } from '../src/cv/pasteSizes.js';
 import { readTrace, scaleOf, snapTrace, stackTraced, toStoreys } from '../src/cv/planTrace.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
+import { groundOf, hasOutside } from '../src/scene/outside.js';
+import { applyBalconies, kindFrom, placePrompt, readPlace } from '../src/cv/place.js';
 
 const near = (a, b, tol = 1e-4, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} expected ${b}, got ${a}`);
 
@@ -614,4 +616,36 @@ test('a pasted list of room sizes is read and sets the rooms of the open home', 
   assert.equal(detectRooms(store.state.walls).length, 4);
   store.undo();
   near(detectRooms(store.state.walls)[0].width, rooms[0].width, 0.001);
+});
+
+test('pictures turn a home into an apartment, give its balcony their look and keep the size drawn in the plan', () => {
+  const store = new Store();
+  store.loadPlanData({ walls: [[0, 0, 6, 0], [6, 0, 6, 4], [6, 4, 0, 4], [0, 4, 0, 0]].map(([x1, y1, x2, y2], i) => ({ id: `w${i}`, x1, y1, x2, y2, thickness: 0.18, height: 2.5 })),
+    doors: [{ id: 'd1', wallId: 'w1', t: 0.5, width: 1.8, style: 'patio', balcony: { width: 3.4, depth: 1.5, high: true } }, { id: 'd2', wallId: 'w3', t: 0.5, width: 0.9, style: 'single' }],
+    windows: [{ id: 'n1', wallId: 'w2', t: 0.5, width: 2 }], furniture: [], roomMeta: [{ x: 3, y: 2, name: 'Living room' }], settings: { kind: 'apartment', floor: 5, views: [{ id: 'view_1', side: 'right' }] } });
+  assert.equal(hasOutside(store.state), true);
+  assert.equal(groundOf(store.state), 0);
+  assert.match(placePrompt(store.floors(), { count: 2, views: 1 }), /outer door \(patio\) in Living room, right side, at x 600 y 200, 180 wide, with a balcony 340 wide and 150 deep/);
+  const place = readPlace({ kind: 'apartment', floor: 5, balconies: [
+    { room: 'living room', side: 'right', width: 600, depth: 300, rail: 'glass', railColor: '#222222', covered: true, screens: 'both', furniture: [{ model: 'chair', along: 90, out: 80, faces: 'in' }] },
+    { room: 'Living room', side: 'front', width: 300, depth: 160, rail: 'nonsense' }, { room: 'Attic', side: 'back' }],
+  views: [{ picture: 1, side: 'right', crop: [0, 0, 100, 60], horizon: 40 }, { picture: 9 }] }, 2);
+  assert.deepEqual(place.views, [{ picture: 1, side: 'right', crop: [0, 0, 1, 0.6], horizon: 0.4, fov: 0 }]);
+  const [l] = store.floors().map((q) => ({ ...q, doors: [...q.doors], windows: [...q.windows], furniture: [...q.furniture] }));
+  let n = 0;
+  assert.deepEqual(applyBalconies([l], place.balconies, () => `new${n++}`, () => ({ model: 'metal-chair', width: 0.5, depth: 0.5 })), ['Living room', 'Living room']);
+  const d = l.doors.find((q) => q.id === 'd1');
+  assert.deepEqual([d.balcony.width, d.balcony.depth, d.balcony.rail, d.balcony.screens], [3.4, 1.5, 'glass', 'both']);
+  const [chair] = l.furniture; // right of someone looking to the right of the plan is further down it
+  assert.ok(Math.abs(chair.y - 2.9) < 0.01 && Math.abs(chair.x - 6.8) < 0.01 && Math.abs(chair.rotation - Math.PI / 2) < 0.01);
+  assert.equal(l.windows.length, 0); // the window in front made way for a door
+  assert.equal(l.doors.length, 3);
+  assert.equal(kindFrom('Two bedroom condo with balcony'), 'apartment');
+  assert.equal(kindFrom('Detached house'), 'house');
+  assert.equal(kindFrom('Bright rooms'), null);
+  const again = new Store();
+  again.loadPlanData(JSON.parse(store.exportProjectJSON()));
+  assert.deepEqual([again.state.settings.kind, again.state.settings.floor, again.state.settings.views.length], ['apartment', 5, 1]);
+  again.loadPlanData({ walls: [], doors: [], windows: [], furniture: [] });
+  assert.equal(again.state.settings.views.length, 0);
 });

@@ -1,5 +1,5 @@
 /** First-person extras: click-to-start card, crosshair, door prompt and the touch joystick. */
-import { $ } from './dom.js';
+import { $, h } from './dom.js';
 
 const R = 38;
 export function initWalkControls(store, viewer) {
@@ -40,7 +40,9 @@ export function initWalkControls(store, viewer) {
       const on = info && store.state.cameraMode3D === 'walk' && (touch || viewer.isLocked);
       $('door-prompt').hidden = !on;
       $('door-prompt').disabled = Boolean(info?.fixed);
-      if (on) $('door-prompt').textContent = `${info.text}${touch || info.fixed ? '' : ' (E)'}`;
+      if (!on) return;
+      const lamp = typeof info.on === 'boolean'; // lamps show a switch: green on, red off
+      $('door-prompt').replaceChildren(`${info.text}${lamp ? (info.on ? ' on' : ' off') : ''}${touch || info.fixed ? '' : ' (E)'}`, ...(lamp ? [h('span', { class: `switch${info.on ? ' on' : ''}`, 'aria-hidden': 'true' })] : []));
     },
   };
 }

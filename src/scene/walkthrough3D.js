@@ -26,7 +26,8 @@ import { loadLight, saveLight } from '../platform.js';
 import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
 import { pointOnWall } from '../geometry/faces.js';
-import { buildOutside, hasOutside, outsideEvening } from './outside.js';
+import { buildOutside, hasOutside, isApartment, outsideEvening } from './outside.js';
+import { hangViews } from './viewPictures.js';
 import { stairsOf } from '../geometry/storeys.js';
 import { endsOf, heightAt, isStairs, openingOf, tucked, beneath, SLAB } from '../furniture/stairs.js';
 import { quality } from '../utils/quality.js';
@@ -225,6 +226,7 @@ export class Walkthrough3D {
     if (this.outside) {
       this.outside.group.position.y = -s.y;
       this.outside.group.visible = s === this.active && (this.showOutside || (walk && s.index >= this.outside.ground));
+      if (this.outside.far) this.outside.far.visible = this.showOutside;
       this.outside.panes.forEach((g, i) => { if (g) g.visible = i !== s.index; });
     }
   }
@@ -308,6 +310,7 @@ export class Walkthrough3D {
     const bg = evening ? 0x59616c : 0xf8faf9;
     const open = walk || this.showOutside;
     outsideEvening(evening);
+    this.exterior?.userData.evening(Boolean(evening));
     this.scene.background = (open && this.sunDir && this.sky(Boolean(evening))) || new THREE.Color(bg);
     windowGlass.opacity = walk ? 0.05 : evening ? 0.12 : 0.35;
     this.ground.material.color.set(bg);
@@ -1160,7 +1163,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** What a storey is built from: when this is the same, it stands as it is. */
   keysOf(floors) {
-    const { units, evening, pixelsPerMeter, outside, look, saved, ...set } = this.real.state.settings;
+    const { units, evening, pixelsPerMeter, outside, look, saved, kind, floor, views, ...set } = this.real.state.settings;
     if (hasOutside(this.real.state)) set.front = look?.doorColor || 'plain'; // the front door is part of the storey
     const { thumbs, ...photos } = this.real.state.roomPhotos;
     const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);
@@ -1196,7 +1199,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.span = { minX: Math.min(...spans.map((b) => b.minX)), maxX: Math.max(...spans.map((b) => b.maxX)), minZ: Math.min(...spans.map((b) => b.minZ)), maxZ: Math.max(...spans.map((b) => b.maxZ)) };
 
     const garden = hasOutside(state);
-    const gardenKey = garden ? JSON.stringify([floors.map((l) => [l.walls, l.doors, l.windows, l.name, stairsOf(l).map((q) => [q.x, q.y, q.width, q.depth, q.rotation, q.options])]), state.settings.outside, state.settings.look, state.settings.attic, state.settings.raise]) : '';
+    const gardenKey = garden ? JSON.stringify([floors.map((l) => [l.walls, l.doors, l.windows, l.name, stairsOf(l).map((q) => [q.x, q.y, q.width, q.depth, q.rotation, q.options])]), state.settings.outside, state.settings.look, state.settings.attic, state.settings.raise, state.settings.kind, state.settings.floor, Boolean(state.settings.views?.length)]) : '';
     const replant = gardenKey !== this.gardenKey;
     if (built.length || replant) this.placeSun();
     if (replant) {
@@ -1207,7 +1210,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       this.each(() => { this.measureOpenings(); this.placeShafts(); });
       this.aimSun();
     }
-    if (built.length) { this.stood = null; const { cx, cz, minX, maxX, minZ, maxZ, maxWallH } = this.bounds; this.setExteriorView(cx, cz, Math.hypot(maxX - minX, maxZ - minZ) / 2 + 1, maxWallH); }
+    if (built.length) this.stood = null;
+    this.hangView();
     if (built.length || replant || first) this.warm();
 
     const moved = this.active !== was;
@@ -1406,22 +1410,16 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   refreshColliders() { this.furnitureColliderList = this.store.state.furniture.flatMap(furnitureColliders); }
 
-  setExteriorView(cx, cz, r) {
-    if (this.exterior) { this.scene.remove(this.exterior); this.exterior.geometry.dispose(); this.exterior.material.dispose(); this.exterior = null; }
-    const url = this.store.state.roomPhotos?.exteriorViewUrl;
-    if (!url) return;
-    const R = Math.max(26, r * 4);
-    const tex = new THREE.TextureLoader().load(url, ({ image }) => {
-      // As often around as its own shape asks for, every other one turned, so no edge shows
-      const n = Math.max(1, Math.round((2 * Math.PI * R) / (26 * (image.width / image.height)) / 2) * 2);
-      tex.repeat.set(-n, 1);
-      this.invalidate();
-    });
-    Object.assign(tex, { colorSpace: THREE.SRGBColorSpace, wrapS: THREE.MirroredRepeatWrapping, anisotropy: this.renderer.capabilities.getMaxAnisotropy() });
-    this.exterior = new THREE.Mesh(new THREE.CylinderGeometry(R, R, 26, 48, 1, true), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide }));
-    this.exterior.position.set(cx, 7.5, cz);
-    this.exterior.visible = this.store.state.cameraMode3D === 'walk';
-    this.scene.add(this.exterior);
+  /** The pictures of the view, behind everything. */
+  hangView() {
+    const { views, evening } = this.store.state.settings;
+    const key = JSON.stringify(views || []);
+    if (key === this.viewKey) return false;
+    this.viewKey = key;
+    if (this.exterior) { this.scene.remove(this.exterior); this.exterior.userData.drop(); }
+    this.exterior = hangViews(views, this.renderer, () => { this.each(() => { this.S.lit++; }); this.changed(); }); // reflections show it too
+    if (this.exterior) { this.exterior.userData.evening(Boolean(evening)); this.scene.add(this.exterior); }
+    return true;
   }
 
   // ------------------------------------------------------------------ camera, cutaway
@@ -1450,7 +1448,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const lid = (walk || this.showOutside) && this.real.state.settings.showCeiling;
     for (const s of this.storeys) if (s.ceilingGroup) s.ceilingGroup.visible = lid;
     this.S.wellBelow = !this.showOutside && (walk || !room || this.stairsDown.some((s) => pointInPolygon(s.x, s.y, room.outer)));
-    if (this.exterior) this.exterior.visible = walk && !this.outside;
+    if (this.exterior) this.exterior.visible = walk || this.showOutside;
     this.cullRooms();
     if (walk) for (const { s } of this.sight) this.within(s, () => { for (const m of this.houseRoot.getObjectByName('Floor').children) m.visible = true; });
     this.stage(this.active);
@@ -1527,6 +1525,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
         const fits = [[b.minX, b.minZ], [b.maxX, b.minZ], [b.maxX, b.maxZ], [b.minX, b.maxZ]].every(([x, z], i) => [0, i === 2 ? 0 : roof || this.bounds.maxWallH].every((y) => { const q = new THREE.Vector3(x, y, z).project(cam); return Math.abs(q.x) < 0.88 && Math.abs(q.y) < 0.84; }));
         if (fits) break;
       }
+      if (roof && isApartment(this.real.state)) dist = Math.min(50, dist * 1.5); // some of the building around it
       pos = target.clone().addScaledVector(dir, dist);
     }
     if (animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) this.fly = { t: 0, p0: this.camera.position.clone(), t0: this.orbit.target.clone(), p1: pos, t1: target };
@@ -1792,6 +1791,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     stashLight(this.active.light);
     renderer.autoClear = false;
     scene.background = null;
+    const hung = this.exterior?.visible;
+    if (hung) this.exterior.visible = false; // it is behind the storey you stand on already
     for (const { s, room } of this.sight) {
       const dy = s.y - this.active.y;
       wearLight(s.light);
@@ -1803,6 +1804,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       camera.position.y += dy;
     }
     camera.updateMatrixWorld();
+    if (hung) this.exterior.visible = true;
     renderer.autoClear = true;
     sun.shadow.matrix.copy(matrix);
     this.reflectRoom(this.lightsReady && this.shotOf(this.active, this.here), environmentIntensity);
@@ -2176,7 +2178,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     }
     this.focused = target;
     const info = this.promptFor(target);
-    const said = info ? info.text : '';
+    const said = info ? `${info.text} ${info.on ?? ''}` : '';
     if (said !== this.said) { this.said = said; this.onDoorPrompt(info); }
   }
 
@@ -2184,9 +2186,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     if (!t || (this.visit && t.kind === 'toilet')) return null;
     if (t.kind === 'toilet') return { text: 'Use toilet' };
     if (t.kind === 'door') return this.leadsNowhere(t.door) ? { text: 'Main entrance, stays closed', fixed: true } : { text: `${t.door.isOpen ? 'Close' : 'Open'} ${t.door.entrance ? 'front door' : 'door'}` };
-    if (t.room) return { text: `Turn ${this.ceilingLit(t.room) ? 'off' : 'on'} ceiling light` };
+    if (t.room) return { text: 'Ceiling light', on: this.ceilingLit(t.room) };
     const lamp = this.store.getFurniture(t.id);
-    return lamp ? { text: `Turn ${isLit(lamp, this.store.state.settings.evening) ? 'off' : 'on'} ${lamp.name.toLowerCase()}` } : null;
+    return lamp ? { text: lamp.name, on: Boolean(isLit(lamp, this.store.state.settings.evening)) } : null;
   }
 
   interact() { this.use(this.focused); }
@@ -2229,7 +2231,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   canSwing(id) { const d = this.doorControllers.find((q) => q.id === id); return Boolean(d) && d.style !== 'passage' && !this.leadsNowhere(d); }
 
   /** Whether a door leads outside, and whether that is the garden. */
-  leadsOut(id) { const d = this.doorControllers.find((q) => q.id === id); return d?.entrance && this.outside ? (this.S.index === this.outside.ground ? 'garden' : this.S.index > this.outside.ground ? 'above' : null) : null; }
+  leadsOut(id) { const d = this.doorControllers.find((q) => q.id === id); return d?.entrance && this.outside ? (this.S.index === this.outside.ground && !isApartment(this.real.state) ? 'garden' : this.S.index >= this.outside.ground ? 'above' : null) : null; }
   isDoorOpen(id) { return Boolean(this.doorControllers.find((q) => q.id === id)?.isOpen); }
   swingAll(open) { for (const d of this.doorControllers) if (d.isOpen !== open) this.toggleDoor(d); }
 

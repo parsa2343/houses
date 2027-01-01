@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SLAB, isStairs, openingOf } from '../furniture/stairs.js';
 import { facing } from '../geometry/faces.js';
+import { sideOf, waysOut } from '../geometry/outer.js';
 import { detectRooms, pointInPolygon, withoutBays } from '../geometry/rooms.js';
 import { atticOf } from '../geometry/slopes.js';
 import { wallMaterial } from './materials.js';
@@ -17,10 +18,12 @@ const EAVE = 0.4;
 const isLow = (name) => /base|sous|cellar|lower/i.test(name || '');
 const rng = (s) => () => ((s = (s * 16807) % 2147483647) / 2147483647);
 
-/** Whether this home shows its outside: asked for, or a house of more than one storey. */
-export const hasOutside = (state) => (state.settings.outside ?? state.levels.length > 1) && state.walls.length > 2;
-/** The storey that opens onto the garden. */
+export const isApartment = (state) => state.settings?.kind === 'apartment';
+/** Whether this home shows its outside: asked for, a house of more than one storey, or an apartment. */
+export const hasOutside = (state) => (state.settings.outside ?? (state.levels.length > 1 || isApartment(state))) && state.walls.length > 2;
+/** The storey that opens onto the garden; the lowest of an apartment. */
 export function groundOf(state) {
+  if (isApartment(state)) return 0;
   const i = state.levels.findIndex((l) => !isLow(l.name));
   return Math.max(0, i);
 }
@@ -85,11 +88,20 @@ function materials() {
     stucco: std({ color: '#e4ddd0' }), blocks: std({ map: painted(1024, 2.4, (c, n, r) => { c.fillStyle = '#a79f92'; c.fillRect(0, 0, n, n); for (let j = 0; j < 12; j++) { let x = 0; const h = n / 12; while (x < n - 4) { const w = Math.min(n - x, 70 + r() * 130); c.fillStyle = `hsl(${28 + r() * 16} ${6 + r() * 10}% ${48 + r() * 24}%)`; c.fillRect(x + 3, j * h + 3, w - 6, h - 6); x += w; } } for (let i = 0; i < 20000; i++) { c.fillStyle = r() > 0.5 ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.08)'; c.fillRect(r() * n, r() * n, 2, 2); } }) }),
     grass: std({ map: grass, color: '#c8c6b4' }, { TILE_FREE: 1 }), roof: std({ map: shingle }), stone: std({ map: gravel(58, 76), roughness: 0.9 }), road: std({ map: gravel(20, 34) }, { TILE_FREE: 1 }),
     trim: std({ color: '#f1efe9', roughness: 0.6 }), fence: std({ color: '#9a7a5a', roughness: 0.85 }), door: std({ color: '#2f3d38', roughness: 0.45 }), bark: std({ color: '#5b4a3a' }),
+    clear: std({ color: '#cfe0dd', roughness: 0.05, transparent: true, opacity: 0.2, depthWrite: false }),
+    tiles: std({ color: '#ffffff', roughness: 0.6, map: painted(512, 1.2, (c, n, r) => { c.fillStyle = '#b9b6ae'; c.fillRect(0, 0, n, n); for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { c.fillStyle = `hsl(40 5% ${88 + r() * 4}%)`; c.fillRect(i * n / 2 + 2, j * n / 2 + 2, n / 2 - 4, n / 2 - 4); } }) }),
     blades: std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.75 }),
     leaves: std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }),
     glass: std({ color: '#1f2a30', roughness: 0.06, metalness: 0.1, emissive: new THREE.Color('#ffc27a'), emissiveIntensity: 0 }),
   };
   return mats;
+}
+
+/** A material by key; `trim:#223344` is that material in that colour. */
+function materialOf(key) {
+  const m = materials();
+  if (!m[key]) { const [base, color] = key.split(':'); m[key] = m[base].clone(); m[key].defines = { ...m[base].defines }; m[key].color.set(color); }
+  return m[key];
 }
 
 /** Windows of the other storeys glow in the evening. */
@@ -119,11 +131,10 @@ class Lot {
   }
 
   into(group, shadow = () => true) {
-    const m = materials();
     for (const [key, list] of this.by) {
-      const mesh = new THREE.Mesh(mergeGeometries(list), m[key]);
+      const mesh = new THREE.Mesh(mergeGeometries(list), materialOf(key));
       mesh.name = `Outside ${key}`;
-      mesh.castShadow = shadow(key);
+      mesh.castShadow = key !== 'clear' && shadow(key);
       mesh.receiveShadow = true;
       group.add(mesh);
       for (const g of list) g.dispose();
@@ -170,7 +181,7 @@ function clad(lot, panes, level, rooms, y0, y1, base, finish) {
           // White surround and stone sill, and on other storeys something in the hole while you are not on that storey
           for (const [a0, a1, b0, b1] of [[h0 - 0.05, h0 + 0.01, k0, k1 + 0.05], [h1 - 0.01, h1 + 0.05, k0, k1 + 0.05], [h0, h1, k1 - 0.01, k1 + 0.05]]) lot.box('trim', a0, a1, b0, b1, -0.03, 0.03, place);
           if (!door) lot.box('stone', h0 - 0.09, h1 + 0.09, k0 - 0.08, k0, -0.03, 0.07, place);
-          panes.box(door && !['french', 'patio'].includes(o.style) ? 'door' : 'glass', h0, h1, k0, k1, -0.09, -0.06, place);
+          panes.box(door && !['french', 'patio'].includes(o.style) && !o.balcony?.high ? 'door' : 'glass', h0, h1, k0, k1, -0.09, -0.06, place);
           if (!door) { const m = (h0 + h1) / 2; panes.box('trim', m - 0.02, m + 0.02, k0, k1, -0.07, -0.03, place); if (k1 - k0 > 1) panes.box('trim', h0, h1, (k0 + k1) / 2 - 0.02, (k0 + k1) / 2 + 0.02, -0.07, -0.035, place); }
         };
         for (const d of level.doors) hole(d, 0, d.height || 2.1, true);
@@ -351,23 +362,12 @@ function atticRoof(lot, a, base, under, finish) {
   return base + h(a.middle);
 }
 
-/** The doors of a storey that lead outside, with where they are and which way out is. */
-function waysOut({ walls, doors, rooms }) {
-  return doors.map((d) => {
-    const w = walls.find((q) => q.id === d.wallId);
-    if (!w || d.style === 'open') return null;
-    const l = Math.hypot(w.x2 - w.x1, w.y2 - w.y1) || 1;
-    const side = [1, -1].find((s) => facing(w, rooms)(s, d.t * l) === null);
-    if (!side || facing(w, rooms)(-side, d.t * l) === null) return null;
-    return { d, x: w.x1 + (w.x2 - w.x1) * d.t, z: w.y1 + (w.y2 - w.y1) * d.t, nx: (-(w.y2 - w.y1) / l) * side, nz: ((w.x2 - w.x1) / l) * side };
-  }).filter(Boolean);
-}
-
 /**
  * A balcony, or a landing with steps down to the garden, outside a door. Returns how high you stand there:
- * at(x, z) is null beside it. `drop` is how far the garden lies below; 0 for a balcony or a terrace.
+ * at(x, z) is null beside it. `drop` is how far the garden lies below; 0 for a balcony or a terrace. Its look is the
+ * door's `balcony`: rail, railColor, railHeight, floor, floorColor, covered, screens, screenColor.
  */
-function deck(lot, { d, x, z, nx, nz }, base, drop, turn) {
+function deck(lot, { d, x, z, nx, nz }, base, drop, turn, { roofAt = 2.5, roofed = true } = {}) {
   const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(nz, 0, -nx), new THREE.Vector3(0, 1, 0), new THREE.Vector3(nx, 0, nz)).setPosition(x, base, z);
   const off = drop > 0.1 ? 0 : (d.balcony?.shift || 0) * (nz - nx); // a balcony can run on further to one side of its door
   if (off) m.multiply(new THREE.Matrix4().makeTranslation(off, 0, 0));
@@ -378,32 +378,65 @@ function deck(lot, { d, x, z, nx, nz }, base, drop, turn) {
   const s = steps ? turn : 0;
   const deep = Math.max(0.8, d.balcony?.depth || 1.4, s ? 2.15 : 0);
   const RUN = 0.28;
-  box('stone', -w, w, -0.2, -0.02, 0.1, deep);
-  const post = (a, v, y0, y1) => box('trim', a - 0.012, a + 0.012, y0, y1, v - 0.012, v + 0.012);
+  const look = d.balcony || {};
+  const toned = (k, c) => (c ? `${k}:${c}` : k);
+  const top = toned({ wood: 'fence', tile: 'tiles' }[look.floor] || 'stone', look.floorColor);
+  if (look.floor === 'wood') {
+    box('stone', -w, w, -0.2, -0.05, 0.1, deep);
+    const n = Math.max(1, Math.round((deep - 0.1) / 0.14));
+    for (let i = 0; i < n; i++) { const [p, q] = [0, 1].map((k) => 0.1 + ((deep - 0.1) * (i + k)) / n); box(top, -w, w, -0.05, -0.02, p, q - 0.006); }
+  } else box(top, -w, w, -0.2, -0.02, 0.1, deep);
+  const metal = toned('trim', look.railColor);
+  const post = (a, v, y0, y1) => box(metal, a - 0.012, a + 0.012, y0, y1, v - 0.012, v + 0.012);
+  const high = look.railHeight || 1;
   const rail = (a0, v0, a1, v1) => {
     const l = Math.hypot(a1 - a0, v1 - v0);
     if (l < 0.1) return;
+    const kind = steps ? 'bars' : look.rail || 'bars';
+    const along = a0 === a1 ? 'v' : 'a';
+    // A flat piece of the railing from p to q metres along it, `thick` across
+    const flat = (k, p, q, y0, y1, thick) => { const o = along === 'a' ? Math.min(a0, a1) : Math.min(v0, v1); if (along === 'a') box(k, o + p, o + q, y0, y1, v0 - thick / 2, v0 + thick / 2); else box(k, a0 - thick / 2, a0 + thick / 2, y0, y1, o + p, o + q); };
+    if (kind === 'solid') { flat(toned('stucco', look.railColor), -0.05, l + 0.05, -0.2, high - 0.03, 0.1); flat('stone', -0.07, l + 0.07, high - 0.03, high + 0.01, 0.15); return; }
+    if (kind === 'glass') {
+      const n = Math.max(1, Math.round(l / 1.3));
+      for (let i = 0; i < n; i++) flat('clear', (l * i) / n + 0.03, (l * (i + 1)) / n - 0.03, 0.06, high - 0.04, 0.012);
+      for (let i = 0; i <= n; i++) flat(metal, Math.max(-0.025, (l * i) / n - 0.025), Math.min(l + 0.025, (l * i) / n + 0.025), -0.02, high, 0.04);
+      for (const y of [0.05, high]) flat(metal, -0.025, l + 0.025, y - 0.02, y + 0.02, 0.05);
+      return;
+    }
+    if (kind === 'wood') {
+      const [wood, n] = [toned('fence', look.railColor), Math.max(1, Math.round(l / 0.14))];
+      for (let i = 0; i < n; i++) flat(wood, (l * i) / n + 0.006, (l * (i + 1)) / n - 0.006, 0.03, high - 0.04, 0.022);
+      flat(wood, -0.05, l + 0.05, high - 0.04, high, 0.11);
+      return;
+    }
     const n = Math.max(1, Math.round(l / 0.12));
-    for (let i = 0; i <= n; i++) post(a0 + ((a1 - a0) * i) / n, v0 + ((v1 - v0) * i) / n, -0.02, 1);
-    for (const y of [0.08, 1]) box('trim', Math.min(a0, a1) - 0.025, Math.max(a0, a1) + 0.025, y - 0.025, y + 0.025, Math.min(v0, v1) - 0.025, Math.max(v0, v1) + 0.025);
-    for (const [a, v] of [[a0, v0], [a1, v1]]) box('trim', a - 0.045, a + 0.045, -0.02, 1.08, v - 0.045, v + 0.045);
+    for (let i = 0; i <= n; i++) post(a0 + ((a1 - a0) * i) / n, v0 + ((v1 - v0) * i) / n, -0.02, high);
+    for (const y of [0.08, high]) flat(metal, -0.025, l + 0.025, y - 0.025, y + 0.025, 0.05);
+    for (const [a, v] of [[a0, v0], [a1, v1]]) box(metal, a - 0.045, a + 0.045, -0.02, high + 0.08, v - 0.045, v + 0.045);
   };
+  const shut = (k) => !steps && (look.screens === 'both' || look.screens === (k > 0 ? 'left' : 'right')); // seen from inside, +a is on the left
+  for (const k of [-1, 1]) if (shut(k)) box(toned('stucco', look.screenColor), Math.min(k * w, k * (w - 0.1)), Math.max(k * w, k * (w - 0.1)), -0.2, roofAt, 0.08, deep);
+  if (look.covered && !steps && roofed) {
+    box('stucco', -w, w, roofAt, roofAt + 0.16, 0.08, deep + 0.05);
+    for (const k of [-1, 1]) if (!shut(k)) box(metal, k * (w - 0.08) - 0.05, k * (w - 0.08) + 0.05, -0.02, roofAt, deep - 0.13, deep - 0.03);
+  }
   const e = 0.05;
   const wide = Math.min(w - e, 0.7); // half the width of steps straight out
   const [v0, v1] = [deep - 1.05, deep]; // steps to one side keep to the outer edge, clear of the wall
   if (steps || drop <= 0.1) {
     const fenced = steps || base > 0.5 || d.balcony?.high;
     if (fenced) {
-      for (const k of [-1, 1]) if (s === k) rail(k * (w - e), 0.16, k * (w - e), v0); else rail(k * (w - e), 0.16, k * (w - e), deep - e);
+      for (const k of [-1, 1]) if (shut(k)) continue; else if (s === k) rail(k * (w - e), 0.16, k * (w - e), v0); else rail(k * (w - e), 0.16, k * (w - e), deep - e);
       if (steps && !s) { rail(-w + e, deep - e, -wide, deep - e); rail(wide, deep - e, w - e, deep - e); } else rail(-w + e, deep - e, w - e, deep - e);
     }
   }
   for (let i = 0; i < steps - 1; i++) {
-    const top = -(i + 1) * rise;
+    const y = -(i + 1) * rise;
     const [p, q] = [i * RUN, (i + 1) * RUN];
-    if (s) box('stone', Math.min(s * (w + p), s * (w + q)), Math.max(s * (w + p), s * (w + q)), -drop - 0.1, top, v0, v1);
-    else box('stone', -wide, wide, -drop - 0.1, top, deep + p, deep + q);
-    for (const k of [0, 1]) for (const g of [0.07, 0.21]) { if (s) post(s * (w + p + g), k ? v1 - 0.04 : v0 + 0.04, top, top + 1 - (g - 0.07)); else post(k ? wide - 0.04 : -wide + 0.04, deep + p + g, top, top + 1 - (g - 0.07)); }
+    if (s) box('stone', Math.min(s * (w + p), s * (w + q)), Math.max(s * (w + p), s * (w + q)), -drop - 0.1, y, v0, v1);
+    else box('stone', -wide, wide, -drop - 0.1, y, deep + p, deep + q);
+    for (const k of [0, 1]) for (const g of [0.07, 0.21]) { if (s) post(s * (w + p + g), k ? v1 - 0.04 : v0 + 0.04, y, y + 1 - (g - 0.07)); else post(k ? wide - 0.04 : -wide + 0.04, deep + p + g, y, y + 1 - (g - 0.07)); }
   }
   if (steps > 1) for (const k of [0, 1]) {
     const run = (steps - 1) * RUN;
@@ -498,10 +531,76 @@ function turf(lot, r, [x0, x1, z0, z1], y, bare) {
 
 // ---------------------------------------------------------------- the whole
 
+/** The rest of the building an apartment is in: the same storey below and above, and the street with its trees. Returns the street. */
+function building({ group, own, panes, porch, open, at, floor, storey, slope, sun, pictured, outs }) {
+  const balconies = new THREE.Group();
+  porch.into(balconies);
+  group.add(balconies);
+  const [y0, y1] = [floor[0], floor.at(-1) + at.at(-1).height];
+  const pitch = y1 - y0 + SLAB;
+  const below = Math.ceil((storey - 1) / at.length);
+  const above = slope ? 0 : 2;
+  const again = (from, rows) => {
+    if (!rows.length) return;
+    for (const m of from.children) {
+      const q = new THREE.InstancedMesh(m.geometry, m.material, rows.length);
+      rows.forEach((k, i) => q.setMatrixAt(i, new THREE.Matrix4().makeTranslation(0, k * pitch, 0)));
+      q.computeBoundingSphere();
+      q.receiveShadow = true;
+      q.name = m.name;
+      group.add(q);
+    }
+  };
+  const down = Array.from({ length: below }, (_, i) => -i - 1);
+  const up = Array.from({ length: above }, (_, i) => i + 1);
+  for (const g of [own, ...panes.filter(Boolean)]) again(g, [...down, ...up]);
+  again(balconies, open ? down : [...down, ...up]);
+  const cap = new Lot();
+  if (!slope) for (const b of blocks(at.at(-1).rooms)) { const y = y1 + above * pitch; cap.box('trim', b.x0 - 0.2, b.x1 + 0.2, y, y + 0.45, b.y0 - 0.2, b.y1 + 0.2); }
+  const all = at.flatMap((l) => l.walls.flatMap((w) => [[w.x1, w.y1], [w.x2, w.y2]]));
+  const [x0, x1, z0, z1] = [Math.min(...all.map((p) => p[0])), Math.max(...all.map((p) => p[0])), Math.min(...all.map((p) => p[1])), Math.max(...all.map((p) => p[1]))];
+  const street = y0 - SLAB - below * pitch;
+  cap.box('stone', x0 - 0.12, x1 + 0.12, street - 0.5, street + 0.01, z0 - 0.12, z1 + 0.12);
+  const caps = new THREE.Group();
+  cap.into(caps);
+  group.add(caps);
+
+  // The street lies on the side the balcony looks to, drawn at +z and turned there
+  const look = outs.flat().find((o) => o.d.balcony);
+  const a = { front: 0, right: 1, back: 2, left: 3 }[look ? sideOf(look) : 'front'] * (Math.PI / 2);
+  const side = Math.abs(Math.sin(a)) > 0.5;
+  const [hw, hd] = side ? [(z1 - z0) / 2, (x1 - x0) / 2] : [(x1 - x0) / 2, (z1 - z0) / 2];
+  const lot = new Lot();
+  const r = rng(911);
+  const reach = Math.min(330, 160 + (y0 - street) * 4);
+  const lawn = new THREE.CircleGeometry(reach, 64);
+  lawn.rotateX(-Math.PI / 2);
+  { const { position: p, uv } = lawn.attributes; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i)); }
+  lawn.translate(0, street - 0.02, 0);
+  lot.add('grass', lawn);
+  const front = hd + 8;
+  lot.box('stone', -hw - 3, hw + 3, street - 0.2, street, -hd - 3, hd + 3);
+  for (const z of [front, front + 11.2]) lot.box('stone', -reach * 0.9, reach * 0.9, street - 0.2, street + 0.05, z, z + 1.8);
+  lot.box('road', -reach * 0.9, reach * 0.9, street - 0.2, street + 0.01, front + 1.8, front + 11.2);
+  for (let x = -reach * 0.5; x < reach * 0.5; x += 5) lot.box('trim', x, x + 2.2, street, street + 0.016, front + 6.44, front + 6.56);
+  const [sx, sz] = [sun.x * Math.cos(a) - sun.z * Math.sin(a), sun.x * Math.sin(a) + sun.z * Math.cos(a)];
+  const tree = (x, z, h) => { const d = Math.hypot(x, z); if ((x * sx + z * sz) / (d * Math.hypot(sx, sz) || 1) < 0.75 || d - Math.max(hw, hd) > h) leafy(lot, r, x, street - 0.2, z, h, h * 0.36, 700); };
+  for (let x = -49; x < 50; x += 9) { tree(x + r() * 2, front - 1.6, 6 + r() * 2.5); tree(x + 4 + r() * 2, front + 14.6, 6.5 + r() * 3); }
+  for (let i = 0; i < 70; i++) { const t = r() * 6.283; const d = 40 + r() * 60; const [x, z] = [Math.cos(t) * d, Math.sin(t) * d]; if (z > front - 3 && z < front + 16) continue; tree(x, z, 8 + r() * 6); }
+  const far = new THREE.Group();
+  far.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
+  far.rotation.y = a;
+  lot.into(far, () => false);
+  group.add(far);
+  group.traverse((o) => { o.updateMatrix(); });
+  return pictured ? far : null;
+}
+
 /**
  * Builds the outside of `levels`, whose floors lie at the heights `floor`. Returns { group, panes, yard, top, ground }:
  * `panes` fill the windows of each storey while it is not drawn, `yard` says where you may walk and where the
  * front door is (null without one), `top` is the height of the roof and `ground` the storey at the garden.
+ * `far` is what pictures of the view replace; it only shows from the street.
  */
 export function buildOutside({ levels, settings }, sun, floor) {
   const look = settings?.look || {};
@@ -519,9 +618,11 @@ export function buildOutside({ levels, settings }, sun, floor) {
   paint.roof.color.set('#ffffff');
   tint('roof', look.roofColor, '#4a4644');
   paint.door.color.set(look.doorColor || '#2f3d38');
-  const ground = groundOf({ levels });
+  const flat = isApartment({ settings });
+  const pictured = Boolean(settings?.views?.length); // pictures of the view stand behind, so nothing is put in front of them
+  const ground = groundOf({ levels, settings });
   const slope = atticOf(levels.at(-1), levels.length - 1, levels.length, settings);
-  const raise = Math.max(0, Math.min(3, settings.raise || 0));
+  const raise = flat ? 0 : Math.max(0, Math.min(3, settings.raise || 0));
   const at = levels.map(({ walls, doors, windows }, i) => ({ attic: i === levels.length - 1 ? slope : null, walls, doors, windows, height: Math.max(2, ...walls.map((w) => w.height || 0)), rooms: detectRooms(walls) }));
   const group = new THREE.Group();
   group.name = 'Outside';
@@ -534,10 +635,13 @@ export function buildOutside({ levels, settings }, sun, floor) {
     const last = i === at.length - 1;
     const fill = new Lot();
     const covered = slope && i === at.length - 2; // the roof of the attic reaches over it
-    clad(house, fill, l, l.rooms, i !== ground || (raise && ground) ? -SLAB : -0.06 - raise, l.height + (last ? 0.02 : 0.001), floor[i], i === ground ? low : high);
+    // The entrance of an apartment opens into the building
+    const seen = flat ? { ...l, doors: l.doors.filter((d) => d.balcony || ['patio', 'french'].includes(d.style)) } : l;
+    clad(house, fill, seen, l.rooms, flat || i !== ground || (raise && ground) ? -SLAB : -0.06 - raise, l.height + (last ? 0.02 : 0.001), floor[i], i === ground || flat ? low : high);
     panes[i] = new THREE.Group();
     fill.into(panes[i], () => false);
     group.add(panes[i]);
+    if (flat && last && !slope) { top = floor[i] + l.height; continue; } // more storeys follow
     const eave = floor[i] + l.height + 0.18;
     for (const r of l.rooms) for (const bay of withoutBays(r.outer).bays) {
       const m = bay.pts[Math.floor(bay.pts.length / 2)];
@@ -569,6 +673,8 @@ export function buildOutside({ levels, settings }, sun, floor) {
     }
   }
   const decks = [];
+  const ledge = flat ? new Lot() : house;
+  let open = false;
   const outs = at.map((l) => waysOut(l));
   const below = ground ? outs[ground - 1] : [];
   for (let i = ground; i < at.length; i++) {
@@ -580,12 +686,14 @@ export function buildOutside({ levels, settings }, sun, floor) {
       const over = below.some((q) => q.nx * o.nx + q.nz * o.nz > 0.9 && Math.hypot(q.x - o.x, q.z - o.z) < 3);
       const l = at[i].walls.flatMap((w) => [[w.x1, w.y1], [w.x2, w.y2]]).map(([x, z]) => (x - o.x) * o.nz - (z - o.z) * o.nx);
       const turn = o.d.steps === 'right' ? 1 : o.d.steps === 'left' ? -1 : o.d.steps === 'front' || !over ? 0 : Math.max(...l) > -Math.min(...l) ? 1 : -1;
-      decks[i].push(deck(house, i > ground ? { ...o, d: { ...o.d, balcony: { ...o.d.balcony, high: true } } } : o, floor[i], drop, turn));
+      if (o.d.balcony?.covered === false) open = true;
+      decks[i].push(deck(ledge, i > ground || flat ? { ...o, d: { ...o.d, balcony: { ...o.d.balcony, high: true } } } : o, floor[i], drop, turn, flat ? { roofAt: at[i].height + SLAB - 0.2, roofed: Boolean(slope) } : {}));
     }
   }
   const own = new THREE.Group();
   house.into(own);
   group.add(own);
+  if (flat) return { group, panes, yard: null, top, ground, decks, far: building({ group, own, panes, porch: ledge, open, at, floor, storey: settings.floor || 3, slope, settings, sun, pictured, outs }) };
 
   // The garden is laid out with the street at +z, then turned to the side the front door is on
   const g = at[ground];
@@ -614,7 +722,8 @@ export function buildOutside({ levels, settings }, sun, floor) {
   const lot = new Lot();
   const r = rng(4711);
   // The lawn runs on under the house, but not across the stairs down to a basement
-  const round = new THREE.Shape(new THREE.EllipseCurve(0, 0, 160, 160).getPoints(64).slice(0, 64));
+  const round = new THREE.Shape(pictured ? [[-side, back], [side, back], [side, front + 1.6], [-side, front + 1.6]].map(([u, v]) => new THREE.Vector2(u, -v)) : new THREE.EllipseCurve(0, 0, 160, 160).getPoints(64).slice(0, 64));
+  const wide = pictured ? side : 70;
   // The way down to a garage under a raised house
   const garage = raise > 0.2 && door ? below.filter((q) => q.d.width > 1.7 && q.nx * door.nx + q.nz * door.nz > 0.9).map((q) => { const [gx, gz] = toLocal(q.x, q.z); const w = q.d.width / 2 + 0.25; return { x0: gx - w, x1: gx + w, z0: gz + 0.02, z1: Math.min(front - 1, Math.max(hd, gz) + 4.5), y: floor[ground - 1] - 0.03 }; })[0] : null;
   const rampAt = (px, pz, g = garage) => g.y + (y - g.y) * THREE.MathUtils.clamp((pz - g.z0 - 1.2) / (g.z1 - g.z0 - 1.2), 0, 1);
@@ -642,9 +751,8 @@ export function buildOutside({ levels, settings }, sun, floor) {
     lot.box('road', r.x0, r.x1, y - 0.1, y + 0.004, r.z1 - 0.02, front);
     for (const [p, q] of [[r.x0 - 0.2, r.x0], [r.x1, r.x1 + 0.2]]) lot.box('stone', p, q, r.y - 0.1, y + 0.22, r.z0 + 0.1, r.z1 - 0.3);
   }
-  lot.box('stone', -70, 70, y - 0.1, y + 0.014, front, front + 1.6);
-  lot.box('road', -70, 70, y - 0.1, y - 0.004, front + 1.75, front + 9);
-  lot.box('stone', -70, 70, y - 0.1, y + 0.05, front + 1.6, front + 1.75);
+  lot.box('stone', -wide, wide, y - 0.1, y + 0.014, front, front + 1.6);
+  if (!pictured) { lot.box('road', -70, 70, y - 0.1, y - 0.004, front + 1.75, front + 9); lot.box('stone', -70, 70, y - 0.1, y + 0.05, front + 1.6, front + 1.75); }
   const drive = dx > 0 ? -1 : 1; // on the side away from the door
   // The other half of a semi-detached house, or the neighbours in a row: this one, mirrored
   const joined = look.house === 'row' ? [-1, 1] : look.house === 'semi' ? [-drive] : [];
@@ -666,15 +774,13 @@ export function buildOutside({ levels, settings }, sun, floor) {
     for (let u = 0.08; u < l; u += 0.155) lot.box('fence', u, Math.min(l, u + 0.14), 0.06, 1.62 + (Math.round(u * 100) % 3) * 0.004, 0.05, 0.072, m);
   };
   const [left, right] = [joined.includes(-1) ? -hw - 0.1 : -side, joined.includes(1) ? hw + 0.1 : side];
-  fence(left, joined.includes(-1) ? -hd : hd, left, back);
-  fence(left, back, right, back);
-  fence(right, back, right, joined.includes(1) ? -hd : hd);
+  if (!pictured) { fence(left, joined.includes(-1) ? -hd : hd, left, back); fence(left, back, right, back); fence(right, back, right, joined.includes(1) ? -hd : hd); }
   // No tree stands where it would take the sun from the windows
   const [sx, sz] = [sun.x * cos - sun.z * sin, sun.x * sin + sun.z * cos];
-  const clear = (x, z, h) => { const d = Math.hypot(x, z); return (x * sx + z * sz) / (d * Math.hypot(sx, sz) || 1) < 0.75 || (d - Math.max(hw, hd)) * 0.6 > h; };
+  const clear = (x, z, h) => { if (pictured) return false; const d = Math.hypot(x, z); return (x * sx + z * sz) / (d * Math.hypot(sx, sz) || 1) < 0.75 || (d - Math.max(hw, hd)) * 0.6 > h; };
   for (const [x, z, h, s] of [[-side + 1.6, back + 1.8, 6.5, 2.1], [side - 1.8, back + 2.2, 5.4, 1.8], [hw * 0.2, back + 1.5, 4.2, 1.5], [-drive * (hw + 2.6), front - 2.2, 6, 2], [-side - 5, hd * 0.4, 7.5, 2.6], [side + 5, -hd * 0.5, 8, 2.7], [-side - 4, front - 1.5, 6.4, 2.2], [side + 7, front - 2, 7, 2.3]]) if (clear(x, z, h) && Math.abs(x - dx) > s * 0.6 && !joined.some((k) => x * k > hw - s && x * k < hw * 3 + 1 && Math.abs(z) < hd + s)) leafy(lot, r, x, y, z, h * (0.9 + r() * 0.2), s, 1500);
   for (let x = -hw + 0.5; x < hw - 0.3; x += 0.95) if (Math.abs(x - dx) > 1.6 && Math.abs(x - px0) > 0.9 && !(porch?.end.a && (x - dx) * porch.end.a > 0 && Math.abs(x - dx) < Math.abs(porch.end.a) + 0.8) && !ramps.some((r) => x > r.x0 - 0.7 && x < r.x1 + 0.7)) leafy(lot, r, x, y, hd + 0.75, 0.62 + r() * 0.25, 0.55, 260, false);
-  for (let i = 0; i < 64; i++) { const t = (i / 64) * 6.283 + r() * 0.06; const d = 44 + r() * 26; const [x, z] = [Math.cos(t) * d, Math.sin(t) * d]; if (z > front - 1 && z < front + 11) continue; leafy(lot, r, x, y - 0.3, z, 8 + r() * 5, 4 + r() * 2, 420); }
+  if (!pictured) for (let i = 0; i < 64; i++) { const t = (i / 64) * 6.283 + r() * 0.06; const d = 44 + r() * 26; const [x, z] = [Math.cos(t) * d, Math.sin(t) * d]; if (z > front - 1 && z < front + 11) continue; leafy(lot, r, x, y - 0.3, z, 8 + r() * 5, 4 + r() * 2, 420); }
   const [dr0, dr1] = [Math.min(drive * (hw + 0.6), drive * (hw + 3.6)), Math.max(drive * (hw + 0.6), drive * (hw + 3.6))];
   turf(lot, r, [-side, side, back, front - 0.03], y - 0.01, (px, pz) => (Math.abs(px) < hw + 0.15 && Math.abs(pz) < hd + 0.15) || (Math.abs(px - dx) < 1 && pz > doorZ && pz < doorZ + 1.65) || (Math.abs(px - px0) < 0.63 && pz > doorZ) || ramps.some((r) => px > r.x0 - 0.25 && px < r.x1 + 0.25 && pz > r.z0) || (joined.length < 2 && !garage && px > dr0 - 0.03 && px < dr1 + 0.03 && pz > -hd * 0.2 - 0.03) || joined.some((k) => px * k > hw && Math.abs(pz) < hd + 0.15));
   const garden = new THREE.Group();

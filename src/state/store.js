@@ -6,7 +6,8 @@
  *   3D Y -> elevation (up)
  */
 
-import { roomsOf } from '../geometry/rooms.js';
+import { resizeRoom } from '../geometry/resize.js';
+import { roomAt, roomsOf } from '../geometry/rooms.js';
 import { LEGACY, MODELS } from '../furniture/catalog.js';
 import { assetsFor, loadAssets, putAsset } from './assets.js';
 
@@ -416,9 +417,21 @@ export class Store {
     this.emit('geometry');
   }
 
+  /** New clear width ('x') or depth ('y') for a room; the room stays chosen. See geometry/resize.js. */
+  resizeRoom(room, k, size, which = null) {
+    this.pushHistory();
+    const done = resizeRoom(this.state, room, k, size, { which, newId: genId });
+    if (!done.by) { this.history.pop(); return done; }
+    const now = roomAt(roomsOf(this.state), done.at.x, done.at.y)?.id || null;
+    if (this.state.selected?.type === 'floor') this.state.selected = now && { type: 'floor', id: now };
+    if (this.state.focusRoom) this.state.focusRoom = now;
+    this.emit('geometry');
+    return done;
+  }
+
   deleteSelected() {
     const sel = this.state.selected;
-    if (!sel) return false;
+    if (!sel || sel.type === 'floor') return false;
     this.pushHistory();
     if (sel.type === 'wall') {
       this.state.walls = this.state.walls.filter((w) => w.id !== sel.id);

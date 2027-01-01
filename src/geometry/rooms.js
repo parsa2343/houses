@@ -303,8 +303,8 @@ export function withoutBays(outer) {
   return { outer: outer.filter((_, i) => !gone.has(i)), bays };
 }
 
-/** Clear size along x and y the way listings give it: bay windows and alcoves in a wall do not count. */
-export function clearSize(poly) {
+/** An outline without bay windows and alcoves. */
+export function clearOutline(poly) {
   let pts = withoutBays(poly).outer;
   const turn = Math.sign(polygonArea(pts));
   for (let i = 0; i < pts.length && pts.length > 6; i++) {
@@ -319,6 +319,12 @@ export function clearSize(poly) {
       break;
     }
   }
+  return pts;
+}
+
+/** Clear size along x and y the way listings give it: bay windows and alcoves in a wall do not count. */
+export function clearSize(poly) {
+  const pts = clearOutline(poly);
   const span = (k) => Math.max(...pts.map((t) => t[k])) - Math.min(...pts.map((t) => t[k]));
   return { width: span('x'), depth: span('y') };
 }
@@ -381,6 +387,9 @@ export function roomsOf(state) {
 export function roomNames(rooms, state) {
   return new Map(rooms.map((r, i) => [r.id, (state.roomMeta || []).find((m) => m.name && pointInPolygon(m.x, m.y, r.poly))?.name || `Room ${i + 1}`]));
 }
+
+/** The room you chose: one whose floor was clicked, else the one in view. */
+export const chosenRoom = (rooms, { selected, focusRoom }) => rooms.find((r) => r.id === (selected?.type === 'floor' ? selected.id : focusRoom)) || null;
 
 /** True when a point lies in some room, walls counted up to their centreline. */
 export const isIndoors = (rooms, x, y) => rooms.some((r) => pointInPolygon(x, y, r.outer));

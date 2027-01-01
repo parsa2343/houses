@@ -450,3 +450,31 @@ test('stairs never take from a listed room, and a size that cannot come out is t
   const tight = houseFrom({ storeys: [{ name: 'One', rooms: [room('Living room', 3, 0, 0, 400, 400), room('Bedroom', 5, 0, 400, 400, 400)] }] }, { table });
   assert.ok(tight.report.off.length > 0 && tight.report.off.every((q) => q.listed && q.size));
 });
+
+test('a room takes the size typed in: one wall moves, the room behind it gives way and doors stay put', () => {
+  const store = new Store();
+  const w = (id, x1, y1, x2, y2) => ({ id, x1, y1, x2, y2, thickness: 0.1 });
+  store.loadPlanData({
+    walls: [w('t', 0, 0, 8, 0), w('r', 8, 0, 8, 6), w('b', 8, 6, 0, 6), w('l', 0, 6, 0, 0), w('m', 4, 0, 4, 6), w('h', 0, 3, 8, 3)],
+    doors: [{ id: 'd', wallId: 'h', t: 0.75, width: 0.9 }, { id: 'e', wallId: 'm', t: 0.25, width: 0.9 }],
+    furniture: [{ id: 's', model: 'sofa', x: 3.45, y: 1, width: 0.9, depth: 0.9, height: 0.8 }], roomMeta: [{ x: 2, y: 1.5, name: 'A' }, { x: 6, y: 1.5, name: 'B' }, { x: 2, y: 4.5, name: 'C' }, { x: 6, y: 4.5, name: 'D' }],
+  });
+  const at = (n) => { const m = store.state.roomMeta.find((q) => q.name === n); return detectRooms(store.state.walls).find((r) => pointInPolygon(m.x, m.y, r.poly)); };
+  const before = JSON.stringify(store.state.walls);
+  for (const size of [4.5, 3.2]) {
+    const d = store.resizeRoom(at('A'), 'x', size);
+    near(at('A').width, size, 0.002, 'new width');
+    near(at('B').width, 7.8 - size, 0.002, 'the room behind it');
+    for (const n of ['C', 'D']) near(at(n).width, 3.9, 0.002, n);
+    assert.equal(detectRooms(store.state.walls).length, 4);
+    near(store.state.furniture[0].x, size - 0.45, 0.06, 'the sofa stays against the wall');
+    const door = store.state.doors.find((q) => q.id === 'd');
+    const on = store.state.walls.find((q) => q.id === door.wallId);
+    near(on.x1 + (on.x2 - on.x1) * door.t, 6, 0.002, 'the other door');
+    assert.equal(d.side, 'right');
+    store.undo();
+    assert.equal(JSON.stringify(store.state.walls), before);
+  }
+  const far = store.resizeRoom(at('A'), 'x', 30, 'right');
+  assert.ok(far.why === 'wall' && at('B').width > 0.4, 'the room behind it is never lost');
+});

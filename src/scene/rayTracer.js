@@ -352,8 +352,10 @@ export class RayTracer {
         for (let i = f; i < f + size; i++) { v.fromBufferAttribute(position, i).applyMatrix4(o.matrixWorld); pts.push(v.clone()); mid.addScaledVector(v, 1 / size); }
         if (group === 'Walls' && !leaf && !isIndoors(rooms, mid.x + n.x * 0.12, mid.z + n.z * 0.12)) continue;
         const key = [leaf, ...n.toArray().map((q) => Math.round(q * 200)), Math.round(mid.dot(n) * 200)].join();
-        const right = Math.abs(n.y) > 0.5 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0).cross(n).normalize();
-        const up = Math.abs(n.y) > 0.5 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+        // Two directions within the face, which may slope
+        const right = Math.abs(n.y) > 0.5 ? new THREE.Vector3(1, 0, 0).addScaledVector(n, -n.x).normalize() : new THREE.Vector3(0, 1, 0).cross(n).normalize();
+        const up = new THREE.Vector3().crossVectors(n, right);
+        if ((Math.abs(n.y) > 0.5 ? up.z : up.y) < 0) up.negate();
         if (!charts.has(key)) charts.set(key, { leaf, n: n.clone(), right, up, at: mid.dot(n), u0: 1e9, u1: -1e9, v0: 1e9, v1: -1e9 });
         const c = charts.get(key);
         const spots = pts.map((q) => [q.dot(c.right), q.dot(c.up)]);

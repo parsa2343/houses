@@ -133,6 +133,8 @@ body[data-view='plan'] #stage:has(#sel-bar:not([hidden])) .hint { display: none;
 .dims-overlay path.gap { stroke: #343a42; stroke-dasharray: 4 3; }
 .dims-overlay rect.gap, .dims-overlay rect.name { fill: rgb(255 255 255 / 0.94); }
 .dims-overlay text.gap, .dims-overlay text.name { fill: var(--ink); }
+.dims-overlay rect.chosen { fill: var(--accent); }
+.dims-overlay text.chosen { fill: #fff; font-size: 15px; font-weight: 700; }
 .dims-overlay text.area { fill: var(--ink); stroke: rgb(255 255 255 / 0.85); stroke-width: 3px; paint-order: stroke; }
 .dims-overlay path.ring { stroke: var(--accent); stroke-width: 2; fill: rgb(20 87 63 / 0.08); }
 .dims-overlay path.cage { stroke: var(--accent); stroke-width: 1.2; stroke-dasharray: 5 4; }

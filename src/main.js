@@ -6,7 +6,7 @@ import { loadPhotos } from './scene/photos.js';
 import { exportBlenderPython, exportGLB, exportOBJ } from './export/exporters.js';
 import { SAMPLE_PLANS } from './data/samplePlans.js';
 import { isFlat, placeInRoom, snapItem } from './geometry/fit.js';
-import { detectRooms, roomAt, roomNames, roomsOf } from './geometry/rooms.js';
+import { chosenRoom, detectRooms, roomAt, roomNames, roomsOf } from './geometry/rooms.js';
 import { defaultFactor, fmt, parseLength } from './utils/units.js';
 import { $, h, isNarrow, loadImage, readFile, toast } from './ui/dom.js';
 import { initLibrary } from './ui/library.js';
@@ -114,8 +114,16 @@ const app = {
   fitPlan: () => editor.fitToContent(),
   drawPlan: () => editor.render(),
   focusRoom(id) {
-    if (state.mode === '3d') viewer.setFocusRoom(id);
-    else { state.focusRoom = id; state.selected = null; store.emit('selection'); }
+    if (state.mode === '3d') {
+      if (state.selected?.type === 'floor') state.selected = null;
+      viewer.setFocusRoom(id);
+      if (id && view() === 'walk') { viewer.applyCameraMode('walk', true); toast(roomNames(roomsOf(state), state).get(id)); }
+    } else {
+      state.focusRoom = id; state.selected = null;
+      const room = roomsOf(state).find((r) => r.id === id);
+      if (room) editor.goTo(room); else editor.fitToContent();
+      store.emit('selection');
+    }
   },
   remove() { if (store.deleteSelected()) toast('Removed. Undo brings it back.'); },
   duplicate() { store.duplicateSelected(); },
@@ -253,7 +261,7 @@ function add(item, how = 'wall') {
   }
   const rooms = roomsOf(state);
   const sel = state.selected?.type === 'furniture' && store.getFurniture(state.selected.id);
-  const room = rooms.find((r) => r.id === state.focusRoom) || (sel && roomAt(rooms, sel.x, sel.y)) || [...rooms].sort((a, b) => b.area - a.area)[0];
+  const room = chosenRoom(rooms, state) || (sel && roomAt(rooms, sel.x, sel.y)) || [...rooms].sort((a, b) => b.area - a.area)[0];
   let at = { x: 0, y: 0, rotation: 0, fits: true };
   const mount = mountOf(item);
   if (room) {
@@ -281,7 +289,7 @@ const draggable = initDragIn({
     if (mountOf(item) === 'ceiling') item.elevation = Math.max(0, app.height() - item.height);
     if (item.model === 'stairs') item.height = app.height() + SLAB;
     if (mountOf(item) === 'small') item.elevation = 0;
-    const at = (roomsOf(state).find((r) => r.id === state.focusRoom) || roomsOf(state)[0])?.center || { x: 0, y: 0 };
+    const at = (chosenRoom(roomsOf(state), state) || roomsOf(state)[0])?.center || { x: 0, y: 0 };
     const before = store.history.length;
     const placed = store.addFurniture({ ...item, x: at.x, y: at.y });
     stepped = store.history.length > before;
@@ -400,11 +408,11 @@ function renderFloors() {
 function renderRoomPicker() {
   const rooms = roomsOf(state);
   const names = roomNames(rooms, state);
-  $('sel-room').replaceChildren(h('option', { value: '', selected: !state.focusRoom }, 'Whole home'), ...rooms.map((r) => h('option', { value: r.id, selected: r.id === state.focusRoom }, names.get(r.id))));
+  const now = chosenRoom(rooms, state)?.id;
+  $('sel-room').replaceChildren(h('option', { value: '', selected: !now }, 'Whole home'), ...rooms.map((r) => h('option', { value: r.id, selected: r.id === now }, names.get(r.id))));
 }
 $('sel-room').addEventListener('change', (e) => {
-  viewer.setFocusRoom(e.target.value || null);
-  if (view() === 'walk') viewer.applyCameraMode('walk', true);
+  app.focusRoom(e.target.value || null);
 });
 $('btn-corner').addEventListener('click', () => viewer.frame('corner'));
 $('btn-top').addEventListener('click', () => viewer.frame('top'));
@@ -499,7 +507,7 @@ function refresh(reason) {
   if (reason === 'move') return;
   renderSelBar();
   renderFloors();
-  if (state.mode === '2d') renderRoomPicker();
+  if (state.mode === '2d' || reason === 'selection') renderRoomPicker();
   $('btn-undo').disabled = !store.history.length;
   $('btn-redo').disabled = !store.future.length;
   $('btn-evening').setAttribute('aria-pressed', String(Boolean(state.settings.evening)));

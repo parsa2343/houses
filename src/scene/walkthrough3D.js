@@ -19,7 +19,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { windowGlass, buildHouse3D, roomMeta } from './houseBuilder.js';
 import { buildFurniture, placeFurniture, furnitureColliders } from './furnitureBuilder.js';
 import { repaintSurfaces, setLampLevel, slotMaterial } from './materials.js';
-import { isIndoors, pointInPolygon, roomAt, roomNames, sidesOf } from '../geometry/rooms.js';
+import { chosenRoom, isIndoors, pointInPolygon, roomAt, roomNames, sidesOf } from '../geometry/rooms.js';
 import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
 import { WARMTH, isFire, isLamp, isLit, lampColor, warmthOf } from '../furniture/warmth.js';
 import { loadLight, saveLight } from '../platform.js';
@@ -1513,10 +1513,17 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   standAt({ x, z, feet = 0, yaw, pitch }) {
     this.setFov();
     this.feet = this.lift = feet;
-    this.camera.position.set(x, feet + this.eyeHeight, z);
+    this.camera.position.set(x, feet + this.eyesAt(x, z), z);
     this.yaw = yaw;
     this.pitch = pitch;
     this.updateFirstPersonCameraRotation();
+  }
+
+  /** Eye height above your feet: under a sloped ceiling you stoop. */
+  eyesAt(x, z) {
+    if (!this.attic || this.outdoors) return this.eyeHeight;
+    const low = Math.min(...[[0, 0], [0.16, 0], [-0.16, 0], [0, 0.16], [0, -0.16]].map(([a, b]) => this.attic.at(x + a, z + b)));
+    return Math.max(0.7, Math.min(this.eyeHeight, low - Math.min(0, this.feet) - 0.14));
   }
 
   /** Standing in the garden rather than in a room. */
@@ -1558,7 +1565,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const s = Math.hypot(x - r.center.x, y - r.center.y) + (long ? Math.abs(x - r.center.x) : Math.abs(y - r.center.y)) * 0.5;
       if (s > best.s) best = { x, y, s };
     }
-    this.camera.position.set(best.x, this.eyeHeight, best.y);
+    this.camera.position.set(best.x, this.eyesAt(best.x, best.y), best.y);
     this.yaw = Math.atan2(best.x - r.center.x, best.y - r.center.y);
     this.pitch = -0.1;
     this.updateFirstPersonCameraRotation();
@@ -1569,7 +1576,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.setFov();
     if (this.rooms.length && !isIndoors(this.rooms, spawn.x, spawn.y)) { this.enterRoom([...this.rooms].sort((a, b) => b.area - a.area)[0]); return; }
     this.feet = this.lift = 0;
-    this.camera.position.set(spawn.x, this.eyeHeight, spawn.y);
+    this.camera.position.set(spawn.x, this.eyesAt(spawn.x, spawn.y), spawn.y);
     // 2D angle 0 = +X, Three.js yaw 0 = -Z, so convert cleanly:
     this.yaw = -(spawn.angle || 0) - Math.PI / 2;
     this.pitch = 0;
@@ -1852,11 +1859,12 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const el = (tag, attrs, text) => { const n = document.createElementNS(SVG, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text !== undefined) n.textContent = text; out.push(n); return n; };
     const placed = [];
     const label = (x, y, text, cls) => {
-      const w = text.length * 7 + 14;
+      const big = cls === 'chosen' ? 4 : 0;
+      const w = text.length * (big ? 8.4 : 7) + 14 + big * 2;
       // Skip a label that would sit on one already drawn
-      if (placed.some((q) => Math.abs(q.x - x) < (q.w + w) / 2 && Math.abs(q.y - y) < 20)) return;
+      if (!big && placed.some((q) => Math.abs(q.x - x) < (q.w + w) / 2 && Math.abs(q.y - y) < 20)) return;
       placed.push({ x, y, w });
-      el('rect', { x: x - w / 2, y: y - 10, width: w, height: 20, rx: 5, class: cls });
+      el('rect', { x: x - w / 2, y: y - 10 - big, width: w, height: 20 + big * 2, rx: 5, class: cls });
       el('text', { x, y: y + 4.5, class: cls }, text);
     };
     const dim = (a, b, text, cls) => {
@@ -1916,9 +1924,18 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       dim([b.minX, 0, z], [b.maxX, 0, z], fmt(b.maxX - b.minX, u), 'room');
       dim([x, 0, b.minY], [x, 0, b.maxY], fmt(b.maxY - b.minY, u), 'room');
     }
+    // The room you chose is outlined and its name stands out, whatever else is shown
+    const chosen = !sel && chosenRoom(this.rooms, state);
+    const names = roomNames(this.rooms, state);
+    if (chosen) {
+      const ring = chosen.poly.map((q) => px(q.x, 0.03, q.y));
+      if (ring.every(Boolean)) el('path', { d: `M${ring.join('L')}Z`, class: 'ring' });
+      const p = px(chosen.center.x, 0.05, chosen.center.y);
+      if (p) { label(p[0], p[1], names.get(chosen.id), 'chosen'); el('text', { x: p[0], y: p[1] + 29, class: 'area' }, fmtDims([chosen.width, chosen.depth], u)); }
+    }
     if (this.showDims && !room && !sel) {
-      const names = roomNames(this.rooms, state);
       for (const r of this.rooms) {
+        if (r === chosen) continue;
         const p = px(r.center.x, 0.05, r.center.y);
         if (!p || r.area < 1.2) continue;
         label(p[0], p[1], names.get(r.id), 'name');
@@ -1986,7 +2003,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
     const gap = this.feet - this.lift;
     this.lift = Math.abs(gap) < 0.002 ? this.feet : this.lift + gap * Math.min(1, dt * 14);
-    this.camera.position.y = this.lift + this.eyeHeight;
+    const { x, z, y } = this.camera.position;
+    const eyes = this.lift + this.eyesAt(x, z);
+    this.camera.position.y = this.attic && eyes > y ? y + (eyes - y) * Math.min(1, dt * 12) : eyes;
   }
 
   /** The full step if there is floor or a stair within reach of a foot, else a slide along one axis, else none. */

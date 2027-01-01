@@ -8,7 +8,7 @@ import { FLOORS } from '../scene/materials.js';
 import { facing, paintFace, paintOf, wallFaces } from '../geometry/faces.js';
 import { roomMeta } from '../scene/houseBuilder.js';
 import { clearances, findConflicts, isFlat } from '../geometry/fit.js';
-import { pointInPolygon, roomNames, roomsOf } from '../geometry/rooms.js';
+import { chosenRoom, pointInPolygon, roomNames, roomsOf } from '../geometry/rooms.js';
 import { defaultFactor, fmt, fmtArea, fmtDims, parseLength } from '../utils/units.js';
 import { $, field, h, loadImage, readFile, select, toast, unitSwitch } from './dom.js';
 import { thumb } from './thumbs.js';
@@ -250,15 +250,33 @@ export function initInspector(store, app) {
 
   // ------------------------------------------------------------- rooms
 
+  const WALLS = { x: { auto: 'Best wall', left: 'Left wall', right: 'Right wall' }, y: { auto: 'Best wall', top: 'Top wall', bottom: 'Bottom wall' } };
+  const mover = { x: 'auto', y: 'auto' };
+  const STOPS = { wall: 'another wall is in the way', stairs: 'the stairs are in the way', angle: 'its wall there is angled. Drag its corners in the floor plan' };
+  /** Width or depth of a room, typed in, and the wall that moves for it. */
+  function roomSize(r, k) {
+    const now = k === 'x' ? r.width : r.depth;
+    const label = k === 'x' ? 'Width' : 'Depth';
+    const input = h('input', { type: 'text', inputmode: 'text', autocomplete: 'off', value: fmt(now, units()), onfocus: (e) => e.target.select(), onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
+      onchange: (e) => {
+        const v = parseLength(e.target.value, defaultFactor(units()));
+        if (!Number.isFinite(v) || v <= 0) { toast(`"${e.target.value}" is not a length. Try 410 cm or 12' 1".`); e.target.value = fmt(now, units()); return; }
+        const d = store.resizeRoom(r, k, v, mover[k] === 'auto' ? null : mover[k]);
+        if (!d.by) { e.target.value = fmt(now, units()); if (d.why) toast(`The ${label.toLowerCase()} cannot change: ${STOPS[d.why]}.`); } else if (d.why) toast(`${label} is now ${fmt(now + d.by, units())}: ${STOPS[d.why]}.`);
+        else toast(`The ${d.side} wall moved. Undo puts it back.`);
+      } });
+    return h('div', { class: 'duo' }, field(label, input), field('Moves', select(WALLS[k], mover[k], (v) => { mover[k] = v; })));
+  }
+
   function roomView(r, names) {
     const meta = roomMeta(store.state, r) || {};
     const inside = (m) => pointInPolygon(m.x, m.y, r.poly);
     const set = (patch) => store.setRoomMeta(r, patch, inside);
     const floor = meta.floorStyle || store.state.settings.floorStyle;
     return [
-      head(h('input', { type: 'text', class: 'title-input', value: names.get(r.id), 'aria-label': 'Room name', maxlength: 40, onchange: (e) => set({ name: e.target.value.trim() }) }), btn('All rooms', () => app.focusRoom(null), 'small quiet')),
-      h('dl', { class: 'facts' }, h('div', {}, h('dt', {}, 'Clear width'), h('dd', {}, fmt(r.width, units()))), h('div', {}, h('dt', {}, 'Clear depth'), h('dd', {}, fmt(r.depth, units()))), h('div', {}, h('dt', {}, 'Floor area'), h('dd', {}, fmtArea(r.area, units())))),
-      h('div', { class: 'sec-head' }, h('span', { class: 'note' }, 'Measurements in'), unitSwitch(units(), app.setUnits)),
+      head(h('input', { type: 'text', class: 'title-input', value: names.get(r.id), 'aria-label': 'Room name', maxlength: 40, onchange: (e) => set({ name: e.target.value.trim() }) }), h('div', { class: 'actions' }, store.state.selected?.type === 'floor' && btn('Go to room', () => app.focusRoom(r.id), 'small soft'), btn('All rooms', () => app.focusRoom(null), 'small quiet'))),
+      section('Size', roomSize(r, 'x'), roomSize(r, 'y'), h('p', { class: 'note' }, `Between wall faces. Floor area ${fmtArea(r.area, units())}. The rooms behind the wall that moves grow or shrink with it.`),
+        h('div', { class: 'sec-head' }, h('span', { class: 'note' }, 'Measurements in'), unitSwitch(units(), app.setUnits))),
       section('Floor', field('Finish', select(Object.fromEntries(Object.entries(FLOORS).map(([k, f]) => [k, f.label])), floor, (v) => set({ floorStyle: v, floorColor: null }))),
         h('div', { class: 'swatches' }, color(meta.floorColor || FLOORS[floor]?.color || '#cda57a', (v) => { const m = store.state.roomMeta.find(inside); if (m) m.floorColor = v; else store.state.roomMeta.push({ x: r.center.x, y: r.center.y, floorColor: v }); }), h('span', { class: 'note' }, 'Floor colour'))),
     ];
@@ -286,10 +304,10 @@ export function initInspector(store, app) {
   function render(reason) {
     if (reason === 'move') { live?.(); return; }
     live = null;
-    const { selected: s, doors, windows, focusRoom } = store.state;
+    const { selected: s, doors, windows } = store.state;
     const rooms = roomsOf(store.state);
     const names = roomNames(rooms, store.state);
-    const room = rooms.find((r) => r.id === focusRoom);
+    const room = chosenRoom(rooms, store.state);
     let body = null;
     if (s?.type === 'furniture') { const f = store.getFurniture(s.id); body = f && furniture(f); }
     else if (s?.type === 'wall') { const w = store.getWall(s.id); body = w && wall(w); }

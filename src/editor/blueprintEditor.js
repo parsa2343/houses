@@ -9,7 +9,7 @@ import { pointOnWall } from '../geometry/faces.js';
 import { footprint } from '../furniture/parts.js';
 import { itemParts, itemSlots } from '../furniture/catalog.js';
 import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
-import { roomNames, roomsOf } from '../geometry/rooms.js';
+import { chosenRoom, roomAt, roomNames, roomsOf } from '../geometry/rooms.js';
 import { fmt, fmtArea, fmtDims } from '../utils/units.js';
 
 const ACCENT = '#14573f';
@@ -226,6 +226,15 @@ export class BlueprintEditor {
     const cy = (minY + maxY) / 2;
     this.panX = this.width / 2 - cx * this.zoom;
     this.panY = this.height / 2 - cy * this.zoom;
+    this.render();
+  }
+
+  /** Brings one room to the middle, large enough to work on. */
+  goTo(room) {
+    const b = room.bounds;
+    this.zoom = Math.max(14, Math.min(150, Math.min(this.width / (b.maxX - b.minX + 2.4), this.height / (b.maxY - b.minY + 2.4))));
+    this.panX = this.width / 2 - ((b.minX + b.maxX) / 2) * this.zoom;
+    this.panY = this.height / 2 - ((b.minY + b.maxY) / 2) * this.zoom;
     this.render();
   }
 
@@ -497,7 +506,10 @@ export class BlueprintEditor {
     // Select tool: tap objects to select/drag, or drag empty space with 1 finger to pan
     const hit = this.hitTest(wpt.x, wpt.y);
     if (!hit) {
-      this.store.state.selected = null;
+      // A tap on a floor chooses that room; a drag moves the plan
+      const room = roomAt(roomsOf(this.store.state), wpt.x, wpt.y);
+      if (!room) this.store.state.focusRoom = null;
+      this.store.state.selected = room && { type: 'floor', id: room.id };
       this.store.emit('selection');
       this.isPanning = true;
       this.panStart = { x: sx, y: sy, panX: this.panX, panY: this.panY };
@@ -1062,11 +1074,12 @@ export class BlueprintEditor {
     const rooms = roomsOf(state);
     const u = state.settings.units;
     const names = roomNames(rooms, state);
+    const chosen = chosenRoom(rooms, state);
     ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     for (const r of rooms) {
-      ctx.fillStyle = state.focusRoom === r.id ? '#e8f2ed' : '#ffffff';
+      ctx.fillStyle = chosen === r ? '#dcefe5' : '#ffffff';
       ctx.globalAlpha = state.blueprint.image && state.blueprint.visible ? 0.25 : 1;
       ctx.beginPath();
       r.poly.forEach((q, i) => { const p = this.worldToScreen(q.x, q.y); if (i) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y); });
@@ -1095,9 +1108,16 @@ export class BlueprintEditor {
       for (const r of rooms) {
         const p = this.worldToScreen(r.center.x, r.center.y);
         const wide = r.width * this.zoom;
-        if (wide < 60) continue;
+        if (wide < 60 && r !== chosen) continue;
         const text = (t, y, font, color) => { ctx.font = font; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 4; ctx.strokeText(t, p.x, y); ctx.fillStyle = color; ctx.fillText(t, p.x, y); };
-        text(names.get(r.id), p.y - 9, `600 14px ${FONT}`, '#15181c');
+        if (r === chosen) {
+          ctx.font = `700 15px ${FONT}`;
+          const w = ctx.measureText(names.get(r.id)).width + 22;
+          ctx.fillStyle = '#14573f';
+          ctx.beginPath(); ctx.roundRect(p.x - w / 2, p.y - 25, w, 26, 7); ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(names.get(r.id), p.x, p.y - 11);
+        } else text(names.get(r.id), p.y - 9, `600 14px ${FONT}`, '#15181c');
         text(wide > 150 ? `${fmtDims([r.width, r.depth], u)} · ${fmtArea(r.area, u)}` : fmtArea(r.area, u), p.y + 9, `500 13px ${FONT}`, '#4b525b');
       }
       ctx.restore();

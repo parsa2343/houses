@@ -28,22 +28,33 @@ import { fmt, fmtDims } from '../utils/units.js';
 import { pointOnWall } from '../geometry/faces.js';
 import { buildOutside, hasOutside, outsideEvening } from './outside.js';
 import { stairsOf } from '../geometry/storeys.js';
-import { endsOf, heightAt, isStairs, tucked, beneath, SLAB } from '../furniture/stairs.js';
+import { endsOf, heightAt, isStairs, openingOf, tucked, beneath, SLAB } from '../furniture/stairs.js';
 import { quality } from '../utils/quality.js';
 
 const STUB = 0.1;
 const BLACK = new THREE.Color(0, 0, 0);
 const discGeometry = new THREE.CylinderGeometry(0.17, 0.15, 0.055, 40);
 /** Small round lights set into the ceiling of a room, in even rows. */
-function spotsIn({ room, x, z }, attic) {
+function spotsIn({ room, x, z }, attic, open) {
   const { minX, maxX, minY, maxY } = room.bounds;
   const [nx, nz] = [maxX - minX, maxY - minY].map((v) => Math.max(1, Math.min(6, Math.round(v / 1.5))));
   const list = [];
   for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
     const [px, pz] = [minX + ((i + 0.5) * (maxX - minX)) / nx, minY + ((j + 0.5) * (maxY - minY)) / nz];
-    if (pointInPolygon(px, pz, room.poly) && !(attic && attic.at(px, pz) < attic.H - 0.02)) list.push(new THREE.CylinderGeometry(0.052, 0.052, 0.012, 24).translate(px - x, 0.026, pz - z));
+    if (pointInPolygon(px, pz, room.poly) && !open(px, pz, 0.08) && !(attic && attic.at(px, pz) < attic.H - 0.02)) list.push(new THREE.CylinderGeometry(0.052, 0.052, 0.012, 24).translate(px - x, 0.026, pz - z));
   }
   return list.length ? mergeGeometries(list) : discGeometry.clone();
+}
+/** The place nearest to (x, z) where a room has a ceiling, clear of its walls; null when it has none. */
+function ceilingNear(r, x, z, open) {
+  const { minX, maxX, minY, maxY } = r.bounds;
+  let best = null;
+  for (let px = minX + 0.3; px <= maxX - 0.3 + 1e-6; px += 0.1) for (let pz = minY + 0.3; pz <= maxY - 0.3 + 1e-6; pz += 0.1) {
+    const d = Math.hypot(px - x, pz - z);
+    if ((best && d >= best.d) || open(px, pz, 0.28) || ![[0.28, 0], [-0.28, 0], [0, 0.28], [0, -0.28]].every(([a, b]) => pointInPolygon(px + a, pz + b, r.poly))) continue;
+    best = { x: px, z: pz, d };
+  }
+  return best;
 }
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -559,14 +570,53 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   ceilingLights() {
     const lit = new Set(this.store.state.furniture.filter((f) => isLamp(f) && !isFire(f)).map((f) => roomAt(this.rooms, f.x, f.y)?.id));
     const hung = this.store.state.furniture.filter((f) => f.model === 'pendant' || (f.lamp && f.category === 'ceiling'));
+    const open = this.openCeiling();
     return this.rooms.map((r) => {
       let { x } = r.center;
       let z = r.center.y;
       if (this.attic && this.attic.at(x, z) < this.attic.H - 0.02) { const p = this.attic.P(this.attic.alongX ? x : z, this.attic.middle); if (pointInPolygon(p.x, p.y, r.poly)) [x, z] = [p.x, p.y]; } // off the slope
       // Beside a pendant that hangs in the middle, not through it
       if (hung.some((f) => Math.hypot(f.x - x, f.y - z) < 0.6)) x = [x + 0.9, x - 0.9].find((q) => pointInPolygon(q, z, r.poly)) ?? x;
-      return { room: r, x, z, on: roomMeta(this.store.state, r)?.light ?? (lit.has(r.id) && !this.store.state.settings.recessed ? false : undefined) };
-    });
+      let y = this.bounds.maxWallH - 0.03;
+      let wall = null;
+      // Above a flight of stairs there is no ceiling: to the nearest place that has one, else on a wall
+      if (open(x, z, 0.2)) {
+        const at = ceilingNear(r, x, z, open);
+        if (at) ({ x, z } = at); else { wall = this.wallLight(r); if (!wall) return null; ({ x, y, z } = wall); }
+      } else if (this.attic) y = Math.min(y, this.attic.at(x, z) - 0.03);
+      return { room: r, x, y, z, wall, on: roomMeta(this.store.state, r)?.light ?? (lit.has(r.id) && !this.store.state.settings.recessed ? false : undefined) };
+    }).filter(Boolean);
+  }
+
+  /** (x, z, margin) -> whether the ceiling is open there, for stairs to the storey above. */
+  openCeiling() {
+    const holes = this.hasAbove ? stairsOf(this.store.state).map((s) => openingOf(s).map((e) => e.a)) : [];
+    return (x, z, margin = 0) => holes.some((h) => [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].some(([a, b]) => pointInPolygon(x + a * margin, z + b * margin, h)));
+  }
+
+  /** A place for a light on the walls of a stairwell: on a clear stretch, well above the steps. */
+  wallLight(r) {
+    const { walls, doors, windows } = this.store.state;
+    let best = null;
+    for (const e of r.edges) {
+      const w = walls.find((q) => q.id === e.wallId);
+      const l = Math.abs(e.u1 - e.u0);
+      if (!w || l < 0.5) continue;
+      for (const t of [0, -0.25, 0.25]) {
+        const [cx, cz] = [e.mx - e.ny * l * t, e.my + e.nx * l * t];
+        const { u } = pointOnWall(w, cx, cz);
+        const long = Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
+        if ([...doors, ...windows].some((d) => d.wallId === w.id && Math.abs(d.t * long - u) < d.width / 2 + 0.25)) continue;
+        const inset = (w.thickness || 0.12) / 2 + 0.028;
+        const [x, z] = [cx - e.nx * inset, cz - e.ny * inset];
+        const y = Math.min(this.bounds.maxWallH, w.height || 9) - 0.4;
+        if (!pointInPolygon(x - e.nx * 0.1, z - e.ny * 0.1, r.poly)) continue;
+        const step = Math.max(0, ...stairsOf(this.store.state).map((s) => heightAt(s, x - e.nx * 0.2, z - e.ny * 0.2) ?? 0));
+        const score = Math.min(1.6, y - step) + Math.min(l, 2) * 0.2 - Math.abs(t) * 0.1;
+        if (y - step > 0.4 && (!best || score > best.score)) best = { x, y, z, nx: e.nx, nz: e.ny, score };
+      }
+    }
+    return best;
   }
 
   ceilingLit(room) { return this.ceilingLights().find((l) => l.room.id === room.id)?.on ?? Boolean(this.store.state.settings.evening); }
@@ -575,11 +625,14 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     if (!this.ceilingGroup) return [];
     for (const m of this.discs || []) m.parent?.remove(m);
     const lights = this.ceilingLights();
+    const spots = this.store.state.settings.recessed;
+    const open = this.openCeiling();
     this.discs = lights.map((l) => {
-      const m = new THREE.Mesh(this.store.state.settings.recessed ? spotsIn(l, this.attic) : discGeometry, slotMaterial({ kind: 'light', color: '#fff6e8', warmth: WARMTH.usual, on: l.on }));
-      m.position.set(l.x, this.bounds.maxWallH - 0.03, l.z);
+      const m = new THREE.Mesh(spots && !l.wall ? spotsIn(l, this.attic, open) : discGeometry, slotMaterial({ kind: 'light', color: '#fff6e8', warmth: WARMTH.usual, on: l.on }));
+      m.position.set(l.x, l.y, l.z);
+      if (l.wall) m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(l.wall.nx, 0, l.wall.nz));
       m.name = 'CeilingLight';
-      m.userData.sharedGeo = !this.store.state.settings.recessed;
+      m.userData.sharedGeo = !(spots && !l.wall);
       this.ceilingGroup.add(m);
       return m;
     });
@@ -610,7 +663,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
         on: f.options?.on,
       };
     });
-    for (const l of this.ceilingLights()) out.push({ on: l.on, x: l.x, y: this.bounds.maxWallH - 0.16, z: l.z, power: Math.min(9, 3 + l.room.area * 0.4), color: lampColor(WARMTH.usual) });
+    for (const l of this.ceilingLights()) out.push({ on: l.on, x: l.x - (l.wall?.nx || 0) * 0.13, y: l.wall ? l.y : l.y - 0.13, z: l.z - (l.wall?.nz || 0) * 0.13, power: Math.min(9, 3 + l.room.area * 0.4), color: lampColor(WARMTH.usual) });
     for (const l of out) l.name = `lamp ${[l.x, l.y, l.z, l.power].map((v) => v.toFixed(3))}`;
     return out.slice(0, 24);
   }

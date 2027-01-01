@@ -101,7 +101,10 @@ export function initHouses(store, app) {
   const holder = h('div', { class: 'houses' });
   function paintList() {
     if (dlg.contains(document.activeElement) && holder.contains(document.activeElement) && edit?.what === 'rename') return; // someone is typing
-    holder.replaceChildren(...[...list, ...given].map((q) => {
+    // One that comes with the app shows only to those without a home of that name, once it is known what they have
+    const same = (p, q) => p.name.trim().toLowerCase() === q.name.trim().toLowerCase();
+    const extra = state === 'loading' ? [] : given.filter((q) => !list.some((p) => same(p, q)));
+    holder.replaceChildren(...[...list, ...extra].map((q) => {
       const mine = q.place !== 'given';
       const when = new Date(q.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
       const mode = edit?.id === q.id ? edit.what : '';
@@ -143,7 +146,7 @@ export function initHouses(store, app) {
         photos.length > 0 && h('div', { class: 'photo-strip big many' }, photos.map((p, i) => h('button', { type: 'button', disabled: busy, 'aria-label': `Use photo ${i + 1}`, onclick: () => choose(p.get) }, h('img', { src: p.src, alt: '' })))));
     }), ...[state === 'loading' && h('p', { class: 'note', role: 'status' }, 'Looking for your houses…'),
       state === 'failed' && h('p', { class: 'note', role: 'status' }, 'Houses saved to your account cannot be reached right now.'),
-      state === 'ready' && !list.length && h('p', { class: 'note' }, 'Nothing saved yet.')].filter(Boolean));
+      state === 'ready' && !list.length && !extra.length && h('p', { class: 'note' }, 'Nothing saved yet.')].filter(Boolean));
   }
   function render() {
     const current = now();

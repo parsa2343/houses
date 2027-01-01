@@ -9,6 +9,7 @@ import { PLAN_KEY, planPicture } from './planPicture.js';
 import { readCameras } from '../cv/matchPhotos.js';
 import { clearWays } from '../geometry/walkways.js';
 import { stairsOf } from '../geometry/storeys.js';
+import { detectRooms, pointInPolygon, roomAt } from '../geometry/rooms.js';
 import { genId } from '../state/store.js';
 import { matchLevel, stopsAll } from './matchRooms.js';
 import { track } from './progress.js';
@@ -93,6 +94,7 @@ export function initHouse(store, app) {
         house.report.left.length > 0 && h('p', { class: 'note' }, `In the room table but not placed: ${house.report.left.join(', ')}.`),
         house.report.guessed.length && h('p', { class: 'note' }, `Not shown anywhere, so estimated: ${house.report.guessed.join('; ')}.`),
         house.missed?.length > 0 && h('p', { class: 'note' }, `Seen but without a free place: ${house.missed.slice(0, 12).join(', ')}.`),
+        house.seen && house.unseen?.length > 0 && h('p', { class: 'note' }, h('strong', {}, 'In no photo, so guessed: '), `${house.unseen.join(', ')}. Once the house is open, tap such a room and add photos of it.`),
         house.match && h('p', { class: 'note' }, house.match.stopped ? 'Your Claude usage limit stopped the comparison with your photos. Compare again later.' : `Compared with your photos: ${house.match.done} ${house.match.done === 1 ? 'difference' : 'differences'} put right.${house.match.left.length ? ` Still different: ${house.match.left.slice(0, 10).join('; ')}.` : ''}`),
         house.report.sources.length && h('p', { class: 'note' }, 'Found on ', ...house.report.sources.flatMap((s, i) => [i ? ', ' : '', h('a', { href: s, target: '_blank', rel: 'noopener noreferrer' }, new URL(s).hostname.replace(/^www\./, ''))])),
         h('div', { class: 'actions' },
@@ -141,6 +143,23 @@ export function initHouse(store, app) {
       out.push(new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88)));
     }
     return Promise.all(out);
+  }
+
+  /** Notes on every room whether a photo showed it and whether its size was listed, so that the app can say so. */
+  function markGuesses(house, pictures) {
+    const cams = house.levels.map((l) => l.cameras || []);
+    if (pictures && !cams.some((c) => c.length)) return; // where the photos were taken is not known
+    house.levels.forEach((l, i) => {
+      const rooms = detectRooms(l.walls);
+      const seen = new Set(cams[i].flatMap((c) => [c.room, roomAt(rooms, c.x + (c.toX - c.x) * 0.85, c.y + (c.toY - c.y) * 0.85)?.id]));
+      for (const r of rooms) {
+        let m = l.roomMeta.find((q) => pointInPolygon(q.x, q.y, r.poly));
+        if (!m) { m = { ...r.center }; l.roomMeta.push(m); }
+        if (!seen.has(r.id)) m.guess = true; else m.photos = cams[i].filter((c) => c.room === r.id).length || 1;
+        if (house.work[i].rooms.some((q) => q.listed && q.name === m.name)) m.sized = true;
+      }
+    });
+    house.unseen = house.levels.flatMap((l) => l.roomMeta.filter((m) => m.guess && m.name).map((m) => `${m.name} (${l.name.toLowerCase()})`));
   }
 
   /** Every storey against the photos of it: the same views side by side, and what differs put right. */
@@ -284,6 +303,7 @@ export function initHouse(store, app) {
         }));
         if (run.signal.aborted) return;
         house.levels.forEach((l, i) => { for (const k of ['furniture', 'doors', 'windows']) for (const q of l[k]) q.id ||= genId(k[0]); const w = clearWays(l, stairsOf(house.levels[i - 1])); house.missed = [...(house.missed || []), ...w.out]; });
+        markGuesses(house, pictures);
         if (pictures) await compare(house, sample, most, run.signal);
         if (run.signal.aborted) return;
       }

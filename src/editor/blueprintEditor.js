@@ -9,7 +9,7 @@ import { pointOnWall } from '../geometry/faces.js';
 import { footprint } from '../furniture/parts.js';
 import { itemParts, itemSlots } from '../furniture/catalog.js';
 import { clearances, corners, findConflicts, isFlat, snapItem } from '../geometry/fit.js';
-import { chosenRoom, roomAt, roomNames, roomsOf } from '../geometry/rooms.js';
+import { chosenRoom, knownOf, roomAt, roomNames, roomsOf } from '../geometry/rooms.js';
 import { fmt, fmtArea, fmtDims } from '../utils/units.js';
 
 const ACCENT = '#14573f';
@@ -1119,6 +1119,7 @@ export class BlueprintEditor {
           ctx.fillText(names.get(r.id), p.x, p.y - 11);
         } else text(names.get(r.id), p.y - 9, `600 14px ${FONT}`, '#15181c');
         text(wide > 150 ? `${fmtDims([r.width, r.depth], u)} · ${fmtArea(r.area, u)}` : fmtArea(r.area, u), p.y + 9, `500 13px ${FONT}`, '#4b525b');
+        if (wide > 90 && r.depth * this.zoom > 80 && knownOf(r, state).guess) text('No photo: guessed', p.y + 26, `600 12px ${FONT}`, '#8a5a00');
       }
       ctx.restore();
     };

@@ -6,7 +6,8 @@ import { CATALOG } from '../furniture/catalog.js';
 import { FLOORS } from '../scene/materials.js';
 import { corners, overlaps, snapItem, standing, wallRect } from '../geometry/fit.js';
 import { paintFace, pointOnWall } from '../geometry/faces.js';
-import { detectRooms, pointInPolygon, roomAt, roomNames } from '../geometry/rooms.js';
+import { resizeRoom } from '../geometry/resize.js';
+import { detectRooms, knownOf, pointInPolygon, roomAt, roomNames } from '../geometry/rooms.js';
 import { hex, num, readPieces } from './roomFromPhotos.js';
 
 const cm = (v) => Math.round(v * 100);
@@ -28,10 +29,11 @@ export function describe(level, only = null) {
   const tag = (kind, id) => { const k = `${kind}${[...ids.keys()].filter((q) => q[0] === kind).length + 1}`; ids.set(k, id); return k; };
   const openings = (items, kind) => items.flatMap((o) => { const w = wall.get(o.wallId); const p = w && placeOf(w, o); return p && near(p.x, p.y) ? [`${tag(kind, o.id)} ${kind === 'd' ? o.style : 'window'} at ${cm(p.x)},${cm(p.y)}, ${cm(o.width)} wide, ${cm(o.height)} high${kind === 'w' ? `, sill ${cm(o.sillHeight)}` : ''}`] : []; });
   const meta = (r) => level.roomMeta.find((m) => pointInPolygon(m.x, m.y, r.poly));
+  const guessed = shown.filter((r) => { const m = knownOf(r, level); return m.guess && !m.sized; });
   return {
-    ids, shown, names,
+    ids, shown, names, guessed, anew: shown.some((r) => knownOf(r, level).guess),
     text: `ROOMS, as corners in centimetres seen from above, x to the right and y down:
-${shown.map((r) => `- ${names.get(r.id)}: ${r.poly.map((p) => `${cm(p.x)},${cm(p.y)}`).join(' ')}; floor ${meta(r)?.floorStyle || 'as the house'}${meta(r)?.floorColor ? ` ${meta(r).floorColor}` : ''}`).join('\n')}
+${shown.map((r) => `- ${names.get(r.id)}: ${r.poly.map((p) => `${cm(p.x)},${cm(p.y)}`).join(' ')}; floor ${meta(r)?.floorStyle || 'as the house'}${meta(r)?.floorColor ? ` ${meta(r).floorColor}` : ''}${guessed.includes(r) ? `; SIZE GUESSED, now ${cm(r.width)} wide and ${cm(r.depth)} deep` : ''}${knownOf(r, level).guess ? '; never seen in a photo before, all in it is a guess' : ''}`).join('\n')}
 DOORS AND OPENINGS: ${openings(level.doors, 'd').join('; ') || 'none'}
 WINDOWS: ${openings(level.windows, 'w').join('; ') || 'none'}
 PIECES: ${level.furniture.filter((f) => near(f.x, f.y)).map((f) => (f.model === 'stairs' ? `stairs at ${cm(f.x)},${cm(f.y)}` : `${tag('f', f.id)} ${f.model || f.name} at ${cm(f.x)},${cm(f.y)}, ${cm(f.width)}x${cm(f.depth)}x${cm(f.height)}, rot ${turnOf(f)}${f.elevation > 0.02 ? `, ${cm(f.elevation)} up` : ''}`)).join('; ') || 'none'}`,
@@ -55,8 +57,8 @@ HOW TO COMPARE
 For each photo go from its left edge to its right edge, first along the floor, then at the height of the eyes, then along the ceiling line. Name what stands there, and check it in the planner's room: is it there, against the same wall, in the same order, with the same gaps, size, shape and colour? Use the line where floor and wall meet to judge distances, and things of known size: a door is 203 high and about 80 wide, a counter 91 high, a dining seat 46, an outlet 30 above the floor.
 Check in this order: 1 doors, openings and windows, on the right wall, of the right kind. 2 what is built in: low walls, cabinets, fireplace, fixtures. 3 large furniture, its wall and which way it faces. 4 small pieces, pictures, lamps, plants, rugs, curtains. 5 colours of walls and floor in even light.
 Free floor in the photo stays free: do not fill it, and take out pieces that no photo of that part of the room shows. What no photo shows stays as it is. The camera only differs a little between the two halves of a pair, so a small shift of everything together is no difference. The planner's half has plain light: brightness, shadows, reflections, dark mirrors, dark steel and empty windows are no difference either.
-The size of the rooms is measured and right. If a piece does not fit, its own size or place is wrong.
-
+${d.guessed.length ? `The size of ${d.guessed.map((r) => d.names.get(r.id)).join(' and ')} was guessed. Measure it in the photos first, from things of known size such as doors, floor boards, tiles and stair steps, and correct it with {"do":"size","room":"Hall","width":210,"depth":380} in centimetres, width across the plan. All other sizes are measured and right.` : 'The size of the rooms is measured and right.'} If a piece does not fit, its own size or place is wrong.
+${d.anew ? 'What is in a room that was never seen before is invented: take out whatever these photos do not bear out, its doors too.\n' : ''}
 ${d.text}
 
 MODELS for new pieces (usual width x depth x height): ${CATALOG.filter((m) => m.id !== 'stairs').map((m) => `${m.id} ${cm(m.width)}x${cm(m.depth)}x${cm(m.height)}`).join(', ')}
@@ -91,13 +93,30 @@ export function readCameras(raw, level, pictures) {
  */
 export function applyChanges(level, d, raw, { height, newId }) {
   const q = raw?.changes ? raw : raw?.data ?? raw ?? {};
+  let done = 0;
+  const middles = d.shown.map((r) => knownOf(r, level).x !== undefined ? knownOf(r, level) : r.center); // these points stay in their rooms
+  // Sizes first, and only of rooms whose size was a guess; never at the cost of one that was measured
+  for (const c of list(q.changes, 80).filter((p) => p?.do === 'size')) for (const [k, key] of [['x', 'width'], ['y', 'depth']]) {
+    const now = detectRooms(level.walls);
+    const names = roomNames(now, level);
+    const room = now.find((r) => names.get(r.id).toLowerCase() === text(c.room, 40).toLowerCase());
+    const want = num(c[key], 50, 1500, 0) / 100;
+    const m = room && knownOf(room, level);
+    if (!want || !m?.guess || m.sized || !middles.some((p) => pointInPolygon(p.x, p.y, room.poly)) || Math.abs(want - room[key]) < 0.02) continue;
+    const was = Object.fromEntries(['walls', 'doors', 'windows', 'furniture', 'roomMeta', 'spawn'].map((p) => [p, JSON.parse(JSON.stringify(level[p] ?? null))]));
+    const sizes = now.filter((r) => knownOf(r, level).sized).map((r) => [knownOf(r, level).name, r.width, r.depth]);
+    const { by } = resizeRoom(level, room, k, want, { newId });
+    const after = detectRooms(level.walls);
+    const kept = sizes.every(([name, w, h]) => after.some((r) => knownOf(r, level).name === name && Math.abs(r.width - w) < 0.011 && Math.abs(r.depth - h) < 0.011));
+    if (!by || !kept) { Object.assign(level, was); continue; }
+    done++;
+  }
   const rooms = detectRooms(level.walls);
   const byName = new Map(rooms.map((r) => [roomNames(rooms, level).get(r.id).toLowerCase(), r]));
-  const allowed = new Set(d.shown.map((r) => r.id));
+  const allowed = new Set(middles.map((p) => roomAt(rooms, p.x, p.y)?.id).filter(Boolean));
   const roomOf = (x, y) => { const r = rooms.find((p) => pointInPolygon(x, y, p.outer)); return r && allowed.has(r.id) ? r : null; };
   const walls = standing(level);
   const at = (c) => [num(c.x, -3000, 3000, NaN) / 100, num(c.y, -3000, 3000, NaN) / 100];
-  let done = 0;
 
   /** A piece at home in its room: pushed out of walls, touching the one it is meant to stand against. */
   const settle = (f) => {

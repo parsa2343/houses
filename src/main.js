@@ -6,7 +6,7 @@ import { loadPhotos } from './scene/photos.js';
 import { exportBlenderPython, exportGLB, exportOBJ } from './export/exporters.js';
 import { SAMPLE_PLANS } from './data/samplePlans.js';
 import { isFlat, placeInRoom, snapItem } from './geometry/fit.js';
-import { chosenRoom, detectRooms, roomAt, roomNames, roomsOf } from './geometry/rooms.js';
+import { chosenRoom, detectRooms, knownOf, pointInPolygon, roomAt, roomNames, roomsOf } from './geometry/rooms.js';
 import { defaultFactor, fmt, parseLength } from './utils/units.js';
 import { $, h, isNarrow, loadImage, readFile, toast } from './ui/dom.js';
 import { initLibrary } from './ui/library.js';
@@ -19,7 +19,7 @@ import { initDragIn } from './ui/dragIn.js';
 import { initCustom } from './ui/custom.js';
 import { WHY, initHouse } from './ui/house.js';
 import { matchRoom } from './ui/matchRooms.js';
-import { cornerOf } from './ui/builder.js';
+import { cornerOf, photoButton, takePhotos } from './ui/builder.js';
 import { addRoom, removeRoom } from './geometry/addRoom.js';
 import { SLAB } from './furniture/stairs.js';
 import { outerShell, placeStairs, stairsOf, takenBy } from './geometry/storeys.js';
@@ -76,7 +76,7 @@ const shellKey = () => {
   const { units, evening, pixelsPerMeter, saved, ...s } = state.settings;
   const { thumbs, ...rp } = state.roomPhotos;
   const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);
-  return JSON.stringify([state.level, steps(state.levels[state.level - 1]), state.levels[state.level + 1] ? steps(state) : 0, state.walls, state.doors, state.windows, state.roomMeta.map(({ name, light, ...m }) => m), s, rp]);
+  return JSON.stringify([state.level, steps(state.levels[state.level - 1]), state.levels[state.level + 1] ? steps(state) : 0, state.walls, state.doors, state.windows, state.roomMeta.map(({ name, light, guess, sized, photos, ...m }) => m), s, rp]);
 };
 function sync() {
   if (state.mode === '2d') { editor.render(); return; }
@@ -265,6 +265,8 @@ const app = {
     }
     const stairs = joinStoreys();
     const now = roomAt(roomsOf(state), made.x, made.y);
+    const known = now && state.roomMeta.find((m) => pointInPolygon(m.x, m.y, now.poly));
+    if (known) Object.assign(known, { sized: true, guess: true }); // the size is yours; what stands in it is not known yet
     state.selected = null;
     state.focusRoom = null;
     store.emit('geometry');
@@ -521,6 +523,21 @@ let fine = false; // whether the bar shows the rotation slider
 function renderSelBar() {
   const bar = $('sel-bar');
   const f = state.selected?.type === 'furniture' && store.getFurniture(state.selected.id);
+  const room = !f && state.selected?.type === 'floor' && view() !== 'walk' && roomsOf(state).find((r) => r.id === state.selected.id);
+  if (room) {
+    // A room you tap: its photos are one tap away
+    const { guess, photos } = knownOf(room, state);
+    bar.hidden = false;
+    $('turn-handle').hidden = true;
+    bar.style.left = bar.style.top = '';
+    bar.classList.add('for-room');
+    bar.replaceChildren(h('p', { class: 'room-known' }, h('strong', {}, roomNames(roomsOf(state), state).get(room.id)), h('span', {}, guess ? 'No photo of this room yet, so it is a guess' : photos ? `Matched to ${photos} ${photos === 1 ? 'photo' : 'photos'}` : '')),
+      h('div', { class: 'sel-row' }, photoButton(guess ? 'Add photos to match it' : 'Add photos', async (files) => { const p = await takePhotos(files); if (p.length) app.matchRoom(room.center, p); }, 'primary'),
+        h('button', { type: 'button', class: 'btn', onclick: () => openPanel('room') }, 'Edit room'),
+        h('button', { type: 'button', class: 'btn quiet', 'aria-label': 'Deselect', onclick: () => { state.selected = null; store.emit('selection'); } }, 'Close')));
+    return;
+  }
+  bar.classList.remove('for-room');
   bar.hidden = !f || view() === 'walk';
   if (bar.hidden) { $('turn-handle').hidden = true; return; }
   const icon = (d) => { const t = document.createElement('template'); t.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`; return t.content; };
@@ -538,6 +555,7 @@ function renderSelBar() {
 /** Floats the turn bar just above the selected piece. */
 function placeSelBar({ x, y, turn, centre }) {
   const bar = $('sel-bar');
+  if (bar.classList.contains('for-room') && !bar.hidden) return; // stays at the foot of the view
   const handle = $('turn-handle');
   handle.hidden = bar.hidden || !turn;
   if (turn && !bar.hidden) {

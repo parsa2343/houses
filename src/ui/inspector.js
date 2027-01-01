@@ -8,7 +8,7 @@ import { FLOORS } from '../scene/materials.js';
 import { facing, paintFace, paintOf, wallFaces } from '../geometry/faces.js';
 import { roomMeta } from '../scene/houseBuilder.js';
 import { clearances, findConflicts, isFlat } from '../geometry/fit.js';
-import { chosenRoom, pointInPolygon, roomNames, roomsOf } from '../geometry/rooms.js';
+import { chosenRoom, knownOf, pointInPolygon, roomNames, roomsOf } from '../geometry/rooms.js';
 import { defaultFactor, fmt, fmtArea, fmtDims, parseLength } from '../utils/units.js';
 import { $, field, h, loadImage, readFile, select, toast, unitSwitch } from './dom.js';
 import { thumb } from './thumbs.js';
@@ -279,7 +279,7 @@ export function initInspector(store, app) {
       head(h('input', { type: 'text', class: 'title-input', value: names.get(r.id), 'aria-label': 'Room name', maxlength: 40, onchange: (e) => set({ name: e.target.value.trim() }) }), h('div', { class: 'actions' }, store.state.selected?.type === 'floor' && btn('Go to room', () => app.focusRoom(r.id), 'small soft'), btn('All rooms', () => app.focusRoom(null), 'small quiet'))),
       section('Size', roomSize(r, 'x'), roomSize(r, 'y'), h('p', { class: 'note' }, `Between wall faces. Floor area ${fmtArea(r.area, units())}. The rooms behind the wall that moves grow or shrink with it.`),
         h('div', { class: 'sec-head' }, h('span', { class: 'note' }, 'Measurements in'), unitSwitch(units(), app.setUnits))),
-      section('Match to photos', h('p', { class: 'note' }, 'Claude compares photos of the real room with the same view here, and puts doors, windows, furniture and colours right. The size stays as it is.'),
+      section('Match to photos', h('p', { class: 'note' }, meta.guess ? h('strong', {}, 'No photo showed this room, so what you see is a guess. ') : '', `Add one or more photos. Claude compares them with the same view here, and puts doors, windows, furniture and colours right. ${meta.guess && !meta.sized ? 'Its size was guessed too, and is corrected from the photos.' : 'The size stays as it is.'}`),
         h('div', { class: 'actions' }, photoButton('Choose photos', async (f) => { const p = await takePhotos(f); if (p.length) app.matchRoom(r.center, p); }), btn('Remove room', () => app.removeRoom(r.id), 'danger'))),
       section('Floor', field('Finish', select(Object.fromEntries(Object.entries(FLOORS).map(([k, f]) => [k, f.label])), floor, (v) => set({ floorStyle: v, floorColor: null }))),
         h('div', { class: 'swatches' }, color(meta.floorColor || FLOORS[floor]?.color || '#cda57a', (v) => { const m = store.state.roomMeta.find(inside); if (m) m.floorColor = v; else store.state.roomMeta.push({ x: r.center.x, y: r.center.y, floorColor: v }); }), h('span', { class: 'note' }, 'Floor colour'))),
@@ -301,8 +301,9 @@ export function initInspector(store, app) {
     if (!rooms.length) {
       return [head(h('h2', {}, 'Rooms')), h('p', { class: 'note pad' }, 'No rooms yet. Add the first one here, draw walls in the Floor plan view, or upload a floor plan picture under Home.')];
     }
-    return [head(h('h2', {}, 'Rooms')), h('p', { class: 'note pad' }, 'Sizes are measured between wall faces.'),
-      h('ul', { class: 'list pad' }, rooms.map((r) => h('li', {}, h('button', { type: 'button', onclick: () => app.focusRoom(r.id) }, h('span', {}, names.get(r.id)), h('span', { class: 'num' }, fmtDims([r.width, r.depth], units()))))))];
+    const guessed = rooms.filter((r) => knownOf(r, store.state).guess).length;
+    return [head(h('h2', {}, 'Rooms')), h('p', { class: 'note pad' }, 'Sizes are measured between wall faces.'), guessed > 0 && h('p', { class: 'note pad' }, h('strong', {}, `${guessed} ${guessed === 1 ? 'room is' : 'rooms are'} a guess, because no photo showed ${guessed === 1 ? 'it' : 'them'}. `), 'Tap one and add photos to match it to the real room.'),
+      h('ul', { class: 'list pad' }, rooms.map((r) => h('li', {}, h('button', { type: 'button', onclick: () => app.focusRoom(r.id) }, h('span', {}, names.get(r.id), knownOf(r, store.state).guess && h('span', { class: 'tag' }, ' No photo')), h('span', { class: 'num' }, fmtDims([r.width, r.depth], units()))))))];
   }
 
   function render(reason) {

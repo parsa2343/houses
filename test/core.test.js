@@ -540,3 +540,15 @@ test('changes from photos are checked before they are made', () => {
   const [cam] = readCameras({ cameras: [{ photo: 1, room: 'Kitchen', x: 0, y: 900, toX: 0, toY: -300 }, { photo: 9 }] }, level, 4);
   assert.ok(detectRooms(level.walls).some((q) => pointInPolygon(cam.x, cam.y, q.poly)), 'a camera is brought inside');
 });
+
+test('photos correct the size of a guessed room, never of a measured one', () => {
+  const { level, room, newId } = builtUp();
+  for (const m of level.roomMeta) Object.assign(m, m.name === 'Hall' ? { guess: true } : { sized: true });
+  const d = describe(level);
+  assert.equal(d.guessed.length, 1);
+  const size = (name, width, depth) => ({ do: 'size', room: name, width, depth });
+  applyChanges(level, d, { changes: [size('Hall', 230, 284), size('Kitchen', 500, 500)] }, { height: 2.44, newId });
+  near(room('Hall').width, 2.3, 0.011);
+  near(room('Kitchen').width, 2.89, 0.011);
+  near(room('Living room').width, 3.68, 0.011);
+});

@@ -283,6 +283,7 @@ dialog h2 { font-size: 18px; }
   .hint { bottom: 60px; max-width: calc(100% - 32px); width: max-content; }
   .only-narrow { display: inline-flex; }
   #sel-bar { left: 50%; bottom: 60px; }
+  body:has(#sel-bar.for-room:not([hidden])) #progress { bottom: calc(var(--dock) + 92px); }
   #workspace:has(#panel.open) :is(#btn-add, .zoom, .toolbar, .views, #sel-bar, .hint) { display: none; }
   #toast { bottom: auto; top: 128px; }
   .preview:not(:empty) { grid-template-columns: 1fr; }
@@ -347,6 +348,11 @@ body { --dock: calc(12px + env(safe-area-inset-bottom)); }
 /* ---------- turning */
 .sel-row { display: flex; align-items: center; gap: 1px; justify-content: center; }
 #sel-bar { flex-direction: column; align-items: stretch; }
+#sel-bar.for-room { left: 50%; bottom: 76px; padding: 10px 12px; gap: 8px; }
+#sel-bar .room-known { margin: 0; display: grid; gap: 1px; }
+#sel-bar .room-known span { font-size: 13px; color: var(--muted, #4b525b); }
+#sel-bar.for-room .sel-row { gap: 6px; }
+.list .tag { font-size: 12px; font-weight: 600; color: #8a5a00; }
 button.angle { border: 0; cursor: pointer; min-height: 32px; }
 button.angle[aria-expanded='true'] { background: var(--accent); color: #fff; }
 .turn-row { display: flex; align-items: center; gap: 8px; }

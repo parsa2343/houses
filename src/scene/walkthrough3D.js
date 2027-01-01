@@ -978,7 +978,10 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       dom.style.cursor = '';
       if (active()) this.orbit.enabled = true;
       if (dragged) { this.refreshColliders(); this.applyDaylight(); this.store.emit('geometry'); return; }
-      if (e.type === 'pointerup' && active() && !d.moved && performance.now() - d.t < 500) this.select(d.hit ? this.faceOf(d.hit) : null);
+      if (e.type === 'pointerup' && active() && !d.moved && performance.now() - d.t < 500) {
+        const tag = this.tagAt(e);
+        this.select(tag ? { type: 'floor', id: tag } : d.hit ? this.faceOf(d.hit) : null);
+      }
     };
     dom.addEventListener('pointerup', up);
     dom.addEventListener('pointercancel', up);
@@ -987,6 +990,14 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const room = h && roomAt(this.rooms, h.point.x, h.point.z);
       if (room) this.setFocusRoom(this.focus?.id === room.id ? null : room.id);
     });
+  }
+
+  /** The room whose name, as drawn over the view, is under the pointer. */
+  tagAt(e) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const [x, y] = [e.clientX - r.left, e.clientY - r.top];
+    if (this.store.state.selected?.type && this.store.state.selected.type !== 'floor') return null; // no names are shown then
+    return (this.roomTags || []).filter((t) => Math.abs(t.x - x) < t.w && y > t.y - 16 && y < t.y + 34).sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0]?.id || null;
   }
 
   /** What was clicked; for a wall, also which side of it and where. */
@@ -1986,12 +1997,14 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       const p = px(chosen.center.x, 0.05, chosen.center.y);
       if (p) { label(p[0], p[1], names.get(chosen.id), 'chosen'); el('text', { x: p[0], y: p[1] + 29, class: 'area' }, fmtDims([chosen.width, chosen.depth], u)); }
     }
+    this.roomTags = [];
     if (this.showDims && !room && !sel) {
       for (const r of this.rooms) {
         if (r === chosen) continue;
         const p = px(r.center.x, 0.05, r.center.y);
         if (!p || r.area < 1.2) continue;
         label(p[0], p[1], names.get(r.id), 'name');
+        this.roomTags.push({ id: r.id, x: p[0], y: p[1], w: names.get(r.id).length * 4.2 + 14 });
         el('text', { x: p[0], y: p[1] + 25, class: 'area' }, fmtDims([r.width, r.depth], u));
       }
     }

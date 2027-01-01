@@ -1,7 +1,7 @@
 /** Makes rooms look like photos of the real ones: pictures from the same places, side by side, and the differences put right. */
 import { applyChanges, describe, matchPrompt, readCameras } from '../cv/matchPhotos.js';
 import { clearWays } from '../geometry/walkways.js';
-import { detectRooms, roomAt } from '../geometry/rooms.js';
+import { detectRooms, pointInPolygon, roomAt } from '../geometry/rooms.js';
 import { stairsOf } from '../geometry/storeys.js';
 import { shootRooms } from '../scene/roomShots.js';
 import { genId } from '../state/store.js';
@@ -61,6 +61,9 @@ const viewOf = (levels, i, settings) => ({ ...levels[i], levels, level: i, setti
 export async function matchLevel(sample, { levels, i, settings, photos, only = null, cameras = null, rounds = 1, signal, most = 6, onstage = () => {} }) {
   const level = levels[i];
   const arriving = stairsOf(levels[i - 1]);
+  // Rooms are held by a point in them: their ids change when a size is put right
+  const spots = only && detectRooms(level.walls).filter((r) => only.includes(r.id)).map((r) => level.roomMeta.find((m) => pointInPolygon(m.x, m.y, r.poly)) || r.center);
+  const chosen = () => { const now = detectRooms(level.walls); return spots && spots.map((p) => roomAt(now, p.x, p.y)?.id).filter(Boolean); };
   const height = Math.max(...level.walls.map((w) => w.height || 2.5));
   const out = { done: 0, alike: null, left: [], cameras: cameras || [] };
   const make = (d, raw) => {
@@ -92,7 +95,7 @@ export async function matchLevel(sample, { levels, i, settings, photos, only = n
     const made = detectRooms(level.walls);
     const ids = new Set(at.map((c) => c.room).filter((id) => made.some((r) => r.id === id)));
     for (const c of at) { const r = roomAt(made, c.toX - (c.toX - c.x) * 0.15, c.toY - (c.toY - c.y) * 0.15); if (r) ids.add(r.id); } // also what is seen beyond
-    const d = describe(level, only || [...ids]);
+    const d = describe(level, chosen() || [...ids]);
     const raw = await sample.json(matchPrompt(d, { pictures: photos.length, drawn: at.length }), { images: await pairSheets(at.map((c, k) => ({ n: c.photo, img: c.img, shot: shots[k] })), most), modelTier: 'complex', signal });
     if (signal?.aborted) break;
     if (!make(d, raw).done) break;
@@ -106,6 +109,10 @@ const SETS = ['furniture', 'doors', 'windows'];
 /** Brings what changed between two copies of a storey into the one in use, which may have changed meanwhile. */
 function bring(live, was, now) {
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const lines = (l) => l.walls.map((w) => [w.id, w.x1, w.y1, w.x2, w.y2]);
+  const moved = !same(lines(was), lines(now));
+  if (moved && !same(lines(live), lines(was))) return false; // walls were changed by hand meanwhile: those count
+  if (moved) live.walls = now.walls;
   for (const k of SETS) {
     const [old, fresh] = [new Map(was[k].map((q) => [q.id, q])), new Map(now[k].map((q) => [q.id, q]))];
     live[k] = live[k].filter((q) => !old.has(q.id) || fresh.has(q.id)).map((q) => (old.has(q.id) && !same(old.get(q.id), fresh.get(q.id)) ? fresh.get(q.id) : q));
@@ -118,6 +125,7 @@ function bring(live, was, now) {
     const l = live.roomMeta.find((q) => q.x === m.x && q.y === m.y);
     if (l) Object.assign(l, m); else live.roomMeta.push({ ...m });
   }
+  return true;
 }
 
 let line = Promise.resolve();
@@ -139,11 +147,20 @@ export function matchRoom(store, place, photos, { track, toast, why }) {
       const r = await matchLevel(sample, { levels, i, settings: { ...store.state.settings }, photos: photos.map((p, k) => ({ n: k + 1, img: p.img })), only: [room.id], rounds: 2, most: limits?.images?.maxCount || 6, onstage: (t, k) => bar.step(t, [0.4, 0.7, 0.97][k], 50) });
       const at = store.floors().findIndex((l) => l.id === levelId);
       if (at < 0) return;
-      if (!r.done) { toast('The photos showed nothing that could be changed. Try photos that show more of the room.', 6000); return; }
+      const seen = (l) => { const at = roomAt(detectRooms(l.walls), place.x, place.y); const m = at && l.roomMeta.find((q) => pointInPolygon(q.x, q.y, at.poly)); if (m) { delete m.guess; m.photos = (m.photos || 0) + photos.length; } };
+      if (!r.done) {
+        if (!r.cameras.length) { toast('The photos could not be placed in this room. Try photos that show more of it, with a door or a corner.', 7000); return; }
+        seen(store.floors()[at]);
+        store.emit('geometry');
+        toast(`No difference from your photos could be put right.${r.left.length ? ` Still different: ${r.left.slice(0, 4).join('; ')}.` : ' The room matches them.'}`, 7000);
+        return;
+      }
       store.pushHistory();
-      bring(at === store.state.level || !store.state.levels.length ? store.state : store.state.levels[at], was[i], levels[i]);
+      const live = at === store.state.level || !store.state.levels.length ? store.state : store.state.levels[at];
+      if (!bring(live, was[i], levels[i])) { store.history.pop(); toast('You moved walls while the photos were compared, so nothing was changed. Add the photos again.', 7000); return; }
+      seen(live);
       store.emit('geometry');
-      toast(`${r.done} ${r.done === 1 ? 'thing' : 'things'} in the room now match your photos.${r.left.length ? ` Still different: ${r.left.slice(0, 4).join('; ')}.` : ''} Undo takes it back.`, 9000);
+      toast(`${r.done} ${r.done === 1 ? 'thing in the room now matches' : 'things in the room now match'} your photos.${r.left.length ? ` Still different: ${r.left.slice(0, 4).join('; ')}.` : ''} Undo takes it back.`, 9000);
     } catch (e) { console.warn('Matching:', e?.code || '', e?.message); toast(why[e?.code] || (e?.code ? 'The photos could not be compared. Try again.' : e.message), 7000); } finally { bar.done(); }
   };
   line = line.then(job, job);

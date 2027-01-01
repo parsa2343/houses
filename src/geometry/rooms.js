@@ -191,7 +191,7 @@ function facesOf({ nodes, edges }) {
       h = list[(back + list.length - 1) % list.length];
     }
     const outer = loop.map((l) => nodes[l.from]);
-    if (loop.length >= 3 && polygonArea(outer) >= MIN_AREA) faces.push({ loop, outer });
+    if (loop.length >= 3 && polygonArea(outer) >= MIN_AREA * 0.8) faces.push({ loop, outer });
   }
   return faces;
 }
@@ -382,6 +382,9 @@ export function roomsOf(state) {
   if (key !== memoKey) { memoKey = key; memo = detectRooms(state.walls); }
   return memo;
 }
+
+/** What is known of a room beyond its walls: { guess: no photo showed it, sized: its size was measured }. */
+export const knownOf = (room, { roomMeta }) => roomMeta.find((m) => pointInPolygon(m.x, m.y, room.poly)) || {};
 
 /** Display names: the saved name, or "Room 1..n". */
 export function roomNames(rooms, state) {

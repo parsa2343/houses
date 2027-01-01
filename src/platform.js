@@ -80,7 +80,6 @@ const cloud = () => (cloudP ??= (async () => {
   if (!id) { cloudP = null; return null; }
   return data.collection(`data/users/${id}`);
 })());
-const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms, undefined))]);
 const PIECE = 190000; // characters in one document, which may hold 256 KiB
 const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 32768) s += String.fromCharCode(...u8.subarray(i, i + 32768)); return btoa(s); };
 const un64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -99,6 +98,17 @@ export async function listHouses(show) {
     show(sorted([...got, ...here.filter((q) => !got.some((g) => g.id === q.id))]), true);
   } catch (e) { console.warn('Saved houses:', e?.code || e?.message); show(sorted([...here]), true, true); }
 }
+
+let givenP = null;
+/** Homes that come with the page, for everyone who opens it: homes.json beside it, [{ id, name, note, pic, project }]. Opening one makes a copy. */
+export const givenHomes = () => (givenP ??= (async () => {
+  try {
+    const r = await fetch(new URL('./homes.json', document.baseURI));
+    const list = r.ok ? await r.json() : [];
+    return (Array.isArray(list) ? list : []).filter((q) => q?.id && q.name && q.project).map(({ project, ...q }) => ({ ...q, at: 0, place: 'given', json: JSON.stringify(project) }));
+  } catch { return []; } // none came with it
+})());
+export const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms, undefined))]);
 
 /** Saves under `about` { id, name, at, note, pic }. Resolves 'account' or 'here'; throws when neither has room. */
 export async function saveHouse(about, json, old) {
@@ -121,7 +131,8 @@ export async function saveHouse(about, json, old) {
   return 'here';
 }
 
-export async function openHouse({ id, place, rev, n }) {
+export async function openHouse({ id, place, rev, n, json }) {
+  if (place === 'given') return json;
   if (place === 'here') return (await tx('readonly', (s) => s.get(house(id)))).json;
   const parts = (await cloud()).doc(id).collection('parts');
   const got = await Promise.all(Array.from({ length: n }, (_, i) => parts.doc(`${rev}-${i}`).get()));
@@ -129,10 +140,11 @@ export async function openHouse({ id, place, rev, n }) {
   return strFromU8(gunzipSync(un64(got.map((g) => g.data().s).join(''))));
 }
 
-export async function renameHouse({ id, place }, name) {
-  if (place === 'account') { await (await cloud()).doc(id).update({ name }); return; }
+/** Changes what the list shows of a saved house: { name } or { pic, own }. */
+export async function relabelHouse({ id, place }, what) {
+  if (place === 'account') { await (await cloud()).doc(id).update(what); return; }
   const was = await tx('readonly', (s) => s.get(house(id)));
-  await tx('readwrite', (s) => s.put({ ...was, name }, house(id)));
+  await tx('readwrite', (s) => s.put({ ...was, ...what }, house(id)));
 }
 
 export async function deleteHouse({ id, place, rev, n }) {

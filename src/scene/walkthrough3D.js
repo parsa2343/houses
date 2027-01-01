@@ -1170,7 +1170,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** What a storey is built from: when this is the same, it stands as it is. */
   keysOf(floors) {
-    const { units, evening, pixelsPerMeter, outside, look, saved, kind, floor, views, shots, scenery, ...set } = this.real.state.settings;
+    const { units, evening, pixelsPerMeter, outside, look, saved, kind, floor, views, shots, cover, scenery, ...set } = this.real.state.settings;
     if (hasOutside(this.real.state)) set.front = look?.doorColor || 'plain'; // the front door is part of the storey
     const { thumbs, ...photos } = this.real.state.roomPhotos;
     const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);

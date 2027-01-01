@@ -24,7 +24,7 @@ import { addRoom, removeRoom } from './geometry/addRoom.js';
 import { SLAB } from './furniture/stairs.js';
 import { outerShell, placeStairs, stairsOf, takenBy } from './geometry/storeys.js';
 import { initWalkControls } from './ui/walkControls.js';
-import { loadAutosave, readPref, saveFile, writeAutosave, writePref } from './platform.js';
+import { givenHomes, loadAutosave, readPref, saveFile, within, writeAutosave, writePref } from './platform.js';
 import { quality } from './utils/quality.js';
 import { initPasteSizes } from './ui/pasteSizes.js';
 import { initHouses } from './ui/houses.js';
@@ -223,6 +223,8 @@ const app = {
   tracePlain: (image, url) => plan.tracePlain(image, url),
   /** A sample is open: nothing of anyone's work is in it yet. */
   settled: () => houses.settle(false),
+  /** The pictures last given for a home, to choose its cover from. */
+  givenPictures: () => house.pictures(),
   /** One storey of a new home in place of a storey of this one, which the person picks by name. */
   async asStorey(level, name) {
     const floors = store.floors();
@@ -752,9 +754,18 @@ async function boot() {
     if (old) { if (!state.settings.views?.length) state.settings.views = [keepView({ url: old })]; state.roomPhotos.exteriorViewUrl = null; }
     if (saved.blueprint?.url) state.blueprint = { ...saved.blueprint, image: await loadImage(saved.blueprint.url) };
   } catch {
-    const first = SAMPLE_PLANS.apartment;
-    store.loadPlanData(first, {});
-    state.focusRoom = roomAt(roomsOf(state), ...first.focusAt)?.id || null;
+    // The first visit opens the home that comes with the page, if there is one
+    const [home] = (!saved && await within(givenHomes(), 6000)) || [];
+    try {
+      if (!home) throw null;
+      const data = JSON.parse(home.json);
+      store.loadPlanData({ ...data, settings: { ...data.settings, saved: null } }, {});
+      houses.fresh(home.name);
+    } catch {
+      const first = SAMPLE_PLANS.apartment;
+      store.loadPlanData(first, {});
+      state.focusRoom = roomAt(roomsOf(state), ...first.focusAt)?.id || null;
+    }
   }
   store.history = [];
   houses.settle(saved ? saved.changed !== false : false);

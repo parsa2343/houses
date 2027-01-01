@@ -507,6 +507,8 @@ body:has(#jobs:not([hidden])) #progress { bottom: calc(var(--dock) + var(--jobs-
 .house-text { display: grid; gap: 3px; min-width: 0; }
 .house-text strong { overflow-wrap: anywhere; line-height: 1.3; }
 .house-row .actions { grid-column: 2; }
+.house-row .photo-strip { grid-column: 1/-1; }
+.house-row .photo-strip img { height: 58px; width: 76px; }
 @media (max-width: 480px) { .house-row .actions { grid-column: 1/-1; } }
 
 /* Pasted room sizes and the rooms they go to */

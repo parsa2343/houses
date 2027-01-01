@@ -40,6 +40,14 @@ export const readFile = (file, how = 'DataURL') => new Promise((res, rej) => {
   r[`readAs${how}`](file);
 });
 
+/** A picture cut to the shape of the cards in My houses. */
+export function coverOf(img, w = 480, t = 320) {
+  const c = h('canvas', { width: w, height: t });
+  const k = Math.max(w / img.width, t / img.height);
+  c.getContext('2d').drawImage(img, (w - img.width * k) / 2, (t - img.height * k) / 2, img.width * k, img.height * k);
+  return c.toDataURL('image/jpeg', 0.8);
+}
+
 export const loadImage = (src) => new Promise((res, rej) => {
   const i = new Image();
   i.onload = () => res(i);

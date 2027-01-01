@@ -19,7 +19,8 @@ import { tracePlans } from './tracePlan.js';
 import { kindFrom } from '../cv/place.js';
 import { numberedSheets } from './sheets.js';
 import { MOST_VIEWS, keepShot, keepView, readSurroundings, useSurroundings, viewPicture } from './surroundings.js';
-import { select } from './dom.js';
+import { coverOf, select } from './dom.js';
+import { putAsset } from '../state/assets.js';
 
 const MOST = 100;
 const AT_ONCE = 24; // more are read in sets of this many, so that each stays large enough to see
@@ -364,6 +365,11 @@ export function initHouse(store, app) {
       const kind = said || place?.kind || (house.levels.length === 1 && balcony ? 'apartment' : house.levels.length > 1 || known.look ? 'house' : null);
       Object.assign(house.settings, { kind, floor: known.floor || place?.floor || null, scenery: made.scenery || null, shots: given.views.map(keepShot), views: made.views.length || place ? made.views : given.views.slice(0, 1).map((p) => keepView(p)) });
       if (kind === 'apartment' || balcony) house.settings.outside = true;
+      // The project's picture: the front of a house, else the best room, else the first photo, which listings lead with
+      const photos = given.pictures.map((p, i) => ({ p, n: i + 1, v: views.find((q) => q.picture === i + 1) })).filter(({ n, v }) => !drawn.includes(n) && !['plan', 'table', 'other'].includes(v?.kind));
+      const front = (kind === 'house' && photos.find((q) => q.v?.kind === 'outside')) || photos.filter((q) => q.v).sort((a, b) => b.v.worth - a.v.worth)[0] || photos[0];
+      const face = front?.p.img || given.views[0]?.img;
+      if (face) house.settings.cover = putAsset(genId('cover'), coverOf(face));
       house.around = { kind, sure: Boolean(said || place?.kind), rooms: made.rooms };
       const n = house.work.reduce((s, w) => s + w.rooms.length, 0);
       const flights = house.levels.reduce((s, l) => s + l.furniture.filter((f) => f.model === 'stairs').length, 0);
@@ -382,6 +388,7 @@ export function initHouse(store, app) {
   }
 
   return {
+    pictures: () => [...given.pictures, ...given.views].map((p) => p.img).filter(Boolean),
     /** files: pictures to start with; plan: whether they are floor plans. */
     open(files = [], plan = false) { claudeSample(); if (files.length && ready) ready = null; render(); if (!dlg.open) dlg.showModal(); if (files.length && !busy) add([...files], plan); },
   };

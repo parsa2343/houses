@@ -261,9 +261,9 @@ export function buildHouse3D(state, { furniture = true, onReady } = {}) {
         const mid = (start + end) / 2;
         const sides = sidesOf(rooms, wall.x1 + ux * mid, wall.y1 + uz * mid, -uz, ux, thick / 2 + 0.2).map((r) => r?.id ?? null);
         const front = sides.filter(Boolean).length === 1 && hasOutside(state);
-        // A plain door to a balcony is a glazed one
-        const style = op.data.balcony?.high && op.data.style === 'single' ? 'french' : op.data.style;
-        const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, { ...op.data, style, inside: sides[0] ? 1 : -1 }, front && !['french', 'patio', 'garage'].includes(style) ? { ...mats, doorLeafMat: slotMaterial({ kind: 'painted', color: settings.look?.doorColor || '#2f3d38' }) } : mats);
+        // A door to a balcony is one pane of glass in a frame
+        const style = op.data.balcony?.high && ['single', 'french'].includes(op.data.style) ? 'glass' : op.data.style;
+        const ctrl = buildDoorAssembly(doorsGroup, wall, ux, uz, angleY, start, end, op.top, thick, { ...op.data, style, inside: sides[0] ? 1 : -1 }, front && !['french', 'glass', 'patio', 'garage'].includes(style) ? { ...mats, doorLeafMat: slotMaterial({ kind: 'painted', color: settings.look?.doorColor || '#2f3d38' }) } : mats);
         ctrl.root.userData.cut = cut;
         // A door with the outdoors on one side is an entrance: it opens only where there is an outside
         ctrl.sides = sides;
@@ -616,7 +616,8 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
   let applyProgress = () => {};
 
   const addLeafWithHandle = (parent, leafW, leafDir, mat) => {
-    if (style === 'french') glassLeaf(parent, leafW, (leafW / 2) * leafDir, 0, leafW > 0.7 ? 3 : 2, 5);
+    if (style === 'glass') glassLeaf(parent, leafW, (leafW / 2) * leafDir, 0, 1, 1);
+    else if (style === 'french') glassLeaf(parent, leafW, (leafW / 2) * leafDir, 0, leafW > 0.7 ? 3 : 2, 5);
     else {
       const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, leafThick), mat);
       leaf.name = 'DoorLeaf';

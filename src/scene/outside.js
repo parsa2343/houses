@@ -7,9 +7,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { SLAB, isStairs, openingOf } from '../furniture/stairs.js';
 import { facing } from '../geometry/faces.js';
-import { sideOf, waysOut } from '../geometry/outer.js';
+import { waysOut } from '../geometry/outer.js';
 import { detectRooms, pointInPolygon, withoutBays } from '../geometry/rooms.js';
 import { atticOf } from '../geometry/slopes.js';
+import { layCity } from './city.js';
 import { wallMaterial } from './materials.js';
 import { quality } from '../utils/quality.js';
 
@@ -83,11 +84,29 @@ function materials() {
     for (let i = 0; i < 60000; i++) { c.fillStyle = r() > 0.5 ? 'rgba(255,255,255,.09)' : 'rgba(0,0,0,.16)'; c.fillRect(r() * n, r() * n, 1.6, 1.6); }
   });
   const gravel = (lo, hi) => painted(512, 1.6, (c, n, r) => { c.fillStyle = `hsl(35 5% ${(lo + hi) / 2}%)`; c.fillRect(0, 0, n, n); for (let i = 0; i < 24000; i++) { c.fillStyle = `hsl(${30 + r() * 20} ${2 + r() * 6}% ${lo + r() * (hi - lo)}%)`; c.fillRect(r() * n, r() * n, 1 + r() * 2.4, 1 + r() * 2.4); } });
+  // Fronts of other buildings, four storeys by four windows; `lit`: the windows with a lamp on
+  const panes = (lit, glassy = false) => painted(512, 12, (c, n, r) => {
+    c.fillStyle = lit ? '#000' : '#f2efe9';
+    c.fillRect(0, 0, n, n);
+    const q = n / 4;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      const on = r() < 0.3;
+      if (lit) { if (on) { c.fillStyle = r() < 0.5 ? '#fff' : '#a98'; c.fillRect(i * q + q * 0.2, j * q + q * 0.22, q * 0.6, q * 0.5); } continue; }
+      c.fillStyle = `hsl(208 ${glassy ? 15 : 10}% ${(glassy ? 52 : 30) + r() * 14}%)`;
+      if (glassy) { c.fillRect(i * q + 3, j * q + 3, q - 6, q * 0.8); continue; }
+      c.fillRect(i * q + q * 0.16, j * q + q * 0.2, q * 0.68, q * 0.54);
+      c.fillStyle = '#d8d5ce';
+      c.fillRect(i * q + q * 0.48, j * q + q * 0.2, q * 0.04, q * 0.54);
+    }
+  });
   mats = {
     brick, siding: std({ color: '#d9d4c8', map: painted(512, 1.2, (c, n, r) => { for (let j = 0; j < 8; j++) { const h = n / 8; const g = c.createLinearGradient(0, j * h, 0, (j + 1) * h); g.addColorStop(0, '#8d8d8d'); g.addColorStop(0.09, '#d8d8d8'); g.addColorStop(1, '#fff'); c.fillStyle = g; c.fillRect(0, j * h, n, h); } }), roughness: 0.75 }),
     stucco: std({ color: '#e4ddd0' }), blocks: std({ map: painted(1024, 2.4, (c, n, r) => { c.fillStyle = '#a79f92'; c.fillRect(0, 0, n, n); for (let j = 0; j < 12; j++) { let x = 0; const h = n / 12; while (x < n - 4) { const w = Math.min(n - x, 70 + r() * 130); c.fillStyle = `hsl(${28 + r() * 16} ${6 + r() * 10}% ${48 + r() * 24}%)`; c.fillRect(x + 3, j * h + 3, w - 6, h - 6); x += w; } } for (let i = 0; i < 20000; i++) { c.fillStyle = r() > 0.5 ? 'rgba(255,255,255,.06)' : 'rgba(0,0,0,.08)'; c.fillRect(r() * n, r() * n, 2, 2); } }) }),
     grass: std({ map: grass, color: '#c8c6b4' }, { TILE_FREE: 1 }), roof: std({ map: shingle }), stone: std({ map: gravel(58, 76), roughness: 0.9 }), road: std({ map: gravel(20, 34) }, { TILE_FREE: 1 }),
     trim: std({ color: '#f1efe9', roughness: 0.6 }), fence: std({ color: '#9a7a5a', roughness: 0.85 }), door: std({ color: '#2f3d38', roughness: 0.45 }), bark: std({ color: '#5b4a3a' }),
+    plain: std({}), canopy: std({ flatShading: false }), water: std({ color: '#6f8796', roughness: 0.18, metalness: 0.1 }),
+    facade: std({ roughness: 0.85, map: panes(false), emissiveMap: panes(true), emissive: new THREE.Color('#ffbf78'), emissiveIntensity: 0 }),
+    curtain: std({ roughness: 0.25, metalness: 0.2, map: panes(false, true), emissiveMap: panes(true, true), emissive: new THREE.Color('#ffd2a0'), emissiveIntensity: 0 }),
     clear: std({ color: '#cfe0dd', roughness: 0.05, transparent: true, opacity: 0.2, depthWrite: false }),
     tiles: std({ color: '#ffffff', roughness: 0.6, map: painted(512, 1.2, (c, n, r) => { c.fillStyle = '#b9b6ae'; c.fillRect(0, 0, n, n); for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) { c.fillStyle = `hsl(40 5% ${88 + r() * 4}%)`; c.fillRect(i * n / 2 + 2, j * n / 2 + 2, n / 2 - 4, n / 2 - 4); } }) }),
     blades: std({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.75 }),
@@ -105,7 +124,7 @@ function materialOf(key) {
 }
 
 /** Windows of the other storeys glow in the evening. */
-export const outsideEvening = (on) => { if (mats) mats.glass.emissiveIntensity = on ? 0.75 : 0; };
+export const outsideEvening = (on) => { if (mats) for (const [k, m] of Object.entries(mats)) if (/^(glass|facade|curtain)/.test(k)) m.emissiveIntensity = on ? 0.75 : 0; };
 
 // ---------------------------------------------------------------- parts
 
@@ -531,8 +550,8 @@ function turf(lot, r, [x0, x1, z0, z1], y, bare) {
 
 // ---------------------------------------------------------------- the whole
 
-/** The rest of the building an apartment is in: the same storey below and above, and the street with its trees. Returns the street. */
-function building({ group, own, panes, porch, open, at, floor, storey, slope, sun, pictured, outs }) {
+/** The rest of the building an apartment is in: the same storey below and above, and what lies around it (city.js). */
+function building({ group, own, panes, porch, open, at, floor, storey, slope, settings, outs }) {
   const balconies = new THREE.Group();
   porch.into(balconies);
   group.add(balconies);
@@ -565,42 +584,20 @@ function building({ group, own, panes, porch, open, at, floor, storey, slope, su
   cap.into(caps);
   group.add(caps);
 
-  // The street lies on the side the balcony looks to, drawn at +z and turned there
-  const look = outs.flat().find((o) => o.d.balcony);
-  const a = { front: 0, right: 1, back: 2, left: 3 }[look ? sideOf(look) : 'front'] * (Math.PI / 2);
-  const side = Math.abs(Math.sin(a)) > 0.5;
-  const [hw, hd] = side ? [(z1 - z0) / 2, (x1 - x0) / 2] : [(x1 - x0) / 2, (z1 - z0) / 2];
   const lot = new Lot();
-  const r = rng(911);
-  const reach = Math.min(330, 160 + (y0 - street) * 4);
-  const lawn = new THREE.CircleGeometry(reach, 64);
-  lawn.rotateX(-Math.PI / 2);
-  { const { position: p, uv } = lawn.attributes; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getZ(i)); }
-  lawn.translate(0, street - 0.02, 0);
-  lot.add('grass', lawn);
-  const front = hd + 8;
-  lot.box('stone', -hw - 3, hw + 3, street - 0.2, street, -hd - 3, hd + 3);
-  for (const z of [front, front + 11.2]) lot.box('stone', -reach * 0.9, reach * 0.9, street - 0.2, street + 0.05, z, z + 1.8);
-  lot.box('road', -reach * 0.9, reach * 0.9, street - 0.2, street + 0.01, front + 1.8, front + 11.2);
-  for (let x = -reach * 0.5; x < reach * 0.5; x += 5) lot.box('trim', x, x + 2.2, street, street + 0.016, front + 6.44, front + 6.56);
-  const [sx, sz] = [sun.x * Math.cos(a) - sun.z * Math.sin(a), sun.x * Math.sin(a) + sun.z * Math.cos(a)];
-  const tree = (x, z, h) => { const d = Math.hypot(x, z); if ((x * sx + z * sz) / (d * Math.hypot(sx, sz) || 1) < 0.75 || d - Math.max(hw, hd) > h) leafy(lot, r, x, street - 0.2, z, h, h * 0.36, 700); };
-  for (let x = -49; x < 50; x += 9) { tree(x + r() * 2, front - 1.6, 6 + r() * 2.5); tree(x + 4 + r() * 2, front + 14.6, 6.5 + r() * 3); }
-  for (let i = 0; i < 70; i++) { const t = r() * 6.283; const d = 40 + r() * 60; const [x, z] = [Math.cos(t) * d, Math.sin(t) * d]; if (z > front - 3 && z < front + 16) continue; tree(x, z, 8 + r() * 6); }
+  layCity(lot, rng(911), { y: street, drop: y0 - street, hw: (x1 - x0) / 2, hd: (z1 - z0) / 2, scenery: settings.scenery });
   const far = new THREE.Group();
+  far.name = 'Surroundings';
   far.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
-  far.rotation.y = a;
   lot.into(far, () => false);
   group.add(far);
   group.traverse((o) => { o.updateMatrix(); });
-  return pictured ? far : null;
 }
 
 /**
  * Builds the outside of `levels`, whose floors lie at the heights `floor`. Returns { group, panes, yard, top, ground }:
  * `panes` fill the windows of each storey while it is not drawn, `yard` says where you may walk and where the
  * front door is (null without one), `top` is the height of the roof and `ground` the storey at the garden.
- * `far` is what pictures of the view replace; it only shows from the street.
  */
 export function buildOutside({ levels, settings }, sun, floor) {
   const look = settings?.look || {};
@@ -619,7 +616,6 @@ export function buildOutside({ levels, settings }, sun, floor) {
   tint('roof', look.roofColor, '#4a4644');
   paint.door.color.set(look.doorColor || '#2f3d38');
   const flat = isApartment({ settings });
-  const pictured = Boolean(settings?.views?.length); // pictures of the view stand behind, so nothing is put in front of them
   const ground = groundOf({ levels, settings });
   const slope = atticOf(levels.at(-1), levels.length - 1, levels.length, settings);
   const raise = flat ? 0 : Math.max(0, Math.min(3, settings.raise || 0));
@@ -693,7 +689,7 @@ export function buildOutside({ levels, settings }, sun, floor) {
   const own = new THREE.Group();
   house.into(own);
   group.add(own);
-  if (flat) return { group, panes, yard: null, top, ground, decks, far: building({ group, own, panes, porch: ledge, open, at, floor, storey: settings.floor || 3, slope, settings, sun, pictured, outs }) };
+  if (flat) { building({ group, own, panes, porch: ledge, open, at, floor, storey: settings.floor || 3, slope, settings, outs }); return { group, panes, yard: null, top, ground, decks }; }
 
   // The garden is laid out with the street at +z, then turned to the side the front door is on
   const g = at[ground];
@@ -722,8 +718,7 @@ export function buildOutside({ levels, settings }, sun, floor) {
   const lot = new Lot();
   const r = rng(4711);
   // The lawn runs on under the house, but not across the stairs down to a basement
-  const round = new THREE.Shape(pictured ? [[-side, back], [side, back], [side, front + 1.6], [-side, front + 1.6]].map(([u, v]) => new THREE.Vector2(u, -v)) : new THREE.EllipseCurve(0, 0, 160, 160).getPoints(64).slice(0, 64));
-  const wide = pictured ? side : 70;
+  const round = new THREE.Shape(new THREE.EllipseCurve(0, 0, 160, 160).getPoints(64).slice(0, 64));
   // The way down to a garage under a raised house
   const garage = raise > 0.2 && door ? below.filter((q) => q.d.width > 1.7 && q.nx * door.nx + q.nz * door.nz > 0.9).map((q) => { const [gx, gz] = toLocal(q.x, q.z); const w = q.d.width / 2 + 0.25; return { x0: gx - w, x1: gx + w, z0: gz + 0.02, z1: Math.min(front - 1, Math.max(hd, gz) + 4.5), y: floor[ground - 1] - 0.03 }; })[0] : null;
   const rampAt = (px, pz, g = garage) => g.y + (y - g.y) * THREE.MathUtils.clamp((pz - g.z0 - 1.2) / (g.z1 - g.z0 - 1.2), 0, 1);
@@ -751,8 +746,8 @@ export function buildOutside({ levels, settings }, sun, floor) {
     lot.box('road', r.x0, r.x1, y - 0.1, y + 0.004, r.z1 - 0.02, front);
     for (const [p, q] of [[r.x0 - 0.2, r.x0], [r.x1, r.x1 + 0.2]]) lot.box('stone', p, q, r.y - 0.1, y + 0.22, r.z0 + 0.1, r.z1 - 0.3);
   }
-  lot.box('stone', -wide, wide, y - 0.1, y + 0.014, front, front + 1.6);
-  if (!pictured) { lot.box('road', -70, 70, y - 0.1, y - 0.004, front + 1.75, front + 9); lot.box('stone', -70, 70, y - 0.1, y + 0.05, front + 1.6, front + 1.75); }
+  lot.box('stone', -70, 70, y - 0.1, y + 0.014, front, front + 1.6);
+  { lot.box('road', -70, 70, y - 0.1, y - 0.004, front + 1.75, front + 9); lot.box('stone', -70, 70, y - 0.1, y + 0.05, front + 1.6, front + 1.75); }
   const drive = dx > 0 ? -1 : 1; // on the side away from the door
   // The other half of a semi-detached house, or the neighbours in a row: this one, mirrored
   const joined = look.house === 'row' ? [-1, 1] : look.house === 'semi' ? [-drive] : [];
@@ -774,13 +769,13 @@ export function buildOutside({ levels, settings }, sun, floor) {
     for (let u = 0.08; u < l; u += 0.155) lot.box('fence', u, Math.min(l, u + 0.14), 0.06, 1.62 + (Math.round(u * 100) % 3) * 0.004, 0.05, 0.072, m);
   };
   const [left, right] = [joined.includes(-1) ? -hw - 0.1 : -side, joined.includes(1) ? hw + 0.1 : side];
-  if (!pictured) { fence(left, joined.includes(-1) ? -hd : hd, left, back); fence(left, back, right, back); fence(right, back, right, joined.includes(1) ? -hd : hd); }
+  { fence(left, joined.includes(-1) ? -hd : hd, left, back); fence(left, back, right, back); fence(right, back, right, joined.includes(1) ? -hd : hd); }
   // No tree stands where it would take the sun from the windows
   const [sx, sz] = [sun.x * cos - sun.z * sin, sun.x * sin + sun.z * cos];
-  const clear = (x, z, h) => { if (pictured) return false; const d = Math.hypot(x, z); return (x * sx + z * sz) / (d * Math.hypot(sx, sz) || 1) < 0.75 || (d - Math.max(hw, hd)) * 0.6 > h; };
+  const clear = (x, z, h) => { const d = Math.hypot(x, z); return (x * sx + z * sz) / (d * Math.hypot(sx, sz) || 1) < 0.75 || (d - Math.max(hw, hd)) * 0.6 > h; };
   for (const [x, z, h, s] of [[-side + 1.6, back + 1.8, 6.5, 2.1], [side - 1.8, back + 2.2, 5.4, 1.8], [hw * 0.2, back + 1.5, 4.2, 1.5], [-drive * (hw + 2.6), front - 2.2, 6, 2], [-side - 5, hd * 0.4, 7.5, 2.6], [side + 5, -hd * 0.5, 8, 2.7], [-side - 4, front - 1.5, 6.4, 2.2], [side + 7, front - 2, 7, 2.3]]) if (clear(x, z, h) && Math.abs(x - dx) > s * 0.6 && !joined.some((k) => x * k > hw - s && x * k < hw * 3 + 1 && Math.abs(z) < hd + s)) leafy(lot, r, x, y, z, h * (0.9 + r() * 0.2), s, 1500);
   for (let x = -hw + 0.5; x < hw - 0.3; x += 0.95) if (Math.abs(x - dx) > 1.6 && Math.abs(x - px0) > 0.9 && !(porch?.end.a && (x - dx) * porch.end.a > 0 && Math.abs(x - dx) < Math.abs(porch.end.a) + 0.8) && !ramps.some((r) => x > r.x0 - 0.7 && x < r.x1 + 0.7)) leafy(lot, r, x, y, hd + 0.75, 0.62 + r() * 0.25, 0.55, 260, false);
-  if (!pictured) for (let i = 0; i < 64; i++) { const t = (i / 64) * 6.283 + r() * 0.06; const d = 44 + r() * 26; const [x, z] = [Math.cos(t) * d, Math.sin(t) * d]; if (z > front - 1 && z < front + 11) continue; leafy(lot, r, x, y - 0.3, z, 8 + r() * 5, 4 + r() * 2, 420); }
+  for (let i = 0; i < 64; i++) { const t = (i / 64) * 6.283 + r() * 0.06; const d = 44 + r() * 26; const [x, z] = [Math.cos(t) * d, Math.sin(t) * d]; if (z > front - 1 && z < front + 11) continue; leafy(lot, r, x, y - 0.3, z, 8 + r() * 5, 4 + r() * 2, 420); }
   const [dr0, dr1] = [Math.min(drive * (hw + 0.6), drive * (hw + 3.6)), Math.max(drive * (hw + 0.6), drive * (hw + 3.6))];
   turf(lot, r, [-side, side, back, front - 0.03], y - 0.01, (px, pz) => (Math.abs(px) < hw + 0.15 && Math.abs(pz) < hd + 0.15) || (Math.abs(px - dx) < 1 && pz > doorZ && pz < doorZ + 1.65) || (Math.abs(px - px0) < 0.63 && pz > doorZ) || ramps.some((r) => px > r.x0 - 0.25 && px < r.x1 + 0.25 && pz > r.z0) || (joined.length < 2 && !garage && px > dr0 - 0.03 && px < dr1 + 0.03 && pz > -hd * 0.2 - 0.03) || joined.some((k) => px * k > hw && Math.abs(pz) < hd + 0.15));
   const garden = new THREE.Group();

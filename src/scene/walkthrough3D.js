@@ -27,6 +27,7 @@ import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
 import { pointOnWall } from '../geometry/faces.js';
 import { buildOutside, hasOutside, isApartment, outsideEvening } from './outside.js';
+import { Reflections, choosePlanes } from './reflections.js';
 import { hangViews } from './viewPictures.js';
 import { stairsOf } from '../geometry/storeys.js';
 import { endsOf, heightAt, isStairs, openingOf, tucked, beneath, SLAB } from '../furniture/stairs.js';
@@ -226,13 +227,12 @@ export class Walkthrough3D {
     if (this.outside) {
       this.outside.group.position.y = -s.y;
       this.outside.group.visible = s === this.active && (this.showOutside || (walk && s.index >= this.outside.ground));
-      if (this.outside.far) this.outside.far.visible = this.showOutside;
       this.outside.panes.forEach((g, i) => { if (g) g.visible = i !== s.index; });
     }
   }
 
   /** How sharp moving frames can be. Best quality never gives up sharpness. */
-  freshPace() { return { factor: 1, n: 0, sum: 0, before: 0, noGain: 0, on: !quality.best, last: 0 }; }
+  freshPace() { return { factor: 1, n: 0, sum: 0, before: 0, noGain: 0, on: !quality.best, last: 0, sheets: this.fine ? 3 : 1 }; }
 
   /** Applies a change between Auto and Best without a reload. Light already traced stays up while finer light is made. */
   requality(wasFine) {
@@ -302,7 +302,7 @@ export class Walkthrough3D {
     const evening = this.store.state.settings.evening;
     const walk = this.store.state.cameraMode3D === 'walk';
     // A new time of day makes the baked light wrong; a moved chair only makes it slightly old
-    if (relight) this.each(() => { if (this.bakedFor !== Boolean(evening)) { this.bakedFor = Boolean(evening); this.lightsReady = this.relamp(); } });
+    if (relight) this.each(() => { const key = `${Boolean(evening)}|${this.sunShare()}`; if (this.bakedFor !== key) { this.bakedFor = key; this.lightsReady = this.relamp(); } });
     this.each(() => { light.roomMix.value = walk && this.lightsReady ? 1 : 0; });
     const baked = walk && this.lightsReady;
     const rp = this.store.state.roomPhotos;
@@ -320,9 +320,12 @@ export class Walkthrough3D {
     this.hemi.color.set(walk && !evening ? 0xf1f5fb : 0xffffff);
     this.hemi.groundColor.set(walk && !evening ? 0xe9dccb : 0xcfc4b4);
     this.hemi.intensity = evening ? 0.18 : walk ? 0.85 : 0.75;
-    this.sun.intensity = evening ? 0.12 : walk ? 5.5 : 2.3;
+    this.sun.intensity = evening ? 0.12 : walk ? 5.5 * Math.max(0.25, this.sunShare()) : 2.3;
     this.sun.color.set(evening ? 0x8fa6d8 : walk ? 0xffe3bd : 0xfff1dc);
-    this.renderer.toneMappingExposure = bright;
+    // Eyes adapt: behind walls of glass a room is no longer drawn as bright as one with a few windows
+    const floor = this.rooms.reduce((n, q) => n + (q.area || q.width * q.depth || 0), 0) || 1;
+    const glass = this.openings.reduce((n, w) => n + (w.door ? 0 : w.area), 0) / floor;
+    this.renderer.toneMappingExposure = bright * (walk && !evening ? 1 / (1 + 1.9 * Math.min(0.5, Math.max(0, glass - 0.14))) : 1);
     setLampLevel(evening);
     for (const l of this.lights) { this.scene.remove(l); if (l.target) this.scene.remove(l.target); }
     this.lights = [];
@@ -394,7 +397,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const d = this.sunDir.clone().negate();
     let n = 0;
     let all = true;
-    if (cameraMode3D === 'walk' && !settings.evening) for (const w of this.openings) {
+    if (cameraMode3D === 'walk' && !settings.evening && this.sunShare() > 0.3) for (const w of this.openings) {
       const into = -(d.x * w.nx + d.z * w.ny);
       const r = this.rooms.find((q) => q.id === w.room);
       if (into <= 0.02 || !r) continue;
@@ -418,7 +421,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       windows: this.openings.filter((w) => !w.door).sort((a, b) => Math.hypot(a.x - here.x, a.z - here.z) - Math.hypot(b.x - here.x, b.z - here.z)),
       lamps: [], // each is a layer of its own
       sky: evening ? new THREE.Color(1.25, 0.95, 1.0) : new THREE.Color(12.6, 13.2, 14),
-      sun: evening ? new THREE.Color(0, 0, 0) : new THREE.Color(0xffe3bd).multiplyScalar(5.5),
+      sun: evening ? new THREE.Color(0, 0, 0) : new THREE.Color(0xffe3bd).multiplyScalar(5.5 * this.sunShare()),
       sunDir: this.walkSun,
       bounce: evening ? new THREE.Color(0.12, 0.09, 0.07) : new THREE.Color(0.8, 0.76, 0.7),
     };
@@ -547,7 +550,10 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     return [base(evening), ...lamps.filter((l) => l.now), base(!evening), ...lamps.filter((l) => !l.now)];
   }
 
-  skyName(evening) { return evening ? 'evening' : `day ${this.walkSun.toArray().map((v) => v.toFixed(3))}`; }
+  skyName(evening) { return evening ? 'evening' : `day ${this.sunShare()} ${this.walkSun.toArray().map((v) => v.toFixed(3))}`; }
+
+  /** How much of the sun comes through the clouds the pictures of the view show. */
+  sunShare() { return { overcast: 0, cloudy: 0.55 }[this.real.state.settings.scenery?.sky] ?? 1; }
 
   /** Which layers make up the light right now, each with its tint. */
   recipe() {
@@ -728,9 +734,10 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** The painted sky, made once per sun direction and time of day. */
   sky(evening) {
-    const key = `${this.fine}|${quality.best}|${evening}|${this.sunDir.toArray().map((v) => v.toFixed(2))}`;
+    const grey = { overcast: 1, cloudy: 0.6 }[this.real.state.settings.scenery?.sky] || 0;
+    const key = `${grey}|${this.fine}|${quality.best}|${evening}|${this.sunDir.toArray().map((v) => v.toFixed(2))}`;
     if (this.skyKey !== key) {
-      const canvas = paintSky(evening ? this.sunDir.clone().setY(0.03) : this.sunDir, evening, Math.min(quality.best && this.fine ? 6144 : this.fine ? 4096 : 2048, this.renderer.capabilities.maxTextureSize));
+      const canvas = paintSky(evening ? this.sunDir.clone().setY(0.03) : this.sunDir, evening, Math.min(quality.best && this.fine ? 6144 : this.fine ? 4096 : 2048, this.renderer.capabilities.maxTextureSize), grey);
       this.skyTex?.dispose();
       this.skyTex = canvas && new THREE.CanvasTexture(canvas);
       if (this.skyTex) { this.skyTex.mapping = THREE.EquirectangularReflectionMapping; this.skyTex.colorSpace = THREE.SRGBColorSpace; }
@@ -1163,7 +1170,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** What a storey is built from: when this is the same, it stands as it is. */
   keysOf(floors) {
-    const { units, evening, pixelsPerMeter, outside, look, saved, kind, floor, views, ...set } = this.real.state.settings;
+    const { units, evening, pixelsPerMeter, outside, look, saved, kind, floor, views, shots, scenery, ...set } = this.real.state.settings;
     if (hasOutside(this.real.state)) set.front = look?.doorColor || 'plain'; // the front door is part of the storey
     const { thumbs, ...photos } = this.real.state.roomPhotos;
     const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);
@@ -1199,7 +1206,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.span = { minX: Math.min(...spans.map((b) => b.minX)), maxX: Math.max(...spans.map((b) => b.maxX)), minZ: Math.min(...spans.map((b) => b.minZ)), maxZ: Math.max(...spans.map((b) => b.maxZ)) };
 
     const garden = hasOutside(state);
-    const gardenKey = garden ? JSON.stringify([floors.map((l) => [l.walls, l.doors, l.windows, l.name, stairsOf(l).map((q) => [q.x, q.y, q.width, q.depth, q.rotation, q.options])]), state.settings.outside, state.settings.look, state.settings.attic, state.settings.raise, state.settings.kind, state.settings.floor, Boolean(state.settings.views?.length)]) : '';
+    const gardenKey = garden ? JSON.stringify([floors.map((l) => [l.walls, l.doors, l.windows, l.name, stairsOf(l).map((q) => [q.x, q.y, q.width, q.depth, q.rotation, q.options])]), state.settings.outside, state.settings.look, state.settings.attic, state.settings.raise, state.settings.kind, state.settings.floor, state.settings.scenery]) : '';
     const replant = gardenKey !== this.gardenKey;
     if (built.length || replant) this.placeSun();
     if (replant) {
@@ -1412,12 +1419,12 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** The pictures of the view, behind everything. */
   hangView() {
-    const { views, evening } = this.store.state.settings;
-    const key = JSON.stringify(views || []);
+    const { views, evening, kind } = this.real.state.settings;
+    const key = JSON.stringify([views || [], kind]);
     if (key === this.viewKey) return false;
     this.viewKey = key;
     if (this.exterior) { this.scene.remove(this.exterior); this.exterior.userData.drop(); }
-    this.exterior = hangViews(views, this.renderer, () => { this.each(() => { this.S.lit++; }); this.changed(); }); // reflections show it too
+    this.exterior = hangViews(views, this.renderer, kind === 'apartment' ? 28 : 12, () => { this.each(() => { this.S.lit++; }); this.changed(); }); // reflections show it too
     if (this.exterior) { this.exterior.userData.evening(Boolean(evening)); this.scene.add(this.exterior); }
     return true;
   }
@@ -1448,7 +1455,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const lid = (walk || this.showOutside) && this.real.state.settings.showCeiling;
     for (const s of this.storeys) if (s.ceilingGroup) s.ceilingGroup.visible = lid;
     this.S.wellBelow = !this.showOutside && (walk || !room || this.stairsDown.some((s) => pointInPolygon(s.x, s.y, room.outer)));
-    if (this.exterior) this.exterior.visible = walk || this.showOutside;
+    if (this.exterior) this.exterior.visible = walk;
     this.cullRooms();
     if (walk) for (const { s } of this.sight) this.within(s, () => { for (const m of this.houseRoot.getObjectByName('Floor').children) m.visible = true; });
     this.stage(this.active);
@@ -1746,6 +1753,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const avg = p.sum / p.n;
     p.n = p.sum = 0;
     if (avg < 26) { p.before = 0; return; }
+    // True reflections go first, the least telling ones ahead of the rest
+    if (this.walkMode && p.sheets > (this.fine ? 1 : 0)) { p.sheets--; p.before = 0; return; }
     // Twice no faster: the screen itself is capped (battery saver), so sharpness costs nothing
     if (p.before && avg > p.before * 0.93 && ++p.noGain >= 2) { p.factor = 1; p.on = false; return; }
     p.before = avg;
@@ -1783,8 +1792,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       renderer.render(scene, eye);
       this.hider.visible = false;
     };
-    this.drawMirror(pass);
+    this.drawReflections(pass);
     pass(this.active, this.tracer.shell);
+    this.reflections.done(); // they hold for this storey and this eye alone
     if (!this.sight.length) return;
     const { background, environment, environmentIntensity } = scene;
     const matrix = sun.shadow.matrix.clone();
@@ -1813,71 +1823,38 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.stage(this.active);
   }
 
-  /**
-   * The mirror nearest to you shows the room as it is: drawn again from behind the glass, at full sharpness.
-   * The others, and phones, use the photograph of the room.
-   */
-  drawMirror(pass) {
-    if (this.glass) { this.glass.mesh.material = this.glass.own; this.glass = null; }
-    if (!this.fine || !this.lightsReady) return;
+  /** What is glossy and flat shows what really stands in front of it, as far as this device keeps up. */
+  drawReflections(pass) {
+    this.reflections ??= new Reflections(this.renderer);
+    const most = this.lightsReady ? this.pace.sheets : 0;
+    if (!most) { this.reflections.done(); return; }
     const { camera, renderer } = this;
     camera.updateMatrixWorld();
     const cone = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const eye = camera.getWorldPosition(new THREE.Vector3());
-    let best = null;
-    for (const { obj } of this.furnitureObjects.values()) if (obj.visible) for (const mesh of obj.children) {
-      if (!mesh.isMesh || !mesh.material.userData.mirror || !cone.intersectsObject(mesh)) continue;
-      const g = mesh.geometry;
-      if (!g.boundingBox) g.computeBoundingBox();
-      const { min, max } = g.boundingBox;
-      if (max.z - min.z > 0.03) continue; // doors at different depths have no one plane
-      const at = new THREE.Vector3((min.x + max.x) / 2, (min.y + max.y) / 2, max.z).applyMatrix4(mesh.matrixWorld);
-      const out = new THREE.Vector3(0, 0, 1).transformDirection(mesh.matrixWorld);
-      const far = eye.clone().sub(at);
-      if (far.dot(out) < 0.02) continue;
-      const score = far.length() - Math.min(1, max.x - min.x);
-      if (!best || score < best.score) best = { mesh, at, out, score };
+    const things = [];
+    const home = this.rooms.find((r) => r.id === this.here);
+    const near = (x, z) => (!home || pointInPolygon(x, z, home.outer) ? 1 : 0.3);
+    for (const { obj } of this.furnitureObjects.values()) if (obj.visible) for (const mesh of obj.children) if (mesh.isMesh && mesh.visible && mesh.material.userData?.shine) things.push({ mesh, shine: mesh.material.userData.shine, near: near(obj.position.x, obj.position.z) });
+    const evening = this.store.state.settings.evening;
+    for (const mesh of this.panes()) { things.push({ mesh, shine: evening ? 0.3 : 0.03, near: 1 }); }
+    const planes = choosePlanes(things, eye, cone, most, this.reflections.kept);
+    for (const p of planes) p.sharp = true;
+    // The floor runs through every room, so it counts as one
+    const floor = this.houseRoot.getObjectByName('Floor').children;
+    const shine = Math.max(0, ...floor.map((m) => ((m.userData.roomId === this.here ? 1 : 0.3) * (m.material.userData.shine || 0))));
+    if (shine > 0.03 && eye.y > 0.1) {
+      if (planes.length === most && planes.at(-1).score < shine * (this.reflections.kept.has('floor') ? 0.7 : 0.5)) planes.pop();
+      if (planes.length < most) planes.push({ n: new THREE.Vector3(0, 1, 0), at: new THREE.Vector3(eye.x, 0, eye.z), key: 'floor' });
     }
-    if (!best) return;
-    const { mesh, at, out } = best;
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(quality.best ? 1 : 0.75).floor();
-    this.behind ??= new THREE.PerspectiveCamera();
-    this.pane ??= new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, samples: 4 });
-    if (this.pane.width !== size.x || this.pane.height !== size.y) this.pane.setSize(size.x, size.y);
-    this.silver ??= new THREE.ShaderMaterial({
-      uniforms: { seen: { value: null }, turn: { value: new THREE.Matrix4() }, tint: { value: new THREE.Color() } },
-      vertexShader: 'uniform mat4 turn; varying vec4 vAt; void main() { vec4 w = modelMatrix * vec4(position, 1.0); vAt = turn * w; gl_Position = projectionMatrix * viewMatrix * w; }',
-      fragmentShader: 'uniform sampler2D seen; uniform vec3 tint; varying vec4 vAt; void main() { gl_FragColor = vec4(texture2DProj(seen, vAt).rgb * tint, 1.0);\n#include <tonemapping_fragment>\n#include <colorspace_fragment>\n}',
-    });
-    const v = this.behind;
-    const flip = (p) => p.addScaledVector(out, -2 * p.clone().sub(at).dot(out));
-    const turnRound = (d) => d.addScaledVector(out, -2 * d.dot(out));
-    v.position.copy(flip(eye.clone()));
-    v.up.copy(turnRound(new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion)));
-    v.lookAt(v.position.clone().add(turnRound(camera.getWorldDirection(new THREE.Vector3()))));
-    v.near = camera.near; v.far = camera.far;
-    v.projectionMatrix.copy(camera.projectionMatrix);
-    v.updateMatrixWorld();
-    const u = this.silver.uniforms;
-    u.turn.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(v.projectionMatrix).multiply(v.matrixWorldInverse);
-    // Nothing between the glass and the eye behind it is drawn
-    const cut = new THREE.Plane().setFromNormalAndCoplanarPoint(out, at).applyMatrix4(v.matrixWorldInverse);
-    const e = v.projectionMatrix.elements;
-    const c = new THREE.Vector4(cut.normal.x, cut.normal.y, cut.normal.z, cut.constant);
-    const q = new THREE.Vector4((Math.sign(c.x) + e[8]) / e[0], (Math.sign(c.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
-    c.multiplyScalar(2 / c.dot(q));
-    e[2] = c.x; e[6] = c.y; e[10] = c.z + 1 - 0.002; e[14] = c.w;
-    v.projectionMatrixInverse.copy(v.projectionMatrix).invert();
-    const own = mesh.material;
-    mesh.visible = false;
-    renderer.setRenderTarget(this.pane);
-    pass(this.active, this.tracer.shell, v);
-    renderer.setRenderTarget(null);
-    mesh.visible = true;
-    u.seen.value = this.pane.texture;
-    u.tint.value.copy(own.color);
-    mesh.material = this.silver;
-    this.glass = { mesh, own };
+    this.reflections.draw(planes, camera, renderer.getDrawingBufferSize(new THREE.Vector2()), (from) => pass(this.active, this.tracer.shell, from));
+  }
+
+  /** The window panes of the storey you are on. */
+  panes() {
+    const s = this.active;
+    if (s.glassOf !== s.houseRoot) { s.glassOf = s.houseRoot; s.glassList = []; s.houseRoot.traverse((o) => { if (o.isMesh && o.material === windowGlass) s.glassList.push(o); }); }
+    return s.glassList;
   }
 
   /** Draws the shadows of the whole house, in view or not, so they are right whichever room or storey you turn to. */

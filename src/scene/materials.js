@@ -257,6 +257,8 @@ export function imageTexture(url, metres = 0) {
 }
 
 const cache = new Map();
+/** How much is seen in a flat face of each kind, which decides what gets a true reflection (reflections.js). */
+const SHINE = { mirror: 1, screen: 0.4, metal: 0.35, marble: 0.25, gloss: 0.25, glass: 0.2, ceramic: 0.12 };
 
 /** A shared material for a slot. Colours are used as given, with no hidden tint. */
 export function slotMaterial(slot) {
@@ -283,7 +285,7 @@ export function slotMaterial(slot) {
     case 'stone': m = std(surface(kind, { roughness: 0.6 })); break;
     case 'ceramic': m = phys({ ...surface('fine', { roughness: 0.14 }), clearcoat: 0.6, clearcoatRoughness: 0.06 }); break;
     case 'glass': m = std({ roughness: 0.03, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }); break;
-    case 'mirror': m = std({ roughness: 0.02, metalness: 1 }); m.userData.mirror = true; break;
+    case 'mirror': m = std({ roughness: 0.02, metalness: 1 }); break;
     case 'rattan': m = std(surface(kind, { roughness: 0.75 })); break;
     case 'foliage': m = std(surface(kind, { roughness: 0.6, side: THREE.DoubleSide })); break;
     case 'leaf': m = std(surface(kind, { roughness: 0.42, side: THREE.DoubleSide })); if (m.map) m.color.multiplyScalar(2.5); break;
@@ -303,6 +305,7 @@ export function slotMaterial(slot) {
     m.color.set(0xffffff);
   } else if (image && kind !== 'art') { for (const k of ['TILE_FREE', 'TILE_ROWS', 'TILE_CELLS']) delete m.defines[k]; m.map = imageTexture(image, 0.5); m.color.set(0xffffff); }
   m.userData.shared = true;
+  m.userData.shine = SHINE[kind] || 0;
   cache.set(key, m);
   return m;
 }
@@ -332,6 +335,7 @@ export function floorMaterial(style, color) {
     const m = new THREE.MeshStandardMaterial(surface(f.kind, { color: new THREE.Color(color || f.color), roughness: f.roughness }));
     hideRepeat(m, f.kind);
     m.userData.shared = true;
+    m.userData.shine = Math.max(0, 0.42 - 0.6 * f.roughness);
     cache.set(key, m);
   }
   return cache.get(key);

@@ -293,7 +293,7 @@ void main() {
 /** The view: sun, high wisps and lit cumulus above; below, a valley with fields, woods, villages and a lake, and mountains round it. */
 const SKY = NOISE + `
 uniform vec3 sun;
-uniform float dusk;
+uniform float dusk, grey;
 float billow(vec2 p) {
   vec2 w = vec2(fbm(p * 0.8, FREE, 4), fbm(p * 0.8 + 37.0, FREE, 4)) - 0.5;
   p += w * 0.5;
@@ -402,6 +402,15 @@ void main() {
   cloud += lightC * pow(s, 10.0) * (1.0 - body) * 0.45;
   float seen = smoothstep(0.015, under ? 0.16 : 0.20, y);
   col = mix(under ? mix(air, shade, 0.35) : col, mix(air, cloud, mix(0.72, 1.0, seen)), dens * mix(0.35, 1.0, seen));
+  // An overcast sky: one layer, with darker folds
+  if (grey > 0.0 && d.y > 0.0) {
+    vec2 q = d.xz / (y + 0.2);
+    float fold = fbm(q * 0.9 + vec2(3.0, 9.0), FREE, 6), fine = fbm(q * vec2(2.2, 3.4) + 30.0, FREE, 5);
+    vec3 over = mix(vec3(0.56, 0.61, 0.69), vec3(0.88, 0.90, 0.92), smoothstep(0.28, 0.72, fold * 0.7 + fine * 0.3));
+    over = mix(over, vec3(0.86, 0.89, 0.92), exp(-y * 9.0));
+    over *= mix(vec3(1.0), vec3(0.22, 0.24, 0.36), dusk);
+    col = mix(col, over, grey * mix(0.78, 1.0, smoothstep(0.35, 0.6, fold)));
+  }
   // Haze where the two layers meet
   vec3 haze = mix(mix(vec3(0.84, 0.90, 0.95), vec3(1.0, 0.94, 0.83), toSun * toSun * 0.8), low, dusk);
   col = mix(col, haze, exp(-y * 22.0) * 0.8);
@@ -518,7 +527,8 @@ function bindPhoto(unit, name) {
   return true;
 }
 
-export const paintSky = (sun, dusk, width) => draw(SKY, width, width / 2, (gl, at) => {
+export const paintSky = (sun, dusk, width, grey = 0) => draw(SKY, width, width / 2, (gl, at) => {
   gl.uniform3f(at('sun'), sun.x, sun.y, sun.z);
   gl.uniform1f(at('dusk'), dusk ? 1 : 0);
+  gl.uniform1f(at('grey'), grey);
 }, 32);

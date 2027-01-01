@@ -18,7 +18,7 @@ import { SAMPLE } from './pasteSizes.js';
 import { tracePlans } from './tracePlan.js';
 import { kindFrom } from '../cv/place.js';
 import { numberedSheets } from './sheets.js';
-import { MOST_VIEWS, keepView, readSurroundings, useSurroundings, viewPicture } from './surroundings.js';
+import { MOST_VIEWS, keepShot, keepView, readSurroundings, useSurroundings, viewPicture } from './surroundings.js';
 import { select } from './dom.js';
 
 const MOST = 100;
@@ -337,7 +337,7 @@ export function initHouse(store, app) {
       if (views.length) house.views = views;
       // House or apartment: as chosen, else as the listing or the pictures say, else one storey with a balcony is an apartment
       const said = given.kind !== 'auto' ? given.kind : known.kind || kindFrom(link?.url?.replace(/[^a-zA-Z]+/g, ' '), known.facts, notes);
-      const around = [...given.views, ...shown.filter((n) => !views.length || views.some((v) => v.picture === n && (v.kind === 'outside' || /balcon|terrace|loggia|view/i.test(`${v.room} ${v.sees}`)))).slice(0, AT_ONCE).map((n) => given.pictures[n - 1])];
+      const around = [...given.views, ...shown.filter((n) => !views.length || views.some((v) => v.picture === n && (v.kind === 'outside' || (!['table', 'plan'].includes(v.kind) && /window|glaz|glass door|sliding|patio|balcon|terrace|loggia|view|fen[eê]tre/i.test(`${v.room} ${v.sees} ${v.lines}`))))).slice(0, AT_ONCE).map((n) => given.pictures[n - 1])];
       const looked = around.length && most ? readSurroundings(sample, { levels: house.levels.map((l) => ({ ...l, doors: [...l.doors], windows: [...l.windows] })), pictures: around, views: given.views.length, notes, facts: known.facts, kind: said, most, signal: run.signal }).catch((e) => { if (!run.signal.aborted) console.warn('Surroundings:', e?.code || '', e?.message); return null; }) : null;
       let empty = 0;
       if (given.furnish) {
@@ -359,10 +359,10 @@ export function initHouse(store, app) {
       }
       const place = await looked;
       if (run.signal.aborted) return;
-      const made = place ? useSurroundings(house.levels, place, around) : { rooms: [], views: [] };
+      const made = place ? useSurroundings(house.levels, place) : { rooms: [], views: [] };
       const balcony = house.levels.some((l) => l.doors.some((d) => d.balcony));
       const kind = said || place?.kind || (house.levels.length === 1 && balcony ? 'apartment' : house.levels.length > 1 || known.look ? 'house' : null);
-      Object.assign(house.settings, { kind, floor: known.floor || place?.floor || null, views: made.views.length ? made.views : given.views.map((p) => keepView(p)) });
+      Object.assign(house.settings, { kind, floor: known.floor || place?.floor || null, scenery: made.scenery || null, shots: given.views.map(keepShot), views: made.views.length || place ? made.views : given.views.slice(0, 1).map((p) => keepView(p)) });
       if (kind === 'apartment' || balcony) house.settings.outside = true;
       house.around = { kind, sure: Boolean(said || place?.kind), rooms: made.rooms };
       const n = house.work.reduce((s, w) => s + w.rooms.length, 0);

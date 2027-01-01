@@ -517,9 +517,11 @@ export class Store {
     Object.assign(this.state, data.levels?.length ? pickLevel(this.state.levels[this.state.level]) : this.readLevel(data));
     this.state.focusRoom = data.focusRoom ?? null;
     {
-      this.state.settings = { ...this.state.settings, outside: null, kind: null, floor: null, views: [], look: null, attic: null, raise: 0, saved: null, crown: false, recessed: false, ...data.settings };
+      this.state.settings = { ...this.state.settings, outside: null, kind: null, floor: null, views: [], shots: [], scenery: null, look: null, attic: null, raise: 0, saved: null, crown: false, recessed: false, ...data.settings };
       // Homes saved before this was asked: one storey with a balcony up in the air is an apartment
       const { settings, levels, doors } = this.state;
+      // Views kept before they were cut out of their pictures hold frames and railings: they wait to be matched again
+      if (settings.views?.some((v) => !v.cut)) { settings.shots = [...settings.shots, ...settings.views.filter((v) => !v.cut).map(({ id }) => ({ id }))]; settings.views = settings.views.filter((v) => v.cut); }
       if (!settings.kind && levels.length < 2 && doors.some((d) => d.balcony?.high)) settings.kind = 'apartment';
     }
     if (!keepBlueprint) {
@@ -585,7 +587,7 @@ export class Store {
         doors: this.state.doors,
         windows: this.state.windows,
         furniture: this.state.furniture,
-        assets: assetsFor(this.floors().flatMap((l) => l.furniture), this.state.settings.views),
+        assets: assetsFor(this.floors().flatMap((l) => l.furniture), [...(this.state.settings.views || []), ...(this.state.settings.shots || [])]),
         roomMeta: this.state.roomMeta,
         focusRoom: this.state.focusRoom,
         spawn: this.state.spawn,

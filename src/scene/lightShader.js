@@ -11,6 +11,10 @@ export const MAX_PANES = 12;
 export const MAX_ROOMS = 16;
 const zeros = (n = MAX_PANES) => Array.from({ length: n }, () => new THREE.Vector4());
 
+export const SHEETS = 3;
+const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+blank.needsUpdate = true;
+
 export const light = {
   sunGate: { value: 0 }, // 1 when the panes below are the only way in for the sun
   roomMix: { value: 0 },
@@ -36,10 +40,15 @@ export const light = {
   shotAt: { value: new THREE.Vector4() },
   shotLow: { value: new THREE.Vector3() },
   shotHigh: { value: new THREE.Vector3() },
+  // True reflections (reflections.js): planes as normal and distance, and what is seen in them
+  sheetCount: { value: 0 },
+  sheetPlane: { value: zeros(SHEETS) },
+  ...Object.fromEntries(Array.from({ length: SHEETS }, (_, i) => [[`sheet${i}`, { value: blank }], [`sheetTurn${i}`, { value: new THREE.Matrix4() }]]).flat()),
 };
+Object.defineProperty(light, 'noSheet', { value: blank });
 
 /** The light of one storey, put in place of another's just before that storey is drawn. */
-const SHARED = new Set(['beamDir', 'beamTint', 'shotAt', 'shotLow', 'shotHigh']);
+const SHARED = new Set(['beamDir', 'beamTint', 'shotAt', 'shotLow', 'shotHigh', 'sheetCount', 'sheetPlane', ...Array.from({ length: SHEETS }, (_, i) => [`sheet${i}`, `sheetTurn${i}`]).flat()]);
 const KEYS = Object.keys(light).filter((k) => !SHARED.has(k));
 export const lightSet = () => Object.fromEntries(KEYS.map((k) => { const { value: v } = light[k]; return [k, Array.isArray(v) ? v.map(() => new THREE.Vector4()) : v?.isVector3 ? new THREE.Vector3(1, 1, 1) : typeof v === 'number' ? 0 : null]; }));
 export const stashLight = (set) => { for (const k of KEYS) set[k] = light[k].value; };
@@ -92,6 +101,34 @@ vec3 sunShafts(vec3 eye, vec3 target) {
   }
   float glare = 0.5 + 1.9 * pow(max(dot(ray, -beamDir), 0.0), 3.0);
   return beamTint * (1.0 - exp(-sum * 0.36 * glare));
+}
+`;
+
+const MIRRORS = /* glsl */`
+uniform int sheetCount;
+uniform vec4 sheetPlane[${SHEETS}];
+${Array.from({ length: SHEETS }, (_, i) => `uniform sampler2D sheet${i}; uniform mat4 sheetTurn${i};`).join('\n')}
+// A rough surface gathers a wider patch of what it faces; several reads keep that smooth
+vec3 readSheet(sampler2D t, vec4 q, vec2 lean, float rough) {
+  vec2 p = q.xy / q.w + lean, size = vec2(textureSize(t, 0));
+  float lod = clamp(rough * 9.0 - 0.7, 0.0, 5.5);
+  if (lod < 0.3) return textureLod(t, p, 0.0).rgb;
+  vec2 o = exp2(lod) * 0.75 / size;
+  float l = max(lod - 0.7, 0.0);
+  vec3 c = textureLod(t, p, l).rgb * 2.0;
+  c += textureLod(t, p + o * vec2(1, 0.4), l).rgb + textureLod(t, p + o * vec2(-0.4, 1), l).rgb + textureLod(t, p - o * vec2(1, 0.4), l).rgb + textureLod(t, p - o * vec2(-0.4, 1), l).rgb;
+  c += (textureLod(t, p + o * vec2(0.0, 2.2), l).rgb + textureLod(t, p - o * vec2(0.0, 2.2), l).rgb) * 0.5;
+  return c / 7.0;
+}
+// What a point that lies in one of the planes reflects; a: 1 when it does
+vec4 mirrored(vec3 at, vec3 n, float rough) {
+  for (int i = 0; i < sheetCount; i++) {
+    vec4 s = sheetPlane[i];
+    if (abs(dot(at, s.xyz) - s.w) > 0.009 || dot(n, s.xyz) < 0.86) continue;
+    vec2 lean = (mat3(viewMatrix) * (n - s.xyz * dot(n, s.xyz))).xy * 0.07;
+    ${Array.from({ length: SHEETS }, (_, i) => `if (i == ${i}) return vec4(readSheet(sheet${i}, sheetTurn${i} * vec4(at, 1.0), lean, rough), 1.0);`).join('\n    ')}
+  }
+  return vec4(0.0);
 }
 `;
 
@@ -173,7 +210,7 @@ const LIGHTS = THREE.ShaderChunk.lights_fragment_begin.replace(/#if \( NUM_DIR_L
 const REFLECT = THREE.ShaderChunk.lights_fragment_maps
   .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', 'if (baked < 1.0) iblIrradiance += getIBLIrradiance( geometryNormal ) * (1.0 - baked);')
   .replace('radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', `if (baked > 0.0 && material.roughness > 0.8) radiance += arriving * 0.3183;
-    else radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ) * mix(1.0, clamp(dot(arriving, vec3(0.7)), 0.05, 1.0), baked);`);
+    else radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness ) * mix(1.0, clamp(dot(arriving, vec3(0.7)), 0.05, 1.0), baked * (1.0 - inSheet));`);
 
 // Tiles that do not show: loose surfaces blend two shifted copies, boards and slabs are shuffled whole
 const TILES = /* glsl */`
@@ -226,7 +263,14 @@ ${read('map_fragment', 'map', 'vMapUv')}
   diffuseColor.rgb *= 0.93 + 0.14 * broad; // no large surface is one even tone
 #endif`;
 
-const ENV = THREE.ShaderChunk.envmap_physical_pars_fragment.replace('reflectVec = inverseTransformDirection( reflectVec, viewMatrix );', `reflectVec = inverseTransformDirection( reflectVec, viewMatrix );
+const ENV = THREE.ShaderChunk.envmap_physical_pars_fragment.replace('vec3 getIBLRadiance(', 'float inSheet = 0.0;\nvec3 getIBLRadiance(').replace('vec3 reflectVec = reflect( - viewDir, normal );', `#ifndef OUTDOORS
+ if (sheetCount > 0 && roughness < 0.75) {
+   mat3 back = transpose(mat3(viewMatrix));
+   vec4 seen = mirrored(cameraPosition - back * vViewPosition, back * normal, roughness);
+   if (seen.a > 0.5) { inSheet = 1.0; return seen.rgb; }
+ }
+#endif
+ vec3 reflectVec = reflect( - viewDir, normal );`).replace('reflectVec = inverseTransformDirection( reflectVec, viewMatrix );', `reflectVec = inverseTransformDirection( reflectVec, viewMatrix );
 #ifndef OUTDOORS
  reflectVec = lineUp(cameraPosition - transpose(mat3(viewMatrix)) * vViewPosition, reflectVec);
 #endif`);
@@ -236,7 +280,7 @@ function patch(shader) {
   Object.assign(shader.uniforms, light);
   shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 lm;\ncentroid varying vec3 vLm;').replace('#include <project_vertex>', '#include <project_vertex>\nvLm = lm;');
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', `#include <common>\n${BEAMS}\n${ROOMS}\n${TILES}`)
+    .replace('#include <common>', `#include <common>\n${BEAMS}\n${ROOMS}\n${MIRRORS}\n${TILES}`)
     .replace('#include <envmap_physical_pars_fragment>', ENV)
     .replace('#include <map_fragment>', MAP)
     .replace('#include <roughnessmap_fragment>', read('roughnessmap_fragment', 'roughnessMap', 'vRoughnessMapUv'))
@@ -287,12 +331,23 @@ export function shaftsOnGlass(material) {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, light);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vAt;').replace('#include <project_vertex>', '#include <project_vertex>\nvAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vAt;\n${BEAMS}`)
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vAt;\n${BEAMS}\n${MIRRORS}`)
       .replace('#include <opaque_fragment>', `if (beamOn > 0.0) {
         vec3 glow = sunShafts(cameraPosition, vAt);
         float a = clamp(diffuseColor.a + max(glow.r, glow.b), 0.001, 1.0);
         outgoingLight = (outgoingLight * diffuseColor.a + glow) / a;
         diffuseColor.a = a;
+      }
+      if (sheetCount > 0) {
+        // Both faces of a pane send back a little, and nearly all when you look along it
+        vec3 n = normalize(cross(dFdx(vAt), dFdy(vAt))), e = normalize(cameraPosition - vAt);
+        if (dot(n, e) < 0.0) n = -n;
+        vec4 seen = mirrored(vAt, n, 0.0);
+        if (seen.a > 0.5) {
+          float f = clamp(0.09 + 0.91 * pow(1.0 - dot(n, e), 5.0), 0.0, 1.0), a = f + diffuseColor.a * (1.0 - f);
+          outgoingLight = (seen.rgb * f + outgoingLight * diffuseColor.a * (1.0 - f)) / a;
+          diffuseColor.a = a;
+        }
       }
       #include <opaque_fragment>`);
   };

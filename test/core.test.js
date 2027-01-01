@@ -28,7 +28,7 @@ import { matchRows, readPasted } from '../src/cv/pasteSizes.js';
 import { readTrace, scaleOf, snapTrace, stackTraced, toStoreys } from '../src/cv/planTrace.js';
 import { isLit, lampColor, warmthOf } from '../src/furniture/warmth.js';
 import { groundOf, hasOutside } from '../src/scene/outside.js';
-import { applyBalconies, kindFrom, placePrompt, readPlace } from '../src/cv/place.js';
+import { applyBalconies, applyWindows, joinPlaces, kindFrom, placePrompt, readPlace } from '../src/cv/place.js';
 
 const near = (a, b, tol = 1e-4, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg || ''} expected ${b}, got ${a}`);
 
@@ -622,17 +622,22 @@ test('pictures turn a home into an apartment, give its balcony their look and ke
   const store = new Store();
   store.loadPlanData({ walls: [[0, 0, 6, 0], [6, 0, 6, 4], [6, 4, 0, 4], [0, 4, 0, 0]].map(([x1, y1, x2, y2], i) => ({ id: `w${i}`, x1, y1, x2, y2, thickness: 0.18, height: 2.5 })),
     doors: [{ id: 'd1', wallId: 'w1', t: 0.5, width: 1.8, style: 'patio', balcony: { width: 3.4, depth: 1.5, high: true } }, { id: 'd2', wallId: 'w3', t: 0.5, width: 0.9, style: 'single' }],
-    windows: [{ id: 'n1', wallId: 'w2', t: 0.5, width: 2 }], furniture: [], roomMeta: [{ x: 3, y: 2, name: 'Living room' }], settings: { kind: 'apartment', floor: 5, views: [{ id: 'view_1', side: 'right' }] } });
+    windows: [{ id: 'n1', wallId: 'w2', t: 0.5, width: 2 }], furniture: [], roomMeta: [{ x: 3, y: 2, name: 'Living room' }], settings: { kind: 'apartment', floor: 5, views: [{ id: 'view_1', side: 'right', cut: true }] } });
   assert.equal(hasOutside(store.state), true);
   assert.equal(groundOf(store.state), 0);
   assert.match(placePrompt(store.floors(), { count: 2, views: 1 }), /outer door \(patio\) in Living room, right side, at x 600 y 200, 180 wide, with a balcony 340 wide and 150 deep/);
   const place = readPlace({ kind: 'apartment', floor: 5, balconies: [
     { room: 'living room', side: 'right', width: 600, depth: 300, rail: 'glass', railColor: '#222222', covered: true, screens: 'both', furniture: [{ model: 'chair', along: 90, out: 80, faces: 'in' }] },
     { room: 'Living room', side: 'front', width: 300, depth: 160, rail: 'nonsense' }, { room: 'Attic', side: 'back' }],
-  views: [{ picture: 1, side: 'right', crop: [0, 0, 100, 60], horizon: 40 }, { picture: 9 }] }, 2);
-  assert.deepEqual(place.views, [{ picture: 1, side: 'right', crop: [0, 0, 1, 0.6], horizon: 0.4, fov: 0 }]);
+  views: [{ picture: 1, side: 'right', crop: [0, 0, 100, 60], horizon: 40, bars: [[20, 22], [30, 80]] }, { picture: 9 }],
+  windows: [{ room: 'Living room', side: 'front', full: true }], sky: 'overcast', sides: { right: { land: 'towers', colors: ['#aabbcc', 'red'], hills: true }, left: { land: 'moon' } } }, 2);
+  assert.deepEqual(place.views, [{ picture: 1, side: 'right', crop: [0, 0, 1, 0.6], bars: [[0.2, 0.22]], horizon: 0.4, fov: 0 }]);
+  assert.deepEqual(place.scenery, { sky: 'overcast', sides: { right: { land: 'towers', colors: ['#aabbcc'], treeColors: [], hills: true } } });
+  assert.deepEqual(joinPlaces([{ from: 0, place }, { from: 12, place }]).views.map((v) => v.picture), [1, 13]);
   const [l] = store.floors().map((q) => ({ ...q, doors: [...q.doors], windows: [...q.windows], furniture: [...q.furniture] }));
   let n = 0;
+  assert.equal(applyWindows([l], place.windows), 1);
+  assert.deepEqual([l.windows[0].sillHeight, l.windows[0].height], [0.05, 2.35]); // from the floor to the ceiling
   assert.deepEqual(applyBalconies([l], place.balconies, () => `new${n++}`, () => ({ model: 'metal-chair', width: 0.5, depth: 0.5 })), ['Living room', 'Living room']);
   const d = l.doors.find((q) => q.id === 'd1');
   assert.deepEqual([d.balcony.width, d.balcony.depth, d.balcony.rail, d.balcony.screens], [3.4, 1.5, 'glass', 'both']);

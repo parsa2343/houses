@@ -719,4 +719,4 @@ if (import.meta.env.MODE !== 'artifact') {
 }
 
 // Lets the performance check reach the renderer; stripped from real builds
-if (import.meta.env.MODE === 'debug') window.__v = viewer;
+if (import.meta.env.MODE === 'debug') { window.__v = viewer; import('./scene/roomShots.js').then((m) => { window.__shoot = m.shootRooms; }); }

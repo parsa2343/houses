@@ -275,12 +275,22 @@ function stool(w, d, h, o) {
   const back = o.back === 'low' ? Math.min(0.24, h * 0.26) : 0;
   const seat = h - back;
   P.push({ s: 'box', m: 'main', p: [0, seat - 0.035, 0], d: [w * 0.92, 0.07, d * 0.9], r: 0.03, puff: 0.25 });
+  if (o.back === 'strap') return frameSeat(w, d, h, h - 0.24);
   if (back) P.push({ s: 'ext', m: 'main', plane: 'xz', p: [0, h - 0.1, 0], t: 0.2, r: 0.015, pts: arcBand(w / 2, d / 2, 0.035) });
   for (const [sx, sz] of CORNERS) P.push(tube('legs', [[sx * w * 0.34, seat - 0.06, sz * d * 0.32], [sx * (w / 2 - 0.013), 0.01, sz * (d / 2 - 0.013)]], 0.012));
   const k = 0.72;
   const x = lerp(w * 0.34, w / 2, k);
   const z = lerp(d * 0.32, d / 2, k);
   P.push(tube('legs', [[-x, seat * 0.29, -z], [x, seat * 0.29, -z], [x, seat * 0.29, z], [-x, seat * 0.29, z]], 0.008, { closed: true, straight: true }));
+  return P;
+}
+/** A thin round steel frame with a leather seat and a strap of the same across the back. */
+function frameSeat(w, d, h, seat) {
+  const [x, z, r] = [w / 2 - 0.011, d / 2 - 0.011, 0.01];
+  const P = [{ s: 'box', m: 'main', p: [0, seat - 0.02, 0.01], d: [w * 0.94, 0.04, d * 0.86], r: 0.018, puff: 0.15 }, { s: 'ext', m: 'main', plane: 'xz', p: [0, h - 0.065, 0], t: 0.13, r: 0.012, pts: arcBand(w / 2 - 0.02, d / 2 - 0.004, 0.022, Math.PI * 1.14, Math.PI * 1.86) }];
+  for (const s of [-1, 1]) P.push(tube('legs', [[s * w * 0.4, seat - 0.045, z * 0.8], [s * x, r, z]], r), tube('legs', [[s * x, r, -z], [s * w * 0.42, seat - 0.03, -z * 0.84], [s * w * 0.4, h - 0.02, -z * 0.76]], r), tube('legs', [[s * w * 0.41, seat - 0.046, z * 0.8], [s * w * 0.41, seat - 0.046, -z * 0.84]], r * 0.8));
+  const y = seat > 0.55 ? seat * 0.3 : 0.16;
+  P.push(tube('legs', [[-w * 0.46, y, -z * 0.94], [w * 0.46, y, -z * 0.94]], r * 0.8), tube('legs', [[-w * 0.46, y, z * 0.94], [w * 0.46, y, z * 0.94]], r * 0.8), ...[-1, 1].map((s) => tube('legs', [[s * w * 0.46, y, -z * 0.94], [s * w * 0.46, y, z * 0.94]], r * 0.8)));
   return P;
 }
 /** Curved band around the back half of an ellipse, for wrap backs. */
@@ -602,8 +612,25 @@ function upperCabinets(w, d, h, o) {
 
 function island(w, d, h, o) {
   const over = 0.25;
-  return [
-    ...baseCabinets(w - 0.06, d - over, h - 0.01, { ...o, sink: 'no' }).filter((p) => p.m !== 'top').map((p) => shift(p, 0, 0, over / 2 - 0.02)),
+  const [bw, bd, dz] = [w - 0.06, d - over, over / 2 - 0.02];
+  const n = Math.max(1, Math.round(bw / 0.6));
+  const P = [];
+  if (o.microwave === 'yes') {
+    // Set into the first cabinet, above its drawer
+    const [x0, x1, y0, y1, z] = [-bw / 2 + 0.01, -bw / 2 + bw / n - 0.01, h * 0.47, h * 0.47 + 0.38, dz + bd / 2 - 0.045 + 0.019];
+    P.push(box('steel', x0, x1, y0, y1, z - 0.02, z + 0.006, { r: 0.002 }), box('dark', x0 + 0.05, x1 - 0.12, y0 + 0.06, y1 - 0.06, z, z + 0.01), box('dark', x1 - 0.1, x1 - 0.04, y0 + 0.06, y1 - 0.06, z, z + 0.009));
+  }
+  if (o.sink === 'yes') {
+    const i = Math.floor(n / 2);
+    const c = -bw / 2 + ((i + 0.5) * bw) / n;
+    const s = Math.min(0.5, bw / n - 0.08) / 2;
+    const [z0, z1] = [dz - bd / 2 + 0.13, dz + bd / 2 - 0.1];
+    const top = (a, b, e, f) => box('top', a, b, h - 0.04, h, e, f);
+    return [...P, ...baseCabinets(bw, bd, h - 0.01, { ...o, sink: 'yes' }).filter((p) => p.m !== 'top').map((p) => shift(p, 0, 0, dz)),
+      box('main', -w / 2 + 0.03, w / 2 - 0.03, 0.02, h - 0.04, -d / 2 + over - 0.02, -d / 2 + over), top(-w / 2, c - s, -d / 2, d / 2), top(c + s, w / 2, -d / 2, d / 2), top(c - s, c + s, -d / 2, z0), top(c - s, c + s, z1, d / 2)];
+  }
+  return [...P,
+    ...baseCabinets(bw, bd, h - 0.01, { ...o, sink: 'no' }).filter((p) => p.m !== 'top').map((p) => shift(p, 0, 0, dz)),
     box('main', -w / 2 + 0.03, w / 2 - 0.03, 0.02, h - 0.04, -d / 2 + over - 0.02, -d / 2 + over),
     box('top', -w / 2, w / 2, h - 0.04, h, -d / 2, d / 2, { r: 0.004 }),
   ];
@@ -680,7 +707,7 @@ function vanity(w, d, h, o) {
   const zf = d / 2 - 0.035;
   const P = [...carcass(w - 0.02, d - 0.03, y0, h - 0.12, { front: zf - 0.02 }).map((p) => shift(p, 0, 0, -0.015)), box('top', -w / 2, w / 2, h - 0.12, h - 0.09, -d / 2, d / 2, { r: 0.004 })];
   for (const i of range(n)) for (const r of [0, 1]) P.push(...front(x(i), x(i + 1), lerp(y0, h - 0.12, r / 2), lerp(y0, h - 0.12, (r + 1) / 2), zf, { handle: o.handle, style: o.front }));
-  for (const s of w > 1.15 ? [-1, 1] : [0]) {
+  for (const s of w > 1.15 && o.basins !== 'one' ? [-1, 1] : [0]) {
     const c = (s * w) / 4;
     P.push({ s: 'lathe', m: 'basin', p: [c, h - 0.09, 0.02], sz: 0.78, pts: [[0, 0], [0.13, 0], [0.19, 0.05], [0.205, 0.09], [0.195, 0.09], [0.17, 0.045], [0.1, 0.012], [0, 0.01]] });
     P.push({ s: 'tube', m: 'handle', pts: [[c, h - 0.09, -d / 2 + 0.05], [c, h + 0.12, -d / 2 + 0.05], [c, h + 0.15, -d / 2 + 0.08], [c, h + 0.13, -d / 2 + 0.17]], rad: 0.011, over: true });
@@ -801,11 +828,56 @@ const mirrorPiece = (w, d, h, o) => {
   }
   return [box('frame', -w / 2, w / 2, 0, h, -d / 2, d / 2 - 0.001, { r: 0.003 }), box('mirror', -w / 2 + 0.02, w / 2 - 0.02, 0.02, h - 0.02, d / 2 - 0.004, d / 2, { r: 0.0005 })];
 };
-const picture = (w, d, h) => {
+/** Tiles on a wall: rows of small mixed strips, large tiles, or one slab. */
+function tilePanel(w, d, h, o) {
+  const P = [box('grout', -w / 2, w / 2, 0, h, -d / 2, d / 2 - 0.002)];
+  if (o.tiles === 'slab') return [box('tile1', -w / 2, w / 2, 0, h, -d / 2, d / 2, { r: 0.002 })];
+  let [tw, th] = o.tiles === 'large' ? [0.6, 0.3] : [0.11, 0.032];
+  const grow = Math.sqrt(Math.max(1, (w * h) / (tw * th) / 260)); // large walls get larger tiles, not thousands
+  tw *= grow; th *= grow;
+  const rows = Math.max(1, Math.round(h / th));
+  const cols = Math.max(1, Math.round(w / tw));
+  const g = 0.0015;
+  for (const i of range(rows)) {
+    const off = i % 2 ? 0.5 : 0;
+    for (const j of range(cols + (off ? 1 : 0))) {
+      const [a, b] = [Math.max(0, j - off), Math.min(cols, j + 1 - off)];
+      const m = o.tiles === 'large' ? 'tile1' : `tile${1 + ((i * 7 + j * 5 + ((i * j) % 3)) % 4)}`;
+      P.push(box(m, -w / 2 + (w * a) / cols + g, -w / 2 + (w * b) / cols - g, (h * i) / rows + g, (h * (i + 1)) / rows - g, d / 2 - 0.004, d / 2));
+    }
+  }
+  return P;
+}
+/** Dried branches in a round vase. */
+function vase(w, d, h) {
+  const [ph, pr] = [h * 0.46, Math.min(w, d) * 0.36];
+  const P = [{ s: 'lathe', m: 'pot', p: [0, 0, 0], pts: [[0, 0], [pr * 0.6, 0], [pr * 0.95, ph * 0.3], [pr, ph * 0.5], [pr * 0.8, ph * 0.78], [pr * 0.42, ph * 0.93], [pr * 0.5, ph], [pr * 0.4, ph], [pr * 0.34, ph * 0.9], [0, ph * 0.88]] }];
+  for (const i of range(13)) {
+    const a = i < 4 ? (i * Math.PI) / 2 + 0.12 : i * 2.39996; // four reach out to the full width
+    const k = i < 4 ? 1 : 0.3 + 0.6 * (((i * 5) % 9) / 8);
+    const [x, z, y] = [Math.cos(a) * (w / 2 - 0.02) * k, Math.sin(a) * (d / 2 - 0.02) * k, h - 0.02 - (h - ph) * 0.45 * k * k];
+    P.push(tube('stem', [[0, ph * 0.9, 0], [x * 0.35, (ph + y) / 2, z * 0.35], [x, y, z]], 0.0016));
+    for (const j of range(7)) { const t = 0.5 + j * 0.083; const s = j % 2 ? 1 : -1; const at = [x * t * t, ph + (y - ph) * t, z * t * t]; P.push({ s: 'leaf', m: 'leaf', p: at, to: [at[0] + Math.cos(a + s) * 0.022, at[1] + 0.014, at[2] + Math.sin(a + s) * 0.022], w: 0.011, up: [0, 1, 0] }); }
+  }
+  return P;
+}
+/** Flat shapes in place of the painted picture. */
+function shapes(w, h, mat, z, design) {
+  const [W, H] = [w - mat * 2, h - mat * 2];
+  const ext = (m, pts, k) => ({ s: 'ext', m, plane: 'xy', p: [0, h / 2, z + k * 0.0006], t: 0.0008, r: 0, smooth: true, pts });
+  const clip = (v, l) => Math.max(-l / 2, Math.min(l / 2, v));
+  const blob = (cx, cy, rx, ry, wave = 0, a0 = 0, a1 = Math.PI * 2) => range(a1 - a0 > 6 ? 40 : 25).map((i) => { const a = a0 + ((a1 - a0) * i) / (a1 - a0 > 6 ? 40 : 24); const k = 1 + wave * Math.sin(a * 3 + 1); return [clip((cx + Math.cos(a) * rx * k) * W, W), clip((cy + Math.sin(a) * ry * k) * H, H)]; });
+  const hill = (y0, dip, lift) => [[-W / 2, -H / 2], [W / 2, -H / 2], ...range(21).map((i) => { const t = 1 - i / 20; return [(t - 0.5) * W, clip((y0 + Math.sin(t * Math.PI * 1.3 + dip) * lift) * H, H)]; })];
+  const back = box('paper', -W / 2, W / 2, mat, h - mat, z - 0.001, z);
+  if (design === 'hills') return [back, ext('tone1', hill(0.12, 0.4, 0.2), 1), ext('tone2', hill(-0.14, 2.4, 0.14), 2), ext('tone3', hill(-0.3, 0.2, 0.1), 3)];
+  if (design === 'arches') return [back, ext('tone1', blob(0, 0.16, 0.3, 0.26 * Math.min(1, W / H) + 0.04), 1), ext('tone2', blob(0.06, -0.06, 0.4, 0.3, 0, Math.PI, Math.PI * 2), 2), ext('tone3', blob(-0.08, -0.26, 0.34, 0.16, 0, Math.PI, Math.PI * 2), 3)];
+  return [back, ext('tone1', blob(-0.1, 0.2, 0.32, 0.22, 0.14), 1), ext('tone2', blob(0.14, -0.2, 0.3, 0.24, 0.12), 2), ext('tone3', blob(0.16, 0.1, 0.13, 0.1, 0.1), 3)];
+}
+const picture = (w, d, h, o) => {
   const f = Math.min(0.022, w * 0.06);
   const mat = Math.min(0.08, w * 0.14);
   return [box('frame', -w / 2, w / 2, 0, f, -d / 2, d / 2), box('frame', -w / 2, w / 2, h - f, h, -d / 2, d / 2), box('frame', -w / 2, -w / 2 + f, 0, h, -d / 2, d / 2), box('frame', w / 2 - f, w / 2, 0, h, -d / 2, d / 2),
-    box('mount', -w / 2 + f / 2, w / 2 - f / 2, f / 2, h - f / 2, -d / 2, d / 2 - 0.012), box('art', -w / 2 + mat, w / 2 - mat, mat, h - mat, d / 2 - 0.013, d / 2 - 0.0105)];
+    box('mount', -w / 2 + f / 2, w / 2 - f / 2, f / 2, h - f / 2, -d / 2, d / 2 - 0.012), ...(['shapes', 'hills', 'arches'].includes(o?.design) ? shapes(w, h, mat, d / 2 - 0.0105, o.design) : [box('art', -w / 2 + mat, w / 2 - mat, mat, h - mat, d / 2 - 0.013, d / 2 - 0.0105)])];
 };
 function curtains(w, d, h) {
   const P = [{ s: 'cyl', m: 'metal', p: [0, h - 0.015, 0], d: [0.024, w, 0.024], rot: [0, 0, 90] }];
@@ -884,7 +956,8 @@ export const CATALOG = [
   M('shell-chair', 'Chairs', 'Moulded shell chair', [47, 53, 83], shellChair, { main: S('plastic', '#f1efe9', 'Shell'), legs: S('wood', '#c79d6d', 'Legs'), frame: S('metal', '#2a2a2c', 'Wires') }, { cat: 'seat', place: 'centre', options: { base: { label: 'Base', values: { dowel: 'Dowel legs', pedestal: 'Pedestal' } } }, set: { base: 'dowel' } }),
   M('wishbone', 'Chairs', 'Wishbone chair', [55, 51, 76], woodChair, { main: S('wood', '#c39a69', 'Frame'), seat: S('rattan', '#d9c08f', 'Seat') }, { cat: 'seat', place: 'centre', options: { seat: { label: 'Seat', values: { cord: 'Paper cord', padded: 'Padded', wood: 'Wood' } }, back: { label: 'Back', values: { wishbone: 'Wishbone', spindle: 'Spindle', slat: 'Slat' } } }, set: { seat: 'cord', back: 'wishbone' } }),
   M('dining-chair', 'Chairs', 'Upholstered dining chair', [50, 58, 86], upholsteredChair, { main: S('linen', '#a39a8c', 'Upholstery'), legs: S('wood', '#3b2a20', 'Legs') }, { cat: 'seat', place: 'centre', options: { legs: { label: 'Legs', values: { tapered: 'Tapered', metal: 'Slim metal', block: 'Block' } } }, set: { legs: 'tapered' } }),
-  M('stool', 'Chairs', 'Counter stool', [44, 46, 88], stool, { main: S('leather', '#a5673f', 'Seat'), legs: S('metal', BLACK, 'Frame') }, { cat: 'seat', place: 'centre', options: { back: { label: 'Back', values: { low: 'Low back', none: 'Backless' } } }, set: { back: 'low' } }),
+  M('metal-chair', 'Chairs', 'Steel and leather chair', [47, 50, 78], (w, d, h) => frameSeat(w, d, h, Math.min(0.47, h * 0.62)), { main: S('leather', '#a5673f', 'Seat and back'), legs: S('metal', BLACK, 'Frame') }, { cat: 'seat', place: 'centre' }),
+  M('stool', 'Chairs', 'Counter stool', [44, 46, 88], stool, { main: S('leather', '#a5673f', 'Seat'), legs: S('metal', BLACK, 'Frame') }, { cat: 'seat', place: 'centre', options: { back: { label: 'Back', values: { low: 'Low back', strap: 'Steel frame, leather strap', none: 'Backless' } } }, set: { back: 'low' } }),
   M('office-chair', 'Chairs', 'Office chair', [66, 66, 104], officeChair, { main: S('cotton', '#3a3d42', 'Upholstery'), base: S('metal', '#a9acaf', 'Base'), wheels: S('plastic', '#1d1e20', 'Wheels and arms') }, { cat: 'seat', place: 'centre' }),
   M('ottoman', 'Chairs', 'Ottoman', [70, 55, 42], ottoman, { main: S('linen', '#b7ada0', 'Upholstery'), legs: S('wood', WALNUT, 'Legs') }, { place: 'centre', options: { legs: LEGS }, set: { legs: 'tapered' } }),
   M('pouf', 'Chairs', 'Pouf', [50, 50, 38], pouf, { main: S('boucle', '#cdbba2', 'Cover') }, { place: 'centre' }),
@@ -913,7 +986,7 @@ export const CATALOG = [
 
   M('base-cabinet', 'Kitchen', 'Base cabinets', [240, 63, 91], baseCabinets, { ...cabinetSlots('#dcdcd3'), top: S('stone', '#e9e6e0', 'Counter'), kick: S('painted', '#3a3a3a', 'Toe kick'), steel: S('metal', STEEL, 'Sink and tap') }, { options: { sink: YES('Sink'), handle: HANDLE, front: FRONT }, set: { sink: 'yes', handle: 'bar', front: 'shaker' } }),
   M('upper-cabinet', 'Kitchen', 'Wall cabinets', [180, 35, 76], upperCabinets, cabinetSlots('#dcdcd3'), { cat: 'wall', elev: 140, options: { handle: HANDLE, front: FRONT }, set: { handle: 'bar', front: 'shaker' } }),
-  M('island', 'Kitchen', 'Kitchen island', [180, 95, 92], island, { ...cabinetSlots('#4b5a56'), top: S('marble', '#f0eeea', 'Counter'), kick: S('painted', '#2d2d2d', 'Toe kick') }, { place: 'centre', options: { handle: HANDLE, front: FRONT }, set: { handle: 'bar', front: 'shaker' } }),
+  M('island', 'Kitchen', 'Kitchen island', [180, 95, 92], island, { ...cabinetSlots('#4b5a56'), top: S('marble', '#f0eeea', 'Counter'), kick: S('painted', '#2d2d2d', 'Toe kick'), steel: S('metal', '#b9bcbe', 'Sink, tap and microwave'), dark: S('gloss', '#111214', 'Microwave door') }, { place: 'centre', options: { sink: YES('Sink'), microwave: YES('Built-in microwave'), handle: HANDLE, front: FRONT }, set: { sink: 'no', microwave: 'no', handle: 'bar', front: 'shaker' } }),
   M('fridge', 'Kitchen', 'Refrigerator', [91, 74, 178], fridge, { main: S('metal', '#b9bcbe', 'Body'), handle: S('metal', '#8f9395', 'Handles'), kick: S('plastic', '#222222', 'Grille') }, { options: { doors: { label: 'Doors', values: { french: 'French door', single: 'Single door' } } }, set: { doors: 'french' } }),
   M('range', 'Kitchen', 'Range', [76, 68, 92], range_, { main: S('metal', '#b9bcbe', 'Body'), top: S('gloss', '#1c1d1f', 'Cooktop'), glass: S('gloss', '#101113', 'Glass'), handle: S('metal', '#8f9395', 'Handles') }),
   M('washer', 'Kitchen', 'Washing machine', [60, 62, 85], washer, { main: S('gloss', '#f4f4f2', 'Body'), dark: S('gloss', '#24272b', 'Door glass'), handle: S('metal', '#a9adb0', 'Trim') }),
@@ -941,7 +1014,7 @@ export const CATALOG = [
   M('laundry-sink', 'Kitchen', 'Laundry sink', [61, 58, 86], fx.laundrySink, { main: S('plastic', '#f3f3f0', 'Basin'), metal: S('metal', STEEL, 'Legs and tap') }),
 
   M('toilet', 'Bath', 'Toilet', [38, 68, 78], toilet, { main: S('ceramic', '#fafaf8', 'Ceramic'), metal: S('metal', STEEL, 'Button'), lid: S('ceramic', '#fafaf8', 'Lid'), water: S('glass', '#c4dde2', 'Water') }),
-  M('vanity', 'Bath', 'Vanity', [90, 50, 88], vanity, { main: S('wood', OAK, 'Body'), front: S('wood', OAK, 'Fronts'), top: S('stone', '#eeebe5', 'Counter'), basin: S('ceramic', '#fbfbf9', 'Basin'), handle: S('metal', BLACK, 'Tap and handles') }, { options: { mount: { label: 'Mount', values: { floating: 'Floating', floor: 'Floor' } }, handle: HANDLE, front: FRONT }, set: { mount: 'floating', handle: 'bar', front: 'slab' } }),
+  M('vanity', 'Bath', 'Vanity', [90, 50, 88], vanity, { main: S('wood', OAK, 'Body'), front: S('wood', OAK, 'Fronts'), top: S('stone', '#eeebe5', 'Counter'), basin: S('ceramic', '#fbfbf9', 'Basin'), handle: S('metal', BLACK, 'Tap and handles') }, { options: { mount: { label: 'Mount', values: { floating: 'Floating', floor: 'Floor' } }, handle: HANDLE, front: FRONT, basins: { label: 'Basins', values: { auto: 'Two on wide ones', one: 'One' } } }, set: { basins: 'auto', mount: 'floating', handle: 'bar', front: 'slab' } }),
   M('bathtub', 'Bath', 'Bathtub', [168, 78, 58], bathtub, { main: S('ceramic', '#fbfbf9', 'Tub'), metal: S('metal', STEEL, 'Drain') }, { options: { style: { label: 'Style', values: { freestanding: 'Freestanding', alcove: 'Alcove' } } }, set: { style: 'freestanding' } }),
   M('shower', 'Bath', 'Glass shower', [90, 90, 205], shower, { main: S('ceramic', '#f3f2ee', 'Tray'), glass: S('glass', '#dfeeee', 'Glass'), metal: S('metal', '#2b2c2e', 'Fittings') }),
 
@@ -953,7 +1026,7 @@ export const CATALOG = [
   M('corner-shower', 'Bath', 'Corner shower', [100, 100, 205], fx.showerRoom, { main: S('ceramic', '#f3f2ee', 'Tray'), tile: S('ceramic', '#e6e2d9', 'Wall panels'), glass: S('glass', '#dfeeee', 'Glass'), metal: S('metal', '#2b2c2e', 'Fittings') }, { options: { bench: YES('Bench'), walls: YES('Wall panels') }, set: { style: 'corner', bench: 'no', walls: 'yes' } }),
   M('tub-shower', 'Bath', 'Tub and shower', [152, 78, 215], fx.tubShower, { main: S('ceramic', '#fbfbf9', 'Tub'), tile: S('ceramic', '#e8e5de', 'Wall panels'), glass: S('glass', '#dfeeee', 'Glass'), metal: S('metal', STEEL, 'Fittings'), cloth: S('linen', '#ece7dc', 'Curtain') }, { options: { screen: { label: 'Front', values: { glass: 'Glass doors', curtain: 'Curtain', none: 'Open' } } }, set: { screen: 'glass' } }),
   M('claw-tub', 'Bath', 'Claw-foot tub', [168, 76, 60], fx.clawTub, { main: S('ceramic', '#fbfbf9', 'Tub'), metal: S('metal', BRASS, 'Feet and taps') }, { place: 'centre' }),
-  M('jet-tub', 'Bath', 'Built-in jet tub', [182, 106, 58], fx.jetTub, { main: S('ceramic', '#fbfbf9', 'Tub'), front: S('ceramic', '#dcd7cc', 'Surround'), metal: S('metal', STEEL, 'Jets and taps') }),
+  M('jet-tub', 'Bath', 'Built-in jet tub', [182, 106, 58], fx.jetTub, { main: S('ceramic', '#fbfbf9', 'Tub'), front: S('ceramic', '#dcd7cc', 'Surround'), metal: S('metal', STEEL, 'Jets and taps') }, { options: { shape: { label: 'Shape', values: { rect: 'Straight', corner: 'Across a corner' } }, ledge: { label: 'Ledge', values: { tub: 'Like the tub', tiled: 'Like the surround' } } }, set: { shape: 'rect', ledge: 'tub' } }),
   M('pedestal-sink', 'Bath', 'Pedestal sink', [58, 47, 86], fx.pedestalSink, { main: S('ceramic', '#fbfbf9', 'Ceramic'), metal: S('metal', STEEL, 'Tap') }),
   M('wall-sink', 'Bath', 'Wall-mounted sink', [50, 36, 86], fx.wallSink, { main: S('ceramic', '#fbfbf9', 'Ceramic'), metal: S('metal', BLACK, 'Tap and trap') }),
   M('medicine-cabinet', 'Bath', 'Mirror cabinet', [60, 13, 70], fx.medicineCabinet, { main: S('painted', '#f3f2ee', 'Cabinet'), mirror: S('mirror', '#e8edf0', 'Mirror') }, { cat: 'wall', elev: 120 }),
@@ -975,16 +1048,18 @@ export const CATALOG = [
 
   M('half-wall', 'Stairs', 'Half wall', [120, 12, 105], (w, d, h, o) => halfWall(w, d, h, o, false), { main: S('painted', WHITE, 'Wall'), top: S('painted', WHITE, 'Top board') }),
   M('half-wall-cabinet', 'Stairs', 'Half wall with glass cabinet', [110, 32, 102], (w, d, h, o) => halfWall(w, d, h, o, true), { main: S('painted', WHITE, 'Body'), top: S('painted', WHITE, 'Top board'), pane: S('gloss', '#c9d0cd', 'Frosted glass') }),
-  M('stairs', 'Stairs', 'Staircase', [95, 390, 310], stairs, { tread: S('wood', OAK, 'Steps'), riser: S('painted', WHITE, 'Risers'), post: S('metal', BLACK, 'Balusters'), rail: S('wood', OAK, 'Handrail') }, { cat: 'stairs', options: { shape: { label: 'Shape', values: { straight: 'Straight', l: 'Quarter turn', u: 'Half turn' } }, under: { label: 'Underneath', values: { open: 'Open steps', closed: 'Boarded slope' } }, corner: { label: 'In the corner', values: { flat: 'Landing', winder: 'Wedge steps' } }, turn: { label: 'Turns to the', values: { left: 'Left', right: 'Right' } }, rail: { label: 'Handrail', values: { left: 'Left side', right: 'Right side', both: 'Both sides', none: 'None' } } }, set: { shape: 'straight', turn: 'left', rail: 'left' } }),
+  M('stairs', 'Stairs', 'Staircase', [95, 390, 310], stairs, { tread: S('wood', OAK, 'Steps'), riser: S('painted', WHITE, 'Risers'), post: S('metal', BLACK, 'Balusters'), rail: S('wood', OAK, 'Handrail'), under: S('painted', WHITE, 'Underneath') }, { cat: 'stairs', options: { shape: { label: 'Shape', values: { straight: 'Straight', l: 'Quarter turn', u: 'Half turn' } }, under: { label: 'Underneath', values: { open: 'Open steps', closed: 'Boarded slope' } }, corner: { label: 'In the corner', values: { flat: 'Landing', winder: 'Wedge steps' } }, turn: { label: 'Turns to the', values: { left: 'Left', right: 'Right' } }, rail: { label: 'Handrail', values: { left: 'Left side', right: 'Right side', both: 'Both sides', wall: 'On the wall', none: 'None' } } }, set: { shape: 'straight', turn: 'left', rail: 'left' } }),
 
   M('rug', 'Decor', 'Area rug', [240, 170, 1.2], rug, { main: S('rug', '#cfc3ae', 'Pile'), border: S('rug', '#8a7a66', 'Border') }, { cat: 'rug', place: 'centre', options: { border: YES('Border'), shape: { label: 'Shape', values: { rect: 'Rectangle', round: 'Round' } } }, set: { border: 'yes', shape: 'rect' } }),
   M('plant', 'Decor', 'Potted plant', [75, 75, 160], plant, { leaf: S('leaf', '#4c6b41', 'Leaves'), stem: S('foliage', '#6f8a4c', 'Leaf stalks'), trunk: S('bark', '#7a6248', 'Stem'), pot: S('ceramic', '#d8d2c6', 'Pot'), soil: S('soil', '#4a392c', 'Soil') }, { options: { kind: { label: 'Plant', values: PLANTS } }, set: { kind: 'fiddle' } }),
   M('mirror', 'Decor', 'Mirror', [70, 3, 170], mirrorPiece, { frame: S('metal', BLACK, 'Frame'), mirror: S('mirror', '#e8edf0', 'Mirror') }, { cat: 'wall', elev: 5, options: { shape: { label: 'Shape', values: { arch: 'Arched', rect: 'Rectangle', round: 'Round' } } }, set: { shape: 'arch' } }),
-  M('picture', 'Decor', 'Framed art', [70, 3, 100], picture, { frame: S('wood', OAK, 'Frame'), mount: S('painted', '#faf8f3', 'Mount'), art: S('art', '#c46a4a', 'Art') }, { cat: 'wall', elev: 110 }),
+  M('picture', 'Decor', 'Framed art', [70, 3, 100], picture, { frame: S('wood', OAK, 'Frame'), mount: S('painted', '#faf8f3', 'Mount'), art: S('art', '#c46a4a', 'Art'), paper: S('painted', '#efe7d9', 'Paper'), tone1: S('painted', '#8c8a64', 'First shape'), tone2: S('painted', '#c9a06c', 'Second shape'), tone3: S('painted', '#a9683f', 'Third shape') }, { cat: 'wall', elev: 110, options: { design: { label: 'Design', values: { sun: 'Sun and sea', shapes: 'Soft shapes', hills: 'Hills', arches: 'Half rounds' } } }, set: { design: 'sun' } }),
+  M('tile-panel', 'Decor', 'Tiled wall panel', [120, 1.2, 50], tilePanel, { tile1: S('stone', '#4a3d35', 'Tiles'), tile2: S('gloss', '#d9cbb4', 'Second tile'), tile3: S('gloss', '#8c6b4c', 'Third tile'), tile4: S('gloss', '#b9c0bf', 'Fourth tile'), grout: S('painted', '#8f8a82', 'Grout') }, { cat: 'wall', elev: 90, options: { tiles: { label: 'Tiles', values: { mosaic: 'Mixed strips', large: 'Large tiles', slab: 'One slab' } } }, set: { tiles: 'mosaic' } }),
+  M('vase', 'Decor', 'Branches in a vase', [34, 34, 46], vase, { pot: S('ceramic', '#b89c84', 'Vase'), stem: S('bark', '#6d5a3c', 'Stems'), leaf: S('leaf', '#77733f', 'Leaves') }, { cat: 'small', elev: 75 }),
   M('curtains', 'Decor', 'Curtains', [220, 14, 240], curtains, { main: S('linen', '#e8e1d5', 'Fabric'), metal: S('metal', BLACK, 'Rod') }, { cat: 'wall' }),
   M('piano', 'Decor', 'Upright piano', [148, 58, 121], piano, { main: S('gloss', '#17171a', 'Case'), keys: S('gloss', '#f8f6ef', 'White keys'), black: S('gloss', '#121212', 'Black keys'), brass: S('metal', BRASS, 'Pedals') }),
   M('fireplace', 'Decor', 'Fireplace with mantel', [150, 42, 122], fx.fireplace, FIRE('#f4f3ef'), { set: { warmth: 1900 } }),
-  M('corner-fireplace', 'Decor', 'Corner fireplace', [128, 128, 122], fx.cornerFireplace, FIRE('#f4f3ef'), { set: { warmth: 1900 } }),
+  M('corner-fireplace', 'Decor', 'Corner fireplace', [128, 128, 122], fx.cornerFireplace, FIRE('#f4f3ef'), { options: { surround: { label: 'Round the fire', values: { plain: 'Like the mantel', stone: 'Dark stone' } } }, set: { warmth: 1900, surround: 'plain' } }),
   M('heat-pump', 'Decor', 'Wall heat pump', [84, 22, 29], fx.heatPump, { main: S('plastic', '#f5f5f3', 'Body'), dark: S('plastic', '#3a3c3e', 'Vents') }, { cat: 'wall', elev: 208 }),
   M('radiator', 'Decor', 'Radiator', [100, 11, 60], radiator, { main: S('painted', '#f4f3ef', 'Body') }),
   M('treadmill', 'Decor', 'Treadmill', [84, 178, 140], treadmill, { main: S('plastic', '#34373b', 'Body'), dark: S('plastic', '#17181a', 'Belt'), metal: S('metal', '#8f9395', 'Frame') }, { place: 'centre' }),

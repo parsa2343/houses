@@ -114,10 +114,19 @@ export function stairs(w, d, h, o) {
       const far = (a) => { const [u, v] = [Math.cos(a), -Math.sin(a)]; const k = (r.z1 - r.z0) / Math.max(Math.abs(u), Math.abs(v)); return [cx + u * k * m, cz + v * k]; };
       for (let i = 0; i < 3; i++) {
         const [p, q] = [a0 + ((a1 - a0) * i) / 3, a0 + ((a1 - a0) * (i + 1)) / 3];
+        // Underneath, in thin slices: near enough to the smooth slope it is plastered to
+        for (let j = 0; j < 4; j++) {
+          const [u, v] = [p + ((q - p) * j) / 4, p + ((q - p) * (j + 1)) / 4];
+          const turn = [Math.PI / 4, (3 * Math.PI) / 4].find((c) => u < c - 0.01 && v > c + 0.01);
+          const foot = Math.max(0, r.h0 + ((r.h1 - r.h0) * (i + j / 4)) / 3 - 0.27);
+          const head = r.h0 + ((r.h1 - r.h0) * i) / 3 - 0.03;
+          if (head > foot + 0.01) P.push({ s: 'ext', m: 'under', plane: 'xz', p: [0, (foot + head) / 2, 0], t: head - foot, pts: [[cx, cz], far(u), ...(turn ? [far(turn)] : []), far(v)], r: 0 });
+        }
         const mid = [Math.PI / 4, (3 * Math.PI) / 4].find((c) => p < c - 0.01 && q > c + 0.01);
         const pts = [[cx, cz], far(p), ...(mid ? [far(mid)] : []), far(q)];
         const top = r.h0 + ((r.h1 - r.h0) * (i + 1)) / 3;
-        const low = Math.max(0, top - (r.h1 - r.h0) / 3 - 0.16);
+        const rise = (r.h1 - r.h0) / 3;
+        const low = Math.max(0, top - rise - 0.035);
         P.push({ s: 'ext', m: 'riser', plane: 'xz', p: [0, (low + top - 0.035) / 2, 0], t: top - 0.035 - low, pts, r: 0 }, { s: 'ext', m: 'tread', plane: 'xz', p: [0, top - 0.0175, 0], t: 0.035, pts, r: 0.003 });
       }
       continue;
@@ -135,31 +144,40 @@ export function stairs(w, d, h, o) {
     const put = (m, t0, t1, y0, y1, extra) => { const [a, b] = [at(t0), at(t1)].sort((p, q) => p - q); P.push(alongZ ? box(m, r.x0 + e, r.x1 - e, y0, y1, a, b, extra) : box(m, a, b, y0, y1, r.z0 + e, r.z1 - e, extra)); };
     for (let i = 0; i < n; i++) {
       const top = r.h0 + (up * (i + 1)) / n;
-      put('riser', i / n, (i + 1) / n, Math.max(0, top - up / n - 0.16), top - 0.035);
+      put('riser', i / n, (i + 1) / n, Math.max(0, top - up / n - 0.035), top - 0.035);
       put('tread', Math.max(0, i / n - 0.022 / len), (i + 1) / n, top - 0.035, top, { r: 0.006 });
+    }
+    if (!boarded) {
+      // Plastered underneath as one slope, from where it clears the floor
+      const y = (t) => r.h0 + up * t;
+      const [lo, hi] = alongZ ? [r.x0, r.x1] : [r.z0, r.z1];
+      const t0 = Math.max(0, (0.27 - r.h0) / up);
+      const pts = [[at(t0), y(t0) - 0.27], [at(1), y(1) - 0.27], [at(1), y(1) - up / n - 0.03], [at(0), y(0) - (r.h0 > 0 ? 0.03 : 0)], ...(t0 > 0 ? [[at(0), 0]] : [])];
+      P.push(alongZ ? { s: 'ext', m: 'under', plane: 'zy', p: [(lo + hi) / 2, 0, 0], t: hi - lo - 0.004, pts, r: 0 } : { s: 'ext', m: 'under', plane: 'xy', p: [0, 0, (lo + hi) / 2], t: hi - lo - 0.004, pts, r: 0 });
     }
     if (boarded) {
       // Boarded underneath: a slope along the steps, with sides up to the ceiling of the storey below
       const flat = h - SLAB;
       const y = (t) => r.h0 + up * t;
-      const side = (pts, c, t) => P.push(alongZ ? { s: 'ext', m: 'riser', plane: 'zy', p: [c, 0, 0], t, pts, r: 0 } : { s: 'ext', m: 'riser', plane: 'xy', p: [0, 0, c], t, pts, r: 0 });
+      const side = (pts, c, t) => P.push(alongZ ? { s: 'ext', m: 'under', plane: 'zy', p: [c, 0, 0], t, pts, r: 0 } : { s: 'ext', m: 'under', plane: 'xy', p: [0, 0, c], t, pts, r: 0 });
       const [lo, hi] = alongZ ? [r.x0, r.x1] : [r.z0, r.z1];
       side([[at(0), y(0) - SLAB], [at(1), y(1) - SLAB], [at(1), y(1) - 0.04], [at(0), y(0) - 0.04]], (lo + hi) / 2, hi - lo);
-      put('riser', 0, 0.05 / len, 0, y(0) - SLAB + 0.03); // and a wall down from its low end
+      put('under', 0, 0.05 / len, 0, y(0) - SLAB + 0.03); // and a wall down from its low end
       if (flat > y(0) - SLAB) for (const c of [lo + 0.012, hi - 0.012]) side([[at(0), y(0) - SLAB], [at(1), y(1) - SLAB], [at(0), flat]], c, 0.024);
     }
     // Which long sides get a handrail: as asked on straight stairs, the inner side where they turn
     const rail = o.rail || 'left';
     const turning = runs.length > 1;
     const inner = (r.x0 + r.x1) / 2 > 0 ? r.x0 : r.x1;
-    const lines = rail === 'none' ? [] : turning ? [alongZ ? inner : r.z1] : [rail !== 'right' && r.x0, rail !== 'left' && r.x1].filter((v) => v !== false);
-    for (const c of lines) rails.push({ r, n, alongZ, at, c: c + (alongZ ? Math.sign((r.x0 + r.x1) / 2 - c) : -1) * 0.045, up });
+    const outer = inner === r.x0 ? r.x1 : r.x0;
+    const lines = rail === 'none' ? [] : rail === 'wall' ? [turning ? (alongZ ? outer : r.z0) : r.x0] : turning ? [alongZ ? inner : r.z1] : [rail !== 'right' && r.x0, rail !== 'left' && r.x1].filter((v) => v !== false);
+    for (const c of lines) rails.push({ r, n, alongZ, at, c: c + (alongZ ? Math.sign((r.x0 + r.x1) / 2 - c) : Math.sign((r.z0 + r.z1) / 2 - c)) * (rail === 'wall' ? 0.06 : 0.045), up, wall: rail === 'wall' });
   }
-  for (const { r, n, alongZ, at, c, up } of rails) {
+  for (const { r, n, alongZ, at, c, up, wall } of rails) {
     const p = (t, y) => (alongZ ? [c, y, at(t)] : [at(t), y, c]);
     const y = (t) => r.h0 + up * t;
-    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; const [x, , z] = p(t, 0); P.push(cyl('post', x, z, r.h0 + (up * (i + 1)) / n, y(t) + 0.98, 0.018, { over: true })); }
-    P.push(tube('rail', [p(0.02, y(0.02) + 0.99), p(0.98, y(0.98) + 0.99)], 0.024, { straight: true, over: true }));
+    if (!wall) for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; const [x, , z] = p(t, 0); P.push(cyl('post', x, z, r.h0 + (up * (i + 1)) / n, y(t) + 0.98, 0.018, { over: true })); }
+    P.push(tube('rail', [p(0.02, y(0.02) + (wall ? 0.9 : 0.99)), p(0.98, y(0.98) + (wall ? 0.9 : 0.99))], 0.024, { straight: true, over: true }));
   }
   return P;
 }

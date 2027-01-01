@@ -118,11 +118,16 @@ export function clearWays(level, arriving = []) {
         for (const { f } of helps) {
           const others = all.filter((q) => q !== f);
           const goal = Math.max(now + 1, Math.min(most, reached([...fixed, ...others])));
-          const on = level.furniture.filter((q) => q !== f && q.elevation > 0.2 && q.category === 'small' && awayFrom(f, q.x, q.y) === 0);
+          const on = level.furniture.filter((q) => q !== f && ((q.elevation > 0.2 && q.category === 'small' && awayFrom(f, q.x, q.y) === 0) || (q.category === 'wall' && q.elevation >= f.height - 0.1 && awayFrom(f, q.x, q.y) < 0.12))); // and the mirror over it
           const clash = (q) => { const c = corners(q, -0.02); return !c.every((p) => pointInPolygon(p.x, p.y, room.outer)) || walls.some((w) => overlaps(c, wallRect(w))) || others.some((o) => overlaps(c, corners(o, -0.02))) || flights.some((o) => overlaps(c, corners(o, -0.02))) || sweeps.some((s) => overlaps(c, s)); };
+          // What has its back to a wall slides along it. Only loose pieces may leave it, and only to free a way
+          const back = { x: f.x + Math.sin(f.rotation || 0) * (f.depth / 2 + 0.06), y: f.y - Math.cos(f.rotation || 0) * (f.depth / 2 + 0.06) };
+          const atWall = !pointInPolygon(back.x, back.y, room.poly);
+          const ahead = Array.from({ length: 16 }, (_, k) => (k * Math.PI) / 8);
+          const along = [f.rotation || 0, (f.rotation || 0) + Math.PI];
           let spot = null;
-          for (let d = 0.1; d <= reach && !spot; d += 0.1) for (let k = 0; k < 16; k++) {
-            const q = { ...f, x: f.x + Math.cos((k * Math.PI) / 8) * d, y: f.y + Math.sin((k * Math.PI) / 8) * d };
+          for (const dirs of atWall ? [along, ...(firm(f) === 0 && body === BODY ? [ahead] : [])] : [ahead]) for (let d = 0.05; d <= reach && !spot; d += 0.05) for (const a of dirs) {
+            const q = { ...f, x: f.x + Math.cos(a) * d, y: f.y + Math.sin(a) * d };
             if (!clash(q) && reached([...fixed, ...others, q]) >= goal) { spot = q; break; }
           }
           if (spot) { for (const q of on) { q.x += spot.x - f.x; q.y += spot.y - f.y; } Object.assign(f, { x: spot.x, y: spot.y }); moved.add(`${f.name.toLowerCase()} (${names.get(room.id)})`); done = true; break; }

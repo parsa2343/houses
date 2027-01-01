@@ -54,7 +54,7 @@ export function matchPrompt(d, { pictures, drawn }) {
 HOW TO COMPARE
 For each photo go from its left edge to its right edge, first along the floor, then at the height of the eyes, then along the ceiling line. Name what stands there, and check it in the planner's room: is it there, against the same wall, in the same order, with the same gaps, size, shape and colour? Use the line where floor and wall meet to judge distances, and things of known size: a door is 203 high and about 80 wide, a counter 91 high, a dining seat 46, an outlet 30 above the floor.
 Check in this order: 1 doors, openings and windows, on the right wall, of the right kind. 2 what is built in: low walls, cabinets, fireplace, fixtures. 3 large furniture, its wall and which way it faces. 4 small pieces, pictures, lamps, plants, rugs, curtains. 5 colours of walls and floor in even light.
-Free floor in the photo stays free: do not fill it, and take out pieces that no photo of that part of the room shows. What no photo shows stays as it is. The camera only differs a little between the two halves of a pair, so a small shift of everything together is no difference.
+Free floor in the photo stays free: do not fill it, and take out pieces that no photo of that part of the room shows. What no photo shows stays as it is. The camera only differs a little between the two halves of a pair, so a small shift of everything together is no difference. The planner's half has plain light: brightness, shadows, reflections, dark mirrors, dark steel and empty windows are no difference either.
 The size of the rooms is measured and right. If a piece does not fit, its own size or place is wrong.
 
 ${d.text}

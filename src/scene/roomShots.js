@@ -21,10 +21,10 @@ async function shoot(state, cameras) {
   const pm = new THREE.PMREMGenerator(renderer);
   const room = pm.fromScene(new RoomEnvironment(), 0.04);
   scene.environment = room.texture;
-  scene.environmentIntensity = 0.5;
-  const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+  scene.environmentIntensity = 0.75;
+  const sun = new THREE.DirectionalLight(0xffffff, 0.45);
   sun.position.set(0.4, 1, 0.7);
-  scene.add(sun, new THREE.HemisphereLight(0xffffff, 0xcfc8bd, 1.7));
+  scene.add(sun, new THREE.HemisphereLight(0xffffff, 0xffffff, 0.95));
   let waiting = state.furniture.filter((f) => f.glb).length;
   let loaded = () => {};
   const files = new Promise((r) => { loaded = r; setTimeout(r, 8000); });

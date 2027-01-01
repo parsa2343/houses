@@ -105,11 +105,24 @@ export function clawTub(w, d, h) {
 }
 
 /** Built-in tub with a tiled or panelled front and jets. */
-export function jetTub(w, d, h) {
+export function jetTub(w, d, h, o = {}) {
   const [hx, hz] = [w / 2, d / 2];
+  const tiled = o.ledge === 'tiled' ? 'front' : 'main';
+  if (o.shape === 'corner') {
+    // Its back corner at -x, -z, the front running across
+    const a = Math.min(w, d) * 0.42;
+    const edge = (k) => [[-hx + k, -hz + k], [hx - k, -hz + k], [hx - k, -hz + a - k * 0.4], [-hx + a - k * 0.4, hz - k], [-hx + k, hz - k]];
+    const c = Math.min(w, d) * 0.1;
+    const r = Math.min(w, d) * 0.335;
+    const round = (k) => oval(r * k, r * k, 0, 1, 40).map(([x, z]) => [x - c, z - c]);
+    return [{ s: 'ext', m: 'front', plane: 'xz', p: [0, (h - 0.03) / 2, 0], t: h - 0.03, r: 0, pts: edge(0.006), hole: round(1.05) }, { s: 'ext', m: tiled, plane: 'xz', p: [0, h - 0.015, 0], t: 0.03, r: 0.005, pts: edge(0), hole: round(1.04) },
+      { s: 'lathe', m: 'main', p: [-c, h * 0.2, -c], pts: [[0, 0], [r * 0.68, 0.005], [r * 0.88, h * 0.12], [r * 0.98, h * 0.45], [r * 1.02, h * 0.8 - 0.006], [r * 1.07, h * 0.8 + 0.004], [r * 1.1, h * 0.8 + 0.0005]] },
+      ...range(6).map((i) => { const t = (i / 6) * Math.PI * 2 + 0.3; return { s: 'sph', m: 'metal', p: [-c + Math.cos(t) * r * 0.97, h * 0.55, -c + Math.sin(t) * r * 0.97], d: [0.04, 0.04, 0.04] }; }),
+      ...over(tube('metal', [[hx - 0.3, h, -hz + 0.1], [hx - 0.3, h + 0.14, -hz + 0.1], [hx - 0.4, h + 0.14, -hz + 0.2]], 0.014))];
+  }
   const P = [box('front', -hx, hx, 0, h - 0.03, hz - 0.03, hz), box('front', -hx, -hx + 0.03, 0, h - 0.03, -hz, hz - 0.03), box('front', hx - 0.03, hx, 0, h - 0.03, -hz, hz - 0.03)];
   const inner = oval(w * 0.4, d * 0.36, 0, 1, 40);
-  P.push({ s: 'ext', m: 'main', plane: 'xz', p: [0, h - 0.015, 0], t: 0.03, r: 0.008, pts: [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]], hole: inner },
+  P.push({ s: 'ext', m: tiled, plane: 'xz', p: [0, h - 0.015, 0], t: 0.03, r: 0.008, pts: [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]], hole: inner },
     { s: 'lathe', m: 'main', p: [0, h * 0.2, 0], sz: (d * 0.36) / (w * 0.4), pts: [[0, 0], [w * 0.27, 0.005], [w * 0.35, h * 0.12], [w * 0.39, h * 0.4], [w * 0.402, h * 0.8 - 0.02]] });
   for (const s of [-1, 1]) for (const k of [-0.22, 0, 0.22]) P.push({ s: 'cyl', m: 'metal', p: [k * w, h * 0.48, s * d * 0.335 * Math.sqrt(1 - (k / 0.4) ** 2)], d: [0.05, 0.014, 0.05], rot: [90, 0, 0] });
   P.push(cyl('metal', 0, 0, h * 0.2 + 0.004, h * 0.2 + 0.01, 0.06), ...over(tube('metal', [[hx - 0.12, h, -0.02], [hx - 0.12, h + 0.12, -0.02], [hx - 0.26, h + 0.12, -0.02]], 0.014), cyl('metal', hx - 0.12, 0.1, h, h + 0.06, 0.035), cyl('metal', hx - 0.12, -0.14, h, h + 0.06, 0.035)));
@@ -317,7 +330,7 @@ function fire(ow, y0, y1, zb, zf) {
 }
 
 /** The same across a corner: its back corner at -x, -z, the fire looking out between the two walls. */
-export function cornerFireplace(w, d, h) {
+export function cornerFireplace(w, d, h, o = {}) {
   const [hx, hz] = [w / 2, d / 2];
   const shelf = h > 1.5 ? 1.24 : h;
   const a = Math.min(w, d) * 0.22; // how far it runs out along each wall before it turns
@@ -335,6 +348,7 @@ export function cornerFireplace(w, d, h) {
   const turn = (p) => { const [x, y, z] = p.p; const [X, Z] = at(x, z); return { ...p, p: [X, y, Z], rot: [p.rot?.[0] || 0, (p.rot?.[1] || 0) + 45, p.rot?.[2] || 0] }; };
   const P = [slab('hearth', body(0), 0, 0.02), slab('main', inner, 0.02, y0), slab('main', side, y0, y1), slab('main', other, y0, y1), slab('main', inner, y1, shelf - 0.05), slab('main', body(0.03), shelf - 0.09, shelf - 0.045), slab('main', body(0), shelf - 0.045, shelf, 0.004),
     ...fire(ow, y0, y1, zf - 0.32, zf).map(turn)];
+  if (o.surround === 'stone') { const [s, t] = [0.13, Math.min(0.1, shelf - 0.1 - y1)]; P.push(...[box('frame', -ow - s, -ow, 0.02, y1 + t, zf - 0.02, zf + 0.008), box('frame', ow, ow + s, 0.02, y1 + t, zf - 0.02, zf + 0.008), box('frame', -ow, ow, y1, y1 + t, zf - 0.02, zf + 0.008), box('frame', -ow, ow, 0.02, y0, zf - 0.02, zf + 0.008)].map(turn)); }
   if (h > 1.5) P.push(slab('main', body(k + 0.02), shelf, h));
   return P;
 }

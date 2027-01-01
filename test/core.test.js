@@ -646,6 +646,10 @@ test('pictures turn a home into an apartment, give its balcony their look and ke
   const again = new Store();
   again.loadPlanData(JSON.parse(store.exportProjectJSON()));
   assert.deepEqual([again.state.settings.kind, again.state.settings.floor, again.state.settings.views.length], ['apartment', 5, 1]);
+  const old = JSON.parse(store.exportProjectJSON());
+  delete old.settings.kind;
+  again.loadPlanData(old); // saved before homes had a kind
+  assert.equal(again.state.settings.kind, 'apartment');
   again.loadPlanData({ walls: [], doors: [], windows: [], furniture: [] });
   assert.equal(again.state.settings.views.length, 0);
 });

@@ -122,7 +122,7 @@ export function initInspector(store, app) {
     if (isLamp(item)) {
       const shown = h('output', {}, `${warmthOf(item)} K`);
       const lit = isLit(item, store.state.settings.evening);
-      out.push(section('Light', h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: lit, onchange: (e) => { store.pushHistory(); item.options = { ...item.options, on: e.target.checked }; commit(); } }), lit ? 'On' : 'Off'),
+      out.push(section('Light', h('label', { class: 'check' }, h('input', { type: 'checkbox', role: 'switch', class: 'switch', 'aria-label': 'Light', checked: lit, onchange: (e) => { store.pushHistory(); item.options = { ...item.options, on: e.target.checked }; commit(); } }), lit ? 'On' : 'Off'),
         h('label', { class: 'field' }, h('span', { class: 'warmth-head' }, 'Warmth', shown),
         h('input', { type: 'range', class: 'warmth', min: WARMTH.min, max: WARMTH.max, step: 100, value: warmthOf(item), 'aria-label': 'Warmth in kelvin',
           oninput: (e) => { shown.textContent = `${e.target.value} K`; },

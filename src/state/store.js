@@ -518,6 +518,9 @@ export class Store {
     this.state.focusRoom = data.focusRoom ?? null;
     {
       this.state.settings = { ...this.state.settings, outside: null, kind: null, floor: null, views: [], look: null, attic: null, raise: 0, saved: null, crown: false, recessed: false, ...data.settings };
+      // Homes saved before this was asked: one storey with a balcony up in the air is an apartment
+      const { settings, levels, doors } = this.state;
+      if (!settings.kind && levels.length < 2 && doors.some((d) => d.balcony?.high)) settings.kind = 'apartment';
     }
     if (!keepBlueprint) {
       this.state.blueprint = {

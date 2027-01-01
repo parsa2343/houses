@@ -1,5 +1,5 @@
 /** "My houses": homes saved under a name, to open, rename or delete later. */
-import { deleteHouse, givenHomes, listHouses, openHouse, relabelHouse, saveHouse } from '../platform.js';
+import { deleteHouse, givenHomes, listHouses, openHouse, mayShare, relabelHouse, relabelShared, saveHouse, shareHouse, unshareHouse, watchShared, within } from '../platform.js';
 import { getAsset, putAsset } from '../state/assets.js';
 import { genId } from '../state/store.js';
 import { coverOf, h, loadImage, readFile, toast } from './dom.js';
@@ -13,6 +13,9 @@ export function initHouses(store, app) {
   let list = [];
   let given = []; // homes that come with the app
   let state = 'loading'; // loading, ready, failed
+  let shared = []; // homes their owner shares with everyone, kept up to date
+  let sharer = false; // may share homes
+  let settled = false; // the home kept from last time is open
   /** The saved house now open. It lives in the settings, so undo and reopening the page keep it true. */
   const now = () => store.state.settings.saved || null;
   const be = (v) => { store.state.settings.saved = v; };
@@ -26,6 +29,8 @@ export function initHouses(store, app) {
   const btn = (text, onclick, cls = '') => h('button', { type: 'button', class: `btn ${cls}`, disabled: busy, onclick }, text);
   const guard = (work, wrong) => async () => { if (busy) return; busy = true; render(); try { await work(); } catch (e) { console.warn(wrong, e?.code || e?.message); toast(`${wrong} ${e?.code ? 'Try again in a moment.' : e?.message || ''}`, 5000); } busy = false; render(); };
   givenHomes().then((l) => { given = l; if (dlg.open) paintList(); });
+  mayShare().then((v) => { sharer = v; if (dlg.open) paintList(); });
+  watchShared((l) => { shared = l; if (dlg.open) paintList(); follow(); });
   const refresh = () => listHouses((l, done, failed) => { list = l; state = failed ? 'failed' : done ? 'ready' : 'loading'; if (dlg.open) paintList(); });
 
   const describe = () => {
@@ -48,11 +53,62 @@ export function initHouses(store, app) {
     const open = now()?.id === q.id;
     const what = { pic: pic || await app.thumb(), own: Boolean(pic) };
     await relabelHouse(q, what);
+    if (q.shared) await relabelShared(q.id, { pic: what.pic });
     list = list.map((p) => (p.id === q.id ? { ...p, ...what } : p));
     if (open) quietly(() => { store.state.settings.cover = pic ? putAsset(genId('cover'), pic) : '3d'; });
   }
   /** A change to what the home is called or looks like in the list, which the list already holds. */
   function quietly(work) { const was = changed; work(); store.emit('settings'); changed = was; }
+
+  /** A mark of what the home holds, to tell whether someone changed their copy of a shared one. */
+  function mark() {
+    const { wallColor, floorColor, wallStyle, floorStyle } = store.state.settings;
+    const s = JSON.stringify([store.floors().map((l) => [l.walls, l.doors, l.windows, l.furniture, l.roomMeta]), wallColor, floorColor, wallStyle, floorStyle]);
+    let n = 5381;
+    for (let i = 0; i < s.length; i++) n = ((n * 33) ^ s.charCodeAt(i)) >>> 0;
+    return n.toString(36);
+  }
+  /** Opens a copy of a home that someone else shares; it follows their saves until it is changed. */
+  async function copy(q, load) {
+    const data = JSON.parse(await openHouse(q));
+    load({ ...data, settings: { ...data.settings, saved: null } });
+    store.state.settings.from = { id: q.of || q.id, rev: q.rev, mark: mark() };
+    wish = q.name;
+    changed = false;
+    store.emit('settings');
+    changed = false;
+  }
+  let asked = '';
+  /** Brings in what the owner of a shared home saved since. */
+  async function follow() {
+    const from = store.state.settings.from;
+    const q = from && !now() && shared.find((p) => p.id === from.id);
+    if (!settled || !q || q.rev === from.rev || asked === q.rev) return;
+    if (document.querySelector('dialog[open]')) { setTimeout(follow, 4000); return; } // something else is being decided
+    asked = q.rev;
+    try {
+      if (from.mark !== mark()) {
+        const r = await app.choose(`${q.name} was updated`, 'Its owner saved changes, and you have changed your copy.', [['', 'Keep my copy'], ['save', 'Save mine, then update'], ['go', 'Open the update', 'primary']], true);
+        if (!r) { if (store.state.settings.from) quietly(() => { store.state.settings.from = { ...store.state.settings.from, rev: q.rev }; }); return; }
+        if (r === 'save') {
+          const name = (await app.ask('Save your copy', [['Name', `${q.name}, my copy`]], 'Save', ''))?.[0];
+          if (!name?.trim() || !(await save(name))) { asked = ''; return; }
+        }
+      }
+      await copy(shared.find((p) => p.id === q.id) || q, app.loadPlan);
+      toast(`${q.name} now shows the changes its owner saved.`, 5000);
+    } catch (e) { asked = ''; console.warn('Update:', e?.code || e?.message); }
+  }
+  async function share(q, on) {
+    if (on) {
+      const r = await app.choose(`Share ${q.name} with everyone?`, 'Everyone who can open this app sees this home and the photos kept with it, and gets every change you save. They can edit their own copy, not yours.', [['', 'Cancel'], ['yes', 'Share it', 'primary']]);
+      if (!r) return;
+      await shareHouse(q, await openHouse(q));
+    } else await unshareHouse(q.id);
+    await relabelHouse(q, { shared: on });
+    list = list.map((p) => (p.id === q.id ? { ...p, shared: on } : p));
+    toast(on ? `${q.name} is shared. Every time you save it, everyone gets the changes.` : `${q.name} is private again. Copies people made stay with them.`, 6000);
+  }
 
   async function save(name, over) {
     name = name.trim().slice(0, 60);
@@ -61,11 +117,18 @@ export function initHouses(store, app) {
     await during(`Saving ${name}`, async (t) => {
       t.step(`Saving ${name}`, 0.95, 4);
       const about = { id: over || genId('house').replace(/[^\w-]/g, ''), name, at: Date.now(), note: describe(), ...await picture(old) };
-      const place = await saveHouse(about, JSON.stringify(JSON.parse(store.exportProjectJSON())), old);
+      if (old?.shared) about.shared = true;
+      const from = store.state.settings.from;
+      store.state.settings.from = null; // from here on it is theirs
+      const json = JSON.stringify(JSON.parse(store.exportProjectJSON()));
+      let place;
+      try { place = await saveHouse(about, json, old); } catch (e) { store.state.settings.from = from; throw e; }
+      let told = '';
+      if (about.shared) try { await shareHouse(about, json); told = ' Everyone you share it with gets the changes.'; } catch (e) { console.warn('Sharing:', e?.code || e?.message); told = ' The changes could not be shared with the others. Save again in a moment.'; }
       be({ id: about.id, name });
       store.emit('settings');
       changed = false;
-      toast(place === 'account' ? `${name} is saved. It opens on any device where you use this page.` : `${name} is saved in this browser only.`, 5000);
+      toast(place === 'account' ? `${name} is saved.${told || ' It opens on any device where you use this page.'}` : `${name} is saved in this browser only.`, 5000);
     });
     await refresh();
     return true;
@@ -81,7 +144,7 @@ export function initHouses(store, app) {
       const name = String(data.name || f.name.replace(/\.json$/i, '').replace(/[-_]+/g, ' ')).slice(0, 60);
       if (!(await leave())) return;
       dlg.close();
-      app.openRooms({ ...data, settings: { ...data.settings, saved: null } }, name);
+      app.openRooms({ ...data, settings: { ...data.settings, saved: null, from: null } }, name);
       changed = true;
       toast(`${name} is open. Save it here to keep it.`, 5000);
     } catch (e) { console.warn('Open a file:', e.message); toast('That file is not a house saved from this app.', 5000); }
@@ -103,9 +166,10 @@ export function initHouses(store, app) {
     if (dlg.contains(document.activeElement) && holder.contains(document.activeElement) && edit?.what === 'rename') return; // someone is typing
     // One that comes with the app shows only to those without a home of that name, once it is known what they have
     const same = (p, q) => p.name.trim().toLowerCase() === q.name.trim().toLowerCase();
-    const extra = state === 'loading' ? [] : given.filter((q) => !list.some((p) => same(p, q)));
+    const theirs = state === 'loading' ? [] : shared.filter((q) => !list.some((p) => p.id === q.id));
+    const extra = state === 'loading' ? theirs : [...theirs, ...given.filter((q) => ![...list, ...shared].some((p) => p.id === q.of || same(p, q)))];
     holder.replaceChildren(...[...list, ...extra].map((q) => {
-      const mine = q.place !== 'given';
+      const mine = !['given', 'shared'].includes(q.place);
       const when = new Date(q.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
       const mode = edit?.id === q.id ? edit.what : '';
       // The name is read before anything is drawn again, which would put the old one back
@@ -115,6 +179,7 @@ export function initHouses(store, app) {
         guard(async () => {
           if (v && v !== q.name) {
             await relabelHouse(q, { name: v });
+            if (q.shared) await relabelShared(q.id, { name: v });
             list = list.map((p) => (p.id === q.id ? { ...p, name: v } : p));
             if (now()?.id === q.id) quietly(() => be({ id: q.id, name: v }));
             toast(`Renamed to ${v}.`);
@@ -129,20 +194,25 @@ export function initHouses(store, app) {
         q.pic?.startsWith('data:image/') ? h('img', { src: q.pic, alt: '' }) : h('span', { class: 'house-pic' }),
         h('div', { class: 'house-text' }, mode === 'rename'
           ? h('input', { type: 'text', value: edit.text ?? q.name, maxlength: 60, 'aria-label': 'New name', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); finish(); } } })
-          : h('strong', {}, q.name), h('span', { class: 'note' }, !mine ? `${q.note ? `${q.note}, ` : ''}comes with the app. Opens as your own copy` : `${q.note || ''}${q.note ? ', ' : ''}${when}${q.place === 'here' && state === 'ready' ? ', in this browser only' : ''}${now()?.id === q.id ? ', open now' : ''}`)),
+          : h('strong', {}, q.name), h('span', { class: 'note' }, !mine ? `${q.note ? `${q.note}, ` : ''}${q.place === 'shared' ? `shared with you, updated ${when}` : 'comes with the app'}. Opens as your own copy` : `${q.note || ''}${q.note ? ', ' : ''}${when}${q.place === 'here' && state === 'ready' ? ', in this browser only' : ''}${q.shared ? ', shared with everyone' : ''}${now()?.id === q.id ? ', open now' : ''}`)),
         h('div', { class: 'actions' }, ...(mode === 'rename' ? [btn('Save name', finish, 'primary small'), btn('Cancel', () => { edit = null; render(); }, 'small')]
           : mode === 'picture' ? [
             h('label', { class: 'btn primary small' }, 'Choose a photo', h('input', { type: 'file', accept: 'image/*', class: 'sr', disabled: busy, onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) choose(async () => { try { return coverOf(await loadImage(await readFile(f))); } catch { throw new Error('Use JPG, PNG or WebP.'); } }); } })),
             open && btn('Use the 3D view', () => choose(async () => null), 'small'), btn('Cancel', () => { edit = null; render(); }, 'small')].filter(Boolean)
-          : mode === 'delete' ? [btn('Delete for good', guard(async () => { await deleteHouse(q); edit = null; if (now()?.id === q.id) be(null); list = list.filter((p) => p !== q); toast(`${q.name} is deleted.`); }, 'It could not be deleted.'), 'danger small'), btn('Keep', () => { edit = null; render(); }, 'small')]
+          : mode === 'delete' ? [btn('Delete for good', guard(async () => { if (q.shared) await unshareHouse(q.id); await deleteHouse(q); edit = null; if (now()?.id === q.id) be(null); list = list.filter((p) => p !== q); toast(`${q.name} is deleted.`); }, 'It could not be deleted.'), 'danger small'), btn('Keep', () => { edit = null; render(); }, 'small')]
             : [btn('Open', guard(async () => {
               if (!(await leave())) return;
+              if (!mine) {
+                await during(`Opening ${q.name}`, (t) => { t.step(`Opening ${q.name}`, 0.95, 4); return copy(q, (d) => { dlg.close(); app.openRooms(d, q.name); }); });
+                toast(`Your own copy of ${q.name} is open. Save it to keep your changes.`, 5000);
+                return;
+              }
               const data = JSON.parse(await during(`Opening ${q.name}`, (t) => { t.step(`Opening ${q.name}`, 0.95, 4); return openHouse(q); }));
               dlg.close();
-              app.openRooms({ ...data, settings: { ...data.settings, saved: mine ? { id: q.id, name: q.name } : null } }, mine ? '' : q.name);
+              app.openRooms({ ...data, settings: { ...data.settings, saved: { id: q.id, name: q.name }, from: null } });
               changed = false;
-              toast(mine ? `${q.name} is open. Undo brings back what you had before.` : `Your own copy of ${q.name} is open. Save it to keep your changes.`, 4500);
-            }, 'It could not be opened.'), 'primary small'), ...(!mine ? [] : [btn('Rename', () => { edit = { id: q.id, what: 'rename' }; render(); holder.querySelector('input[type=text]')?.select(); }, 'small'), btn('Picture', () => { edit = { id: q.id, what: 'picture' }; render(); }, 'small'), btn('Delete', () => { edit = { id: q.id, what: 'delete' }; render(); }, 'small')])])),
+              toast(`${q.name} is open. Undo brings back what you had before.`, 4500);
+            }, 'It could not be opened.'), 'primary small'), ...(!mine ? [] : [btn('Rename', () => { edit = { id: q.id, what: 'rename' }; render(); holder.querySelector('input[type=text]')?.select(); }, 'small'), sharer && q.place === 'account' && btn(q.shared ? 'Stop sharing' : 'Share updates', guard(() => share(q, !q.shared), q.shared ? 'It could not be made private.' : 'It could not be shared.'), 'small'), btn('Picture', () => { edit = { id: q.id, what: 'picture' }; render(); }, 'small'), btn('Delete', () => { edit = { id: q.id, what: 'delete' }; render(); }, 'small')])])),
         photos.length > 0 && h('div', { class: 'photo-strip big many' }, photos.map((p, i) => h('button', { type: 'button', disabled: busy, 'aria-label': `Use photo ${i + 1}`, onclick: () => choose(p.get) }, h('img', { src: p.src, alt: '' })))));
     }), ...[state === 'loading' && h('p', { class: 'note', role: 'status' }, 'Looking for your houses…'),
       state === 'failed' && h('p', { class: 'note', role: 'status' }, 'Houses saved to your account cannot be reached right now.'),
@@ -164,7 +234,9 @@ export function initHouses(store, app) {
   return {
     leave,
     changed: () => changed,
-    settle(v) { changed = v; },
+    settle(v) { changed = v; settled = true; follow(); },
+    /** The home that comes with the app, for a first visit. */
+    async first(load) { const [q] = (await within(givenHomes(), 6000)) || []; if (!q) return false; await copy(q, load); return true; },
     open() { edit = null; state = 'loading'; render(); dlg.showModal(); refresh(); },
     /** Another home was opened, which may bring a name. */
     fresh(name = '') { wish = name; },

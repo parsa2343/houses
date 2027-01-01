@@ -24,7 +24,7 @@ import { addRoom, removeRoom } from './geometry/addRoom.js';
 import { SLAB } from './furniture/stairs.js';
 import { outerShell, placeStairs, stairsOf, takenBy } from './geometry/storeys.js';
 import { initWalkControls } from './ui/walkControls.js';
-import { givenHomes, loadAutosave, readPref, saveFile, within, writeAutosave, writePref } from './platform.js';
+import { loadAutosave, readPref, saveFile, writeAutosave, writePref } from './platform.js';
 import { quality } from './utils/quality.js';
 import { initPasteSizes } from './ui/pasteSizes.js';
 import { initHouses } from './ui/houses.js';
@@ -755,12 +755,8 @@ async function boot() {
     if (saved.blueprint?.url) state.blueprint = { ...saved.blueprint, image: await loadImage(saved.blueprint.url) };
   } catch {
     // The first visit opens the home that comes with the page, if there is one
-    const [home] = (!saved && await within(givenHomes(), 6000)) || [];
     try {
-      if (!home) throw null;
-      const data = JSON.parse(home.json);
-      store.loadPlanData({ ...data, settings: { ...data.settings, saved: null } }, {});
-      houses.fresh(home.name);
+      if (saved || !(await houses.first((d) => store.loadPlanData(d, {})))) throw null;
     } catch {
       const first = SAMPLE_PLANS.apartment;
       store.loadPlanData(first, {});

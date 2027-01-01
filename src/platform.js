@@ -131,10 +131,39 @@ export async function saveHouse(about, json, old) {
   return 'here';
 }
 
+// Homes shared by their owner lie in homes/<id>, which everyone who can open the page reads and only its editors write.
+const homes = async () => (await use('db'))?.collection('homes') || null;
+/** Whether this person may share homes with everyone. */
+export const mayShare = async () => { try { return Boolean(await (await use('user'))?.canEdit()) && Boolean(await homes()); } catch { return false; } };
+/** Calls `show(list)` with the shared homes now, and again whenever one is saved by its owner. */
+export async function watchShared(show) {
+  try { (await homes())?.onSnapshot((s) => { if (!s.metadata.fromCache) show(s.docs.map((d) => ({ ...d.data(), id: d.id, place: 'shared' })).sort((a, b) => b.at - a.at)); }, (e) => console.warn('Shared homes:', e?.code)); } catch (e) { console.warn('Shared homes:', e?.code || e?.message); }
+}
+/** Puts a home, or its next version, where everyone reads it. The version before stays, for those opening it just now. */
+export async function shareHouse({ id, name, at, note, pic }, json) {
+  const all = await homes();
+  if (!all) throw new Error('Homes can only be shared where this page is signed in.');
+  const packed = b64(gzipSync(strToU8(json), { level: 6 }));
+  const rev = Date.now().toString(36);
+  const n = Math.ceil(packed.length / PIECE);
+  const old = (await all.doc(id).get()).data();
+  const parts = all.doc(id).collection('parts');
+  for (let i = 0; i < n; i++) await parts.doc(`${rev}-${i}`).set({ s: packed.slice(i * PIECE, (i + 1) * PIECE) });
+  await all.doc(id).set({ name, at, note: note || '', pic: pic || null, rev, n, prev: old ? { rev: old.rev, n: old.n } : null });
+  if (old?.prev) for (let i = 0; i < old.prev.n; i++) parts.doc(`${old.prev.rev}-${i}`).delete().catch(() => {});
+}
+export const relabelShared = async (id, what) => { await (await homes()).doc(id).update(what); };
+export async function unshareHouse(id) {
+  const all = await homes();
+  const old = (await all.doc(id).get()).data();
+  await all.doc(id).delete();
+  for (const v of [old, old?.prev]) for (let i = 0; i < (v?.n || 0); i++) all.doc(id).collection('parts').doc(`${v.rev}-${i}`).delete().catch(() => {});
+}
+
 export async function openHouse({ id, place, rev, n, json }) {
   if (place === 'given') return json;
   if (place === 'here') return (await tx('readonly', (s) => s.get(house(id)))).json;
-  const parts = (await cloud()).doc(id).collection('parts');
+  const parts = (place === 'shared' ? await homes() : await cloud()).doc(id).collection('parts');
   const got = await Promise.all(Array.from({ length: n }, (_, i) => parts.doc(`${rev}-${i}`).get()));
   if (got.some((g) => !g.exists)) throw new Error('Part of it is missing. Try again in a moment.');
   return strFromU8(gunzipSync(un64(got.map((g) => g.data().s).join(''))));

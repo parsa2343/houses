@@ -517,7 +517,7 @@ export class Store {
     Object.assign(this.state, data.levels?.length ? pickLevel(this.state.levels[this.state.level]) : this.readLevel(data));
     this.state.focusRoom = data.focusRoom ?? null;
     {
-      this.state.settings = { ...this.state.settings, outside: null, kind: null, floor: null, views: [], shots: [], cover: null, scenery: null, look: null, attic: null, raise: 0, saved: null, crown: false, recessed: false, ...data.settings };
+      this.state.settings = { ...this.state.settings, outside: null, kind: null, floor: null, views: [], shots: [], cover: null, from: null, scenery: null, look: null, attic: null, raise: 0, saved: null, crown: false, recessed: false, ...data.settings };
       // Homes saved before this was asked: one storey with a balcony up in the air is an apartment
       const { settings, levels, doors } = this.state;
       // Views kept before they were cut out of their pictures hold frames and railings: they wait to be matched again

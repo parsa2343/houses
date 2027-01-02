@@ -127,20 +127,21 @@ export async function saveHouse(about, json, old) {
       return 'account';
     }
   } catch (e) { console.warn('Saving to the account:', e?.code || e?.message); if (e?.code === 'quota_exceeded') throw new Error('Your saved houses are full. Delete one you no longer need.'); }
+  navigator.storage?.persist?.().catch(() => {}); // asks the browser not to clear it when space runs low
   await tx('readwrite', (s) => s.put({ ...about, json }, house(id)));
   return 'here';
 }
 
-// Homes shared by their owner lie in homes/<id>, which everyone who can open the page reads and only its editors write.
+// Every save of someone who may edit the page lies in homes/<id>, which everyone who can open the page reads and its editors write.
 const homes = async () => (await use('db'))?.collection('homes') || null;
 /** Whether this person may share homes with everyone. */
 export const mayShare = async () => { try { return Boolean(await (await use('user'))?.canEdit()) && Boolean(await homes()); } catch { return false; } };
-/** Calls `show(list)` with the shared homes now, and again whenever one is saved by its owner. */
+/** Calls `show(list)` with the shared homes now, and again whenever one is saved. */
 export async function watchShared(show) {
   try { (await homes())?.onSnapshot((s) => { if (!s.metadata.fromCache) show(s.docs.map((d) => ({ ...d.data(), id: d.id, place: 'shared' })).sort((a, b) => b.at - a.at)); }, (e) => console.warn('Shared homes:', e?.code)); } catch (e) { console.warn('Shared homes:', e?.code || e?.message); }
 }
 /** Puts a home, or its next version, where everyone reads it. The version before stays, for those opening it just now. */
-export async function shareHouse({ id, name, at, note, pic }, json) {
+export async function shareHouse({ id, name, at, note, pic, own }, json) {
   const all = await homes();
   if (!all) throw new Error('Homes can only be shared where this page is signed in.');
   const packed = b64(gzipSync(strToU8(json), { level: 6 }));
@@ -149,9 +150,12 @@ export async function shareHouse({ id, name, at, note, pic }, json) {
   const old = (await all.doc(id).get()).data();
   const parts = all.doc(id).collection('parts');
   for (let i = 0; i < n; i++) await parts.doc(`${rev}-${i}`).set({ s: packed.slice(i * PIECE, (i + 1) * PIECE) });
-  await all.doc(id).set({ name, at, note: note || '', pic: pic || null, rev, n, prev: old ? { rev: old.rev, n: old.n } : null });
+  await all.doc(id).set({ name, at, note: note || '', pic: pic || null, own: own !== false, rev, n, prev: old ? { rev: old.rev, n: old.n } : null });
   if (old?.prev) for (let i = 0; i < old.prev.n; i++) parts.doc(`${old.prev.rev}-${i}`).delete().catch(() => {});
+  return rev;
 }
+/** What the shared list holds of one home right now, or null. */
+export const sharedNow = async (id) => { const d = await (await homes()).doc(id).get(); return d.exists ? d.data() : null; };
 export const relabelShared = async (id, what) => { await (await homes()).doc(id).update(what); };
 export async function unshareHouse(id) {
   const all = await homes();

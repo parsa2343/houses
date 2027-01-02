@@ -93,7 +93,7 @@ export function initJobs({ model, place }) {
 
   function put(j) {
     if (isNarrow()) { open = false; draw(); head.focus(); } // so the room can be seen
-    place(j.draft);
+    place(j.draft, j);
   }
 
   function stop(j) {
@@ -122,7 +122,7 @@ export function initJobs({ model, place }) {
       Object.assign(j, { from: j.p, upTo: Math.max(j.p, upTo), secs, since: Date.now(), seen: 0 });
       set(j, 'running', text);
     };
-    j.step('Studying the piece', 0.3, 60);
+    j.step(j.door ? 'Studying the door' : 'Studying the piece', 0.3, 60);
     try {
       const { draft, pic, note } = await model(j, ctl.signal);
       if (ctl.signal.aborted) return;
@@ -130,7 +130,7 @@ export function initJobs({ model, place }) {
       j.label.textContent = j.name;
       j.pic.replaceChildren(h('img', { src: pic, alt: '' }));
       set(j, 'ready', note);
-      toast(`${j.name} is ready to place`);
+      toast(j.door ? `${j.name} is in your doors` : `${j.name} is ready to place`);
     } catch (e) {
       if (ctl.signal.aborted) return;
       ctl.abort();
@@ -146,8 +146,8 @@ export function initJobs({ model, place }) {
   }
 
   return {
-    add({ name, text, photos, size }) {
-      const j = { name, text, photos, size, p: 0, bar: bar(name), label: h('strong', {}, name), word: h('span', { class: 'job-word' }), actions: h('div', { class: 'actions' }), pic: h('span', { class: 'job-pic' }, photos[0] && h('img', { src: photos[0], alt: '' })) };
+    add({ name, text, photos, size, door }) {
+      const j = { name, text, photos, size, door, p: 0, bar: bar(name), label: h('strong', {}, name), word: h('span', { class: 'job-word' }), actions: h('div', { class: 'actions' }), pic: h('span', { class: 'job-pic' }, photos[0] && h('img', { src: photos[0], alt: '' })) };
       j.row = h('li', { class: 'job' }, j.pic, h('div', { class: 'job-text' }, j.label, j.word, j.bar.el), j.actions);
       jobs.push(j);
       list.append(j.row);

@@ -9,6 +9,7 @@
 import { applySizes } from '../geometry/applySizes.js';
 import { resizeRoom } from '../geometry/resize.js';
 import { pointInPolygon, roomAt, roomsOf } from '../geometry/rooms.js';
+import { cleanDesign, hangDoor, standardDoors, usualWidth } from '../geometry/doors.js';
 import { LEGACY, MODELS } from '../furniture/catalog.js';
 import { assetsFor, loadAssets, putAsset } from './assets.js';
 
@@ -271,12 +272,15 @@ export class Store {
     return wall;
   }
 
+  /** The real door picked from the catalogue for the next opening chosen or made, while it waits. */
+  takeDoor() { const n = this.nextDoor; this.nextDoor = null; return n && Date.now() - n.at < 120000 ? n.design : null; }
+
   addDoor(wallId, t, opts = {}) {
     const wall = this.getWall(wallId);
     if (!wall) return null;
     const len = this.getWallLength(wall);
     const style = opts.style || this.state.doorStyle || 'single';
-    const defaultW = style === 'double' ? 1.6 : style === 'closet' ? 1.5 : 0.92;
+    const defaultW = usualWidth(style);
     const width = Math.min(opts.width ?? defaultW, Math.max(0.5, len - 0.16));
     const margin = Math.min(0.45, (width / 2 + 0.06) / Math.max(0.2, len));
     const clampedT = Math.max(margin, Math.min(1 - margin, t));
@@ -292,6 +296,9 @@ export class Store {
       hingeSide: opts.hingeSide ?? 'start',
     };
     this.state.doors.push(door);
+    if (!opts.width) standardDoors(this.state);
+    const next = this.takeDoor();
+    if (next) hangDoor(this.state, door, next);
     this.state.selected = { type: 'door', id: door.id };
     this.emit('geometry');
     return door;
@@ -356,7 +363,7 @@ export class Store {
     const style = styleOverride || this.state.doorStyle || (gap >= 1.55 ? 'double' : gap >= 1.18 ? 'closet' : 'single');
     return this.addDoor(bridgeWall.id, 0.5, {
       style,
-      width: Math.max(0.65, Math.min(gap - 0.04, 2.3)),
+      width: Math.max(0.76, Math.min(gap - 0.04, 2.3)),
     });
   }
 
@@ -489,12 +496,12 @@ export class Store {
       paint: Array.isArray(w.paint) ? w.paint.filter((p) => p && typeof p.color === 'string').map((p) => ({ ...p })) : [],
     }));
     const known = new Set(walls.map((w) => w.id));
-    return {
+    return standardDoors({
       walls,
       doors: (data.doors || []).filter((d) => known.has(d.wallId)).map((d) => ({
-        id: d.id || genId('d'), wallId: d.wallId, t: d.t, width: d.width ?? 0.92, height: d.height ?? 2.1,
+        id: d.id || genId('d'), wallId: d.wallId, t: d.t, width: d.width ?? usualWidth(d.style), height: d.height ?? 2.1,
         style: d.style || 'single', swingDir: d.swingDir ?? 1, hingeSide: d.hingeSide ?? 'start',
-        ...(d.balcony ? { balcony: { ...d.balcony } } : {}), ...(d.steps ? { steps: d.steps } : {}),
+        ...(d.balcony ? { balcony: { ...d.balcony } } : {}), ...(d.steps ? { steps: d.steps } : {}), ...(d.sized ? { sized: true } : {}), ...(d.design ? { design: cleanDesign(d.design) } : {}),
       })),
       windows: (data.windows || []).filter((w) => known.has(w.wallId)).map((w) => ({
         id: w.id || genId('win'), wallId: w.wallId, t: w.t, width: w.width ?? 1.4, height: w.height ?? 1.35, sillHeight: w.sillHeight ?? 0.9, ...(w.shape ? { shape: w.shape } : {}),
@@ -502,7 +509,7 @@ export class Store {
       furniture: (data.furniture || []).map((f) => normaliseItem({ ...f, id: f.id || genId('furn') })),
       roomMeta: (data.roomMeta || []).map((m) => ({ ...m })),
       spawn: data.spawn ? { ...data.spawn } : centreOf(walls),
-    };
+    });
   }
 
   loadPlanData(data, { keepBlueprint = false, whole = !keepBlueprint } = {}) {
@@ -517,7 +524,11 @@ export class Store {
     Object.assign(this.state, data.levels?.length ? pickLevel(this.state.levels[this.state.level]) : this.readLevel(data));
     this.state.focusRoom = data.focusRoom ?? null;
     {
+      const had = this.state.settings.ownDoors || [];
       this.state.settings = { ...this.state.settings, outside: null, outlook: null, kind: null, floor: null, views: [], shots: [], cover: null, from: null, scenery: null, look: null, attic: null, raise: 0, saved: null, crown: false, recessed: false, ...data.settings };
+      // Doors added from a link stay at hand in every home
+      const mine = [...(data.settings?.ownDoors || []), ...had].map((d) => d && { ...cleanDesign(d), photo: /^data:image\//.test(d.photo) ? d.photo : null }).filter((d) => d?.id);
+      this.state.settings.ownDoors = mine.filter((d, i) => mine.findIndex((q) => q.id === d.id) === i).slice(0, 40);
       // Homes saved before this was asked: one storey with a balcony up in the air is an apartment
       const { settings, levels, doors } = this.state;
       // Views kept before they were cut out of their pictures hold frames and railings: they wait to be matched again

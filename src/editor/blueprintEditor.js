@@ -5,6 +5,7 @@
  * and spawn placement.
  */
 
+import { usualWidth } from '../geometry/doors.js';
 import { pointOnWall } from '../geometry/faces.js';
 import { footprint } from '../furniture/parts.js';
 import { itemParts, itemSlots } from '../furniture/catalog.js';
@@ -749,7 +750,7 @@ export class BlueprintEditor {
       const { wall, t, type } = this.hoverOpening;
       if (type === 'door') {
         const style = this.store.state.doorStyle || 'single';
-        const w = style === 'double' ? 1.6 : style === 'closet' ? 1.5 : 0.92;
+        const w = usualWidth(style);
         this.drawDoor(ctx, wall, { t, width: w, style, swingDir: 1, hingeSide: 'start' }, false, true);
       } else {
         this.drawWindow(ctx, wall, { t, width: 1.4 }, false, true);
@@ -1023,7 +1024,7 @@ export class BlueprintEditor {
       ctx.lineTo(b.x, b.y);
       ctx.stroke();
       ctx.setLineDash([]);
-    } else if (style === 'closet' || style === 'patio' || style === 'garage') {
+    } else if (style === 'closet' || style === 'barn' || style === 'bifold' || style === 'patio' || style === 'garage') {
       // Overlapping sliding bypass closet doors (two parallel offset panels)
       const pnx = -uy;
       const pny = ux;

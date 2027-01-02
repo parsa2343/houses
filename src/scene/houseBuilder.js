@@ -16,6 +16,7 @@ import { floorMaterial, wallMaterial, slotMaterial, imageTexture } from './mater
 import { hasOutside } from './outside.js';
 import { shaftsOnGlass } from './lightShader.js';
 import { metricUV } from './partMesh.js';
+import { makeHandle, makeLeaf } from './doorLeaf.js';
 import { buildWallGraph, detectRooms, pointInPolygon, sidesOf } from '../geometry/rooms.js';
 
 /** Saved name and finishes for a detected room, matched by the point they were set at. */
@@ -615,30 +616,21 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
   const interactMeshes = [];
   let applyProgress = () => {};
 
+  // A real door chosen for this opening, else the plain two-panel door in the colour of the house
+  const design = doorData.design || { face: { panels: [[0.155, 0.065, 0.845, 0.5, 'raised'], [0.155, 0.6, 0.845, 0.895, 'raised']] }, kind: 'painted', color: `#${mats.doorLeafMat.color.getHexString()}` };
+  const hang = (parent, leafW, x, z, t, flip) => {
+    for (const m of makeLeaf(design, leafW, leafH, t, { flip })) { m.position.set(x, 0.008, z); m.userData.doorId = doorData.id; parent.add(m); interactMeshes.push(m); }
+  };
+  const grip = (parent, x, dir, z, t, own = design) => { for (const m of makeHandle(own, x, dir, t, leafH)) { m.position.z += z; m.userData.doorId = doorData.id; parent.add(m); interactMeshes.push(m); } };
+
   const addLeafWithHandle = (parent, leafW, leafDir, mat) => {
-    if (style === 'glass') glassLeaf(parent, leafW, (leafW / 2) * leafDir, 0, 1, 1);
-    else if (style === 'french') glassLeaf(parent, leafW, (leafW / 2) * leafDir, 0, leafW > 0.7 ? 3 : 2, 5);
-    else {
-      const leaf = new THREE.Mesh(new THREE.BoxGeometry(leafW, leafH, leafThick), mat);
-      leaf.name = 'DoorLeaf';
-      leaf.position.set((leafW / 2) * leafDir, leafH / 2 + 0.008, 0);
-      leaf.castShadow = true;
-      leaf.receiveShadow = true;
-      leaf.userData.doorId = doorData.id;
-      parent.add(leaf);
-      interactMeshes.push(leaf);
-      // Two recessed panels on each face
-      const px = Math.min(0.12, leafW * 0.17);
-      const lines = [];
-      for (const [y0, y1] of [[0.16, leafH * 0.4], [leafH * 0.47, leafH - 0.13]]) {
-        const x = leafW / 2 - px;
-        lines.push([-x, y0, x, y0], [-x, y1, x, y1], [-x, y0, -x, y1], [x, y0, x, y1]);
-      }
-      const trim = new THREE.Mesh(ridges(lines, leafThick / 2), mat);
-      trim.position.x = (leafW / 2) * leafDir;
-      trim.receiveShadow = true;
-      parent.add(trim);
+    if (doorData.design || !['glass', 'french'].includes(style)) {
+      hang(parent, leafW, (leafW / 2) * leafDir, 0, leafThick, leafDir < 0);
+      grip(parent, Math.max(0.1, leafW - 0.065) * leafDir, -leafDir, 0, leafThick);
+      return;
     }
+    if (style === 'glass') glassLeaf(parent, leafW, (leafW / 2) * leafDir, 0, 1, 1);
+    else glassLeaf(parent, leafW, (leafW / 2) * leafDir, 0, leafW > 0.7 ? 3 : 2, 5);
 
     const handleOffsetX = Math.max(0.08, leafW - 0.1) * leafDir;
     const handleGeo = new THREE.BoxGeometry(0.1, 0.024, 0.024);
@@ -716,6 +708,61 @@ function buildDoorAssembly(targetGroup, wall, ux, uz, angleY, u1, u2, yTop, thic
     bar(0.3, 0.15, 0.36, 0, wallHeight - 0.12, z0 + long + 0.15, slotMaterial({ kind: 'plastic', color: '#a8342c' }));
     for (const s of [-1, 1]) bar(0.12, 0.13, 0.3, s * 0.2, wallHeight - 0.12, z0 + long + 0.15, slotMaterial({ kind: 'light', color: '#fff1d6', warmth: 3500 }));
     applyProgress = (p) => { door.scale.y = 1 - 0.93 * p; door.position.y = leafH * 0.93 * p; };
+  } else if (style === 'closet' && doorData.design) {
+    // Two leaves that slide past each other behind a fascia
+    const track = new THREE.Mesh(new THREE.BoxGeometry(innerW, 0.06, 0.1), slotMaterial({ kind: design.kind || 'painted', color: design.color || '#efebe3' }));
+    track.position.set(0, height - jambW - 0.03, 0);
+    doorRoot.add(track);
+    const w = innerW * 0.515;
+    const own = { ...design, handle: design.handle || 'flush' };
+    hang(doorRoot, w, -innerW / 2 + w / 2, -0.024, 0.034, false);
+    grip(doorRoot, -innerW / 2 + 0.06, 1, -0.024, 0.034, own);
+    const slide = new THREE.Group();
+    hang(slide, w, innerW / 2 - w / 2, 0.024, 0.034, true);
+    grip(slide, innerW / 2 - 0.06, -1, 0.024, 0.034, own);
+    doorRoot.add(slide);
+    applyProgress = (p) => { slide.position.x = -(innerW - w - 0.05) * p; };
+  } else if (style === 'barn') {
+    // Hangs from a rail on one face of the wall and slides clear of the opening
+    const side = doorData.swingDir || 1;
+    const dir = doorData.hingeSide === 'end' ? 1 : -1;
+    const [w, t] = [width + 0.09, 0.04];
+    const z = side * (thick / 2 + (mats.casing ? 0.03 : 0.022) + t / 2);
+    const slide = new THREE.Group();
+    hang(slide, w, 0, z, t, dir > 0);
+    grip(slide, -dir * (w / 2 - 0.07), dir, z, t, { ...design, handle: design.handle || 'pull' });
+    const iron = slotMaterial({ kind: 'metal', color: design.handleColor || '#2a2928' });
+    const bar = (parent, sx, sy, sz, x, y, zz) => { const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), iron); m.position.set(x, y, zz); m.castShadow = true; parent.add(m); return m; };
+    const top = height + 0.075;
+    bar(doorRoot, w * 2 + 0.06, 0.04, 0.007, dir * (w / 2), top, z);
+    for (let i = 0; i < 4; i++) bar(doorRoot, 0.022, 0.022, Math.abs(z) - thick / 2, dir * (w / 2) + (i / 3 - 0.5) * (w * 2 - 0.16), top, side * (thick / 2 + (Math.abs(z) - thick / 2) / 2));
+    for (const e of [-1, 1]) {
+      bar(slide, 0.042, 0.3, 0.006, e * (w / 2 - 0.13), top - 0.1, z + side * (t / 2 + 0.018));
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.022, 24), iron);
+      wheel.rotation.x = Math.PI / 2;
+      wheel.position.set(e * (w / 2 - 0.13), top + 0.062, z);
+      slide.add(wheel);
+    }
+    doorRoot.add(slide);
+    applyProgress = (p) => { slide.position.x = dir * (width + 0.02) * p; };
+  } else if (style === 'bifold') {
+    // Leaves in pairs, hinged in the middle, folding against the sides
+    const pairs = width > 1 ? [1, -1] : [doorData.hingeSide === 'end' ? -1 : 1];
+    const w = innerW / pairs.length / 2 - 0.003;
+    const swing = doorData.swingDir || 1;
+    const folds = pairs.map((d) => {
+      const one = new THREE.Group();
+      one.position.set((-d * innerW) / 2, 0, 0);
+      hang(one, w, (d * w) / 2, 0, 0.034, d < 0);
+      const two = new THREE.Group();
+      two.position.set(d * w, 0, 0);
+      hang(two, w, (d * w) / 2, 0, 0.034, d > 0);
+      grip(two, d * 0.07, d, 0, 0.034, { ...design, handle: design.handle || 'knob' });
+      one.add(two);
+      doorRoot.add(one);
+      return { one, two, d };
+    });
+    applyProgress = (p) => { for (const { one, two, d } of folds) { const a = swing * d * 1.44 * p; one.rotation.y = -a; two.rotation.y = 2 * a; } };
   } else if (style === 'closet') {
     // Sliding bypass closet doors: top metal track + 2 overlapping offset panels with recessed pulls
     const closetMat = mats.doorLeafMat;

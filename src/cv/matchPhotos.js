@@ -6,6 +6,7 @@ import { CATALOG } from '../furniture/catalog.js';
 import { FLOORS } from '../scene/materials.js';
 import { corners, overlaps, snapItem, standing, wallRect } from '../geometry/fit.js';
 import { paintFace, pointOnWall } from '../geometry/faces.js';
+import { standardDoors } from '../geometry/doors.js';
 import { resizeRoom } from '../geometry/resize.js';
 import { detectRooms, knownOf, pointInPolygon, roomAt, roomNames } from '../geometry/rooms.js';
 import { hex, num, readPieces } from './roomFromPhotos.js';
@@ -191,7 +192,7 @@ export function applyChanges(level, d, raw, { height, newId }) {
       done++;
     } else if ((c?.do === 'door' || c?.do === 'window') && placed) {
       const door = c.do === 'door';
-      const spot = inWall(x, y, size('width', door ? 0.8 : 1.2, 35, 900));
+      const spot = inWall(x, y, size('width', door ? 0.81 : 1.2, 35, 900));
       if (!spot) continue;
       if (door) level.doors.push({ id: newId('d'), ...spot, height: size('height', 2.03, 150, 300), style: DOORS.includes(c.style) ? c.style : 'single', swingDir: 1, hingeSide: 'start' });
       else level.windows.push({ id: newId('win'), ...spot, height: Math.min(size('height', 1.3, 30, 300), height - 0.15), sillHeight: size('sill', 0.85, 0, 230) });
@@ -227,5 +228,6 @@ export function applyChanges(level, d, raw, { height, newId }) {
       done++;
     }
   }
+  standardDoors(level);
   return { done, alike: num(q.alike, 0, 10, null), left: list(q.left, 8).map((t) => text(t, 120)).filter(Boolean) };
 }

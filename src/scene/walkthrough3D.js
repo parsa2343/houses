@@ -344,8 +344,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const all = baked ? [] : this.lamps();
     const lit = all.filter((l) => l.on ?? evening).sort((a, b) => (walk ? near(a) - near(b) : 0)).slice(0, 7);
     for (const l of lit) add(l.x, l.y, l.z, l.power * 0.75, new THREE.Color(...l.color), 9);
-    // Always the same number once any shines: a different count would rebuild every material, which takes seconds
-    while (lit.length && this.lights.length < Math.min(7, all.length)) add(0, -50, 0, 0, 0x000000, 1);
+    // None or seven, on every storey: each other count would rebuild every material, which takes seconds. Both are made ready in warm()
+    while (lit.length && this.lights.length < 7) add(0, -50, 0, 0, 0x000000, 1);
     this.invalidate();
   }
 
@@ -707,10 +707,15 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     return false;
   }
 
+  /** How finely rooms are photographed for the reflections. */
+  shotSize() {
+    const rooms = this.storeys.reduce((n, q) => n + q.rooms.length, 0);
+    return !this.fine ? 128 : rooms <= (quality.best ? 8 : 4) ? 512 : rooms <= 20 ? 256 : 128;
+  }
+
   photograph(room) {
     const { S: s, scene } = this;
-    const rooms = this.storeys.reduce((n, q) => n + q.rooms.length, 0);
-    const size = !this.fine ? 128 : rooms <= (quality.best ? 8 : 4) ? 512 : rooms <= 20 ? 256 : 128;
+    const size = this.shotSize();
     if (this.around.renderTarget.width !== size) { this.around.renderTarget.dispose(); this.around = new THREE.CubeCamera(0.05, 60, new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType })); }
     const [mix, beams, env, power] = [light.roomMix.value, light.beamOn.value, scene.environment, scene.environmentIntensity];
     const hid = [...this.furnitureObjects.values()].filter(({ obj }) => !obj.visible);
@@ -856,6 +861,10 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
     document.addEventListener('mousemove', (e) => {
       if (!this.isLocked || this.store.state.mode !== '3d') return;
+      // Browsers now and then report one wild jump of a locked mouse, which would fling the view round
+      const far = Math.hypot(e.movementX, e.movementY);
+      if (far > 180 && far > (this.mouseWas || 0) * 6) { this.mouseWas = far; return; }
+      this.mouseWas = far;
       const sens = 0.0021;
       this.yaw -= e.movementX * sens;
       this.pitch -= e.movementY * sens;
@@ -879,6 +888,9 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
     });
+
+    // A key let go while another window is in front is never reported
+    window.addEventListener('blur', () => this.keys.clear());
 
     // Mobile touch-look (swipe) and tap-to-interact on the 3D canvas
     const dom = this.renderer.domElement;
@@ -1215,7 +1227,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** What a storey is built from: when this is the same, it stands as it is. */
   keysOf(floors) {
-    const { units, evening, pixelsPerMeter, outside, outlook, look, saved, kind, floor, views, shots, cover, scenery, from, ...set } = this.real.state.settings;
+    const { units, evening, pixelsPerMeter, outside, outlook, look, saved, kind, floor, views, shots, cover, scenery, from, ownDoors, ...set } = this.real.state.settings;
     if (hasOutside(this.real.state)) set.front = look?.doorColor || 'plain'; // the front door is part of the storey
     const { thumbs, ...photos } = this.real.state.roomPhotos;
     const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);
@@ -1308,7 +1320,42 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       if (performance.now() - at > 9) { this.onLoad('Loading surfaces', n / (list.size + 1)); await new Promise((r) => requestAnimationFrame(r)); at = performance.now(); }
     }
     if (turn !== this.warming) return;
-    this.renderer.compileAsync(this.scene, this.camera).catch(() => {}).then(() => { if (turn === this.warming && !this.told) this.onLoad(null); });
+    // A material is built anew for another number of lamps, another size of reflection and for drawing into a mirror.
+    // All of these are made ready now, so neither a new storey nor its finished light or reflections stall a step
+    // What is in view comes first, then one after the other, so the picture never waits for what is not needed yet.
+    const { scene, camera, renderer } = this;
+    this.compiling = performance.now() + 30000; // never waited for longer than this
+    const size = this.shotSize();
+    if (this.blank?.size !== size) {
+      this.blank?.shot.dispose();
+      const cube = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType });
+      this.pmrem ??= new THREE.PMREMGenerator(renderer);
+      this.blank = { size, shot: this.pmrem.fromCubemap(cube.texture) };
+      cube.dispose();
+    }
+    const ready = (lit, look, target) => {
+      const env = scene.environment;
+      const lamps = lit && !this.lights.length ? Array.from({ length: 7 }, () => new THREE.PointLight(0x000000, 0, 1, 1.8)) : [];
+      for (const l of lamps) scene.add(l);
+      for (const l of this.lights) l.visible = lit;
+      scene.environment = look;
+      renderer.setRenderTarget(target);
+      const done = renderer.compileAsync(scene, camera).catch(() => {});
+      renderer.setRenderTarget(null);
+      scene.environment = env;
+      for (const l of this.lights) l.visible = true;
+      for (const l of lamps) scene.remove(l);
+      // A finish thrown away meanwhile is never reported ready
+      return Promise.race([done, new Promise((r) => setTimeout(r, 6000))]);
+    };
+    await ready(this.lights.length > 0, scene.environment, null);
+    if (turn === this.warming && !this.told) this.onLoad(null);
+    const shot = this.blank.shot.texture;
+    for (const [lit, look, target] of [[true, this.studio, null], [false, this.studio, null], [false, shot, null], [false, shot, this.dot], [false, this.studio, this.dot], [true, this.studio, this.dot]]) {
+      if (turn !== this.warming) return;
+      await ready(lit, look, target);
+    }
+    if (turn === this.warming) { this.compiling = 0; this.changed(); }
   }
 
   /** Walls, floors, ceilings and doors of the storey worked on. */
@@ -1649,6 +1696,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     if (!this.rooms.length) return;
     const { x, z } = this.camera.position;
     if (this.onStairs(x, z)) return;
+    if (this.vel) return; // on your way through a doorway: the walls see to the rest
     const q = this.resolveCollisions(x, z);
     if (this.rooms.some((r) => pointInPolygon(x, z, r.poly)) && Math.hypot(q.x - x, q.z - z) < 0.01) return;
     if (this.rooms.some((r) => pointInPolygon(q.x, q.z, r.poly)) && Math.hypot(q.x - x, q.z - z) < 0.5) {
@@ -1729,10 +1777,13 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     this.exitPointerLock();
   }
 
-  loop() {
+  loop(at = performance.now()) {
     if (!this.running) return;
-    requestAnimationFrame(() => this.loop());
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    requestAnimationFrame((t) => this.loop(t));
+    // By the time of the picture, not of the call, and evened out: a late frame must not make a short step and then a long one
+    const gone = Math.min(Math.max(0, (at - (this.ticked || at)) / 1000), 0.05);
+    this.ticked = at;
+    const dt = this.tick = (this.tick || gone) * 0.6 + gone * 0.4;
 
     for (const door of this.doorControllers) {
       const diff = door.targetOpen - door.currentOpen;
@@ -1777,10 +1828,11 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       this.measurePace(now);
       this.lastMove = now;
       this.renderNow(false);
-      if (this.walkMode && !this.lightsReady) this.traceStep(now, true);
+      // On the move the picture goes first; the light is worked on where frames leave room for it, and when you stand still
+      if (this.walkMode && !this.lightsReady && !(this.vel && this.tick > 0.0125)) this.traceStep(now, true);
     } else {
       this.pace.last = 0;
-      if (this.relit) { this.relit = false; this.applyDaylight(false); this.dirty = false; this.renderNow(true); return; }
+      if (this.relit && !(this.compiling > now)) { this.relit = false; this.applyDaylight(false); this.dirty = false; this.renderNow(true); return; }
       if (!this.settled && !this.held && !this.drag && now - this.lastMove > 220) this.renderNow(true);
       else if (this.overlayDirty) this.drawOverlay();
       else if (this.settled) { if (this.fireDue(now)) this.renderNow(true); if (!this.baking && !this.tracing && now - this.lastMove > 300 && this.reflect()) return; this.traceStep(now); this.reportLight(now); }
@@ -2056,25 +2108,20 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const speed = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 5.2 : 3.0;
     const mag = Math.hypot(forward, right);
 
-    if (mag > 0.02) {
-      // Preserve analog magnitude <= 1 for joystick, clamp > 1 for diagonal keyboard
-      const scale = mag > 1 ? 1 / mag : 1;
-      forward *= scale;
-      right *= scale;
+    // Preserve analog magnitude <= 1 for joystick, clamp > 1 for diagonal keyboard
+    const scale = mag > 1 ? 1 / mag : mag > 0.02 ? 1 : 0;
+    const [sinY, cosY] = [Math.sin(this.yaw), Math.cos(this.yaw)];
+    // Forward is (-sinY, -cosY), right is (cosY, -sinY). You gather speed and come to rest within a step
+    const wish = { x: (-sinY * forward + cosY * right) * scale * speed, z: (-cosY * forward - sinY * right) * scale * speed };
+    const v = this.vel || { x: 0, z: 0 };
+    const ease = 1 - Math.exp(-dt * (scale ? 16 : 22));
+    v.x += (wish.x - v.x) * ease;
+    v.z += (wish.z - v.z) * ease;
+    this.vel = scale || Math.hypot(v.x, v.z) > 0.03 ? v : null;
 
-      const sinY = Math.sin(this.yaw);
-      const cosY = Math.cos(this.yaw);
-
-      // Forward is (-sinY, -cosY), Right is (cosY, -sinY)
-      const moveX = (-sinY * forward + cosY * right) * speed * dt;
-      const moveZ = (-cosY * forward - sinY * right) * speed * dt;
-
-      let nextX = this.camera.position.x + moveX;
-      let nextZ = this.camera.position.z + moveZ;
-
-      // Resolve collisions against solid walls + closed doors
-      const resolved = this.resolveCollisions(nextX, nextZ);
-      const at = this.step(this.camera.position, resolved);
+    if (this.vel) {
+      const from = this.camera.position;
+      const at = this.step(from, this.walkTo(from, v.x * dt, v.z * dt));
       this.camera.position.x = at.x;
       this.camera.position.z = at.z;
       const on = this.onStairs(at.x, at.z);
@@ -2116,6 +2163,21 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     return { x: from.x, z: from.z };
   }
 
+  /** Where a step ends among walls and furniture. You slide along them or stop, and are never thrown back. */
+  walkTo(from, dx, dz) {
+    const q = this.resolveCollisions(from.x + dx, from.z + dz);
+    const [mx, mz, want] = [q.x - from.x, q.z - from.z, Math.hypot(dx, dz)];
+    const got = Math.hypot(mx, mz);
+    if (got < 1e-6) return q;
+    const stood = this.resolveCollisions(from.x, from.z);
+    const stuck = Math.hypot(stood.x - from.x, stood.z - from.z);
+    // Pushed against the way you go, in a corner: stand still instead of shaking
+    if (stuck < 0.004 && mx * dx + mz * dz <= 0) return { x: from.x, z: from.z };
+    // A door or a chair that came to stand where you are lets you out at walking pace
+    const most = Math.max(want * 1.2, stuck > 0.004 ? 0.02 : 0);
+    return got > most ? { x: from.x + (mx / got) * most, z: from.z + (mz / got) * most } : q;
+  }
+
   resolveCollisions(px, pz) {
     let x = px;
     let z = pz;
@@ -2130,8 +2192,10 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       }
     }
 
-    // 2 iterations for clean corner sliding
-    for (let iter = 0; iter < 2; iter++) {
+    // Until nothing pushes any more, for clean corner sliding
+    let pushed = true;
+    for (let iter = 0; iter < 8 && pushed; iter++) {
+      pushed = false;
       for (const c of activeColliders) {
         const dx = c.x2 - c.x1;
         const dz = c.z2 - c.z1;
@@ -2145,7 +2209,8 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
         const dist = Math.hypot(distX, distZ);
         const minDist = r + c.halfThick;
 
-        if (dist < minDist) {
+        if (dist < minDist - 1e-5) {
+          pushed = true;
           if (dist > 1e-5) {
             const push = minDist - dist;
             x += (distX / dist) * push;

@@ -12,6 +12,8 @@ import { chosenRoom, knownOf, pointInPolygon, roomNames, roomsOf } from '../geom
 import { defaultFactor, fmt, fmtArea, fmtDims, parseLength } from '../utils/units.js';
 import { $, field, h, loadImage, readFile, select, toast, unitSwitch } from './dom.js';
 import { thumb } from './thumbs.js';
+import { doorProduct } from './doors.js';
+import { family, isPlain, setWidth, usualWidth, WIDTHS } from '../geometry/doors.js';
 import { initBuilder, photoButton, takePhotos } from './builder.js';
 import { sampleProductPhoto } from '../utils/dimensionParser.js';
 import { resizeImageToDataUrl } from '../cv/photoAnalyzer.js';
@@ -226,17 +228,21 @@ export function initInspector(store, app) {
   }
 
   function door(d) {
+    const std = WIDTHS.find((w) => Math.abs(w - d.width) < 0.006);
     return [head(h('h2', {}, 'Door'), back()),
-      section('Size', field('Type', select({ single: 'Single hinged', double: 'Double hinged', closet: 'Sliding closet', french: 'Glass door', patio: 'Sliding glass door', garage: 'Garage door', passage: 'Open doorway', open: 'No wall at all' }, d.style || 'single', (v) => {
+      !isPlain(d.style) && !['patio', 'garage'].includes(d.style) && doorProduct(d, store, app, { section, btn, commit }),
+      section('Size', field('Type', select({ single: 'Single hinged', double: 'Double hinged', closet: 'Sliding closet', bifold: 'Folding closet', barn: 'Barn door', french: 'Glass door', patio: 'Sliding glass door', garage: 'Garage door', passage: 'Open doorway', open: 'No wall at all' }, d.style || 'single', (v) => {
         store.pushHistory();
         const was = d.style;
         d.style = v;
-        if (v === 'open') { const w = store.state.walls.find((q) => q.id === d.wallId); Object.assign(d, { t: 0.5, width: store.getWallLength(w), height: w.height }); } else if (was === 'open') Object.assign(d, { width: v === 'passage' ? Math.min(2.4, d.width - 0.2) : 0.92, height: 2.05 });
+        if (d.design && family(v) !== family(d.design.style)) d.design = null;
+        if (v === 'open') { const w = store.state.walls.find((q) => q.id === d.wallId); Object.assign(d, { t: 0.5, width: store.getWallLength(w), height: w.height }); } else if (was === 'open') Object.assign(d, { width: v === 'passage' ? Math.min(2.4, d.width - 0.2) : usualWidth(v), height: 2.05 });
         if (v === 'patio' && d.width < 1.4) d.width = 1.8;
         if (v === 'garage' && d.width < 2) d.width = 2.44;
-        if (v === 'double' && d.width < 1.2) d.width = 1.6; else if (v === 'closet' && d.width < 1.1) d.width = 1.5; else if ((v === 'single' || v === 'french') && d.width > 1.25) d.width = 0.92;
+        if (['double', 'closet'].includes(v) ? d.width < 1.2 : ['single', 'french', 'barn'].includes(v) && (d.width > 1.25 || d.width < 0.755)) setWidth(store.state, d, usualWidth(v));
         commit();
-      })), d.style !== 'open' && h('div', { class: 'duo' }, length('Width', () => d.width, (v) => { d.width = v; }, 0.5, 2.8), length('Height', () => d.height, (v) => { d.height = v; }, 1.7, 3))),
+      })), ['single', 'french', 'barn'].includes(d.style || 'single') && field('Standard width', select({ ...(std ? {} : { '': 'Other' }), ...Object.fromEntries(WIDTHS.map((w) => [w, `${Math.round(w / 0.0254)} in, ${Math.round(w * 100)} cm`])) }, std || '', (v) => { if (!v) return; store.pushHistory(); if (setWidth(store.state, d, Number(v))) d.sized = true; else toast('This wall has no room for that width.'); commit(); })),
+      d.style !== 'open' && h('div', { class: 'duo' }, length('Width', () => d.width, (v) => { d.width = v; d.sized = true; }, 0.5, 2.8), length('Height', () => d.height, (v) => { d.height = v; }, 1.7, 3))),
       app.leadsOut(d.id) && section('Outside this door', h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: Boolean(d.balcony), onchange: (e) => { store.pushHistory(); d.balcony = e.target.checked ? { width: Math.max(2.4, d.width + 0.6), depth: 1.4 } : null; commit(); } }), app.leadsOut(d.id) === 'above' ? 'Balcony' : 'Terrace or landing'),
         d.balcony && h('div', { class: 'duo' }, length('Width', () => d.balcony.width, (v) => { d.balcony = { ...d.balcony, width: v }; }, 1, 10), length('Depth', () => d.balcony.depth, (v) => { d.balcony = { ...d.balcony, depth: v }; }, 0.8, 5)),
         d.balcony && (() => {
@@ -249,7 +255,7 @@ export function initInspector(store, app) {
             h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: b.covered ?? store.state.settings.kind === 'apartment', onchange: (e) => put({ covered: e.target.checked }) }), 'Covered from above')];
         })(),
         app.leadsOut(d.id) === 'garden' && store.state.settings.raise > 0.1 && field('Steps', select({ auto: 'Where they fit', front: 'Straight out', left: 'To the left', right: 'To the right' }, d.steps || 'auto', (v) => { store.pushHistory(); d.steps = v === 'auto' ? null : v; commit(); }))),
-      section(null, actions(app.canSwing(d.id) && btn(app.isDoorOpen(d.id) ? 'Close door' : 'Open door', (e) => { e.currentTarget.textContent = app.swingDoor(d.id) ? 'Close door' : 'Open door'; }), !['closet', 'passage', 'patio', 'garage', 'open'].includes(d.style) && btn('Flip swing', () => { store.pushHistory(); d.swingDir = -(d.swingDir || 1); commit(); }), !['closet', 'passage', 'patio', 'garage', 'open'].includes(d.style) && btn('Flip hinge', () => { store.pushHistory(); d.hingeSide = d.hingeSide === 'end' ? 'start' : 'end'; commit(); }), btn('Remove', () => app.remove(), 'danger')))];
+      section(null, actions(app.canSwing(d.id) && btn(app.isDoorOpen(d.id) ? 'Close door' : 'Open door', (e) => { e.currentTarget.textContent = app.swingDoor(d.id) ? 'Close door' : 'Open door'; }), !['closet', 'passage', 'patio', 'garage', 'open'].includes(d.style) && btn(d.style === 'barn' ? 'Other side of the wall' : 'Flip swing', () => { store.pushHistory(); d.swingDir = -(d.swingDir || 1); commit(); }), !['closet', 'passage', 'patio', 'garage', 'open'].includes(d.style) && btn(d.style === 'barn' ? 'Slide the other way' : 'Flip hinge', () => { store.pushHistory(); d.hingeSide = d.hingeSide === 'end' ? 'start' : 'end'; commit(); }), btn('Remove', () => app.remove(), 'danger')))];
   }
 
   function win(w) {

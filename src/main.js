@@ -17,6 +17,9 @@ import { degrees, initTurnHandle, turnControls } from './ui/rotate.js';
 import { initSheet } from './ui/sheet.js';
 import { initDragIn } from './ui/dragIn.js';
 import { initCustom } from './ui/custom.js';
+import { initDoors, ownDoors } from './ui/doors.js';
+import { family, hangDoor } from './geometry/doors.js';
+import { wayOut } from './geometry/outer.js';
 import { WHY, initHouse } from './ui/house.js';
 import { matchRoom } from './ui/matchRooms.js';
 import { cornerOf, photoButton, takePhotos } from './ui/builder.js';
@@ -185,6 +188,37 @@ const app = {
   canSwing: (id) => state.mode === '3d' && viewer.canSwing(id),
   isDoorOpen: (id) => viewer.isDoorOpen(id),
   swingDoor: (id) => viewer.swingDoor(id),
+  chooseDoor: (d) => doors.open(d, Boolean(d && wayOut(d, state.walls, roomsOf(state)))),
+  /** Hangs a real door in the opening that is selected, else in the next one picked or made. */
+  useDoor(design) {
+    const d = state.selected?.type === 'door' && state.doors.find((q) => q.id === state.selected.id);
+    if (!d) {
+      store.nextDoor = { design, at: Date.now() };
+      if (view() === 'walk') setView('room');
+      if (isNarrow()) openPanel(null);
+      toast(state.mode === '2d' ? `Tap the door to change, or use the Door tool on a wall, for ${design.name}.` : `Now tap the door that becomes ${design.name}.`, 5000);
+      return;
+    }
+    store.pushHistory();
+    hangDoor(state, d, design);
+    store.emit('geometry');
+    toast(`${design.name} is in place.`);
+  },
+  /** The same door in every opening it suits, on every storey, outer doors left as they are. */
+  useDoorEverywhere(d) {
+    store.pushHistory();
+    let n = 0;
+    for (const l of store.floors()) {
+      const rooms = detectRooms(l.walls);
+      for (const o of l.doors) {
+        if (o === d || family(o.style) !== family(d.style) || o.design?.id === d.design.id || wayOut(o, l.walls, rooms)) continue;
+        hangDoor(l, o, d.design);
+        n++;
+      }
+    }
+    store.emit('geometry');
+    return n;
+  },
   myHouses: () => houses.open(),
   countRooms: (l) => detectRooms(l.walls).length,
   /** A small picture of the view, for the list of saved houses. */
@@ -418,8 +452,13 @@ const draggable = initDragIn({
   },
 });
 
-const library = initLibrary(store, { add, draggable, openCustom: (q) => { custom.open(q); } });
-const custom = initCustom(store, { add });
+const library = initLibrary(store, { add, draggable, openCustom: (q) => { custom.open(q); }, addDoor: () => custom.open('', true), useDoor: (d) => app.useDoor(d) });
+const custom = initCustom(store, { add, keepDoor: ({ photo, ...design }) => {
+  state.settings.ownDoors = [{ ...design, photo }, ...ownDoors(state).filter((q) => q.id !== design.id)].slice(0, 40);
+  store.emit('settings');
+  library.render();
+}, useDoor: (d) => app.useDoor(d) });
+const doors = initDoors(store, { useDoor: (d) => app.useDoor(d), addOwn: () => custom.open('', true) });
 const inspector = initInspector(store, app);
 const plan = initPlanPanel(store, app);
 const roomPhotos = initRoomPhotos(store, app);
@@ -652,6 +691,7 @@ function refresh(reason) {
 
 let queued = false;
 store.subscribe((_, reason) => {
+  if (reason === 'selection' && state.selected?.type === 'door' && store.nextDoor) { const next = store.takeDoor(); if (next) { app.useDoor(next); setTab('objects'); return; } }
   if (reason === 'selection' && state.selected) setTab(state.selected.type === 'floor' ? 'room' : 'objects');
   if (reason === 'level' && view() === 'walk') { sync(); renderFloors(); return; } // you took the stairs: nothing changed but where you are
   if (reason !== 'move') autosave();

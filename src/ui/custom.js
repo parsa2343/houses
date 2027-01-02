@@ -13,6 +13,8 @@ import { claudeSample } from '../platform.js';
 import { parseDimensionsText } from '../utils/dimensionParser.js';
 import { fmtDims } from '../utils/units.js';
 import { initJobs } from './jobs.js';
+import { cleanDesign } from '../geometry/doors.js';
+import { pictureOfDoor } from './doors.js';
 import { $, h, loadImage, readFile, toast } from './dom.js';
 import { resizeImageToDataUrl } from '../cv/photoAnalyzer.js';
 
@@ -91,17 +93,55 @@ ${GUIDE}
 
 Send the whole corrected model with every part, not only the changes. ${REPLY}`;
 
+const DOOR_GUIDE = `THE FACE
+Everything is a share of ONE leaf, from 0 to 1, measured from the top left corner of the leaf as the picture shows it: x to the right, y DOWN. Leave the frame round the door out.
+panels [[left, top, right, bottom, kind, {"grid":[columns, rows], "arch":0.08}]]
+  kind: shaker (flat, sunk, square edges), raised (moulded edge, raised middle), planks (sunk, upright grooves), glass (clear), frost (frosted or patterned glass), mirror, louver (slats). grid only for glass divided by bars; arch only where the top edge is a curve: its rise as a share of the panel's width. Panels never overlap
+lines [[x0,y0,x1,y1]]   fine grooves in the face: modern horizontal lines, gaps between planks
+boards [[x0,y0,x1,y1,width in cm,thickness in cm]]   boards laid on the face: the Z or K of a barn door, a shelf under a craftsman window
+Measure the panels in the picture: how far each edge lies from the edges of the leaf. Usual stiles are 0.14 to 0.18 wide. A flush door has an empty face.
+style is single (hinged), french (hinged, mostly glass), double (a pair of hinged leaves), closet (two that slide past each other), bifold (folds in the middle) or barn (hangs from a rail). For double, closet and bifold the face describes one of the two leaves.
+width and height are the size of the whole door in cm: for closet, bifold and double the opening it is made for.
+material is painted, gloss, wood or metal. handle is lever, knob, pull (short upright bar), long (tall bar), flush or none; lock is true when there is a deadbolt.`;
+const DOOR_REPLY = `Reply with only this JSON:
+{"study":"two short sentences: how many panels, of what kind, and where","name":"short product name","brand":"maker","shop":"shop of the link","price":"price with currency as listed, or empty","url":"product page, or empty","confidence":"published"|"given"|"estimated","style":"single","width":76,"height":203,"material":"painted","color":"#rrggbb","handle":"lever","handleColor":"#rrggbb","lock":false,"face":{"panels":[],"lines":[],"boards":[]}}`;
+const doorPrompt = ({ text, size, photos, web }) => `You describe a real door for a room planner, so exactly that it is recognised as that product: number, place and kind of its panels, its glass, colour and handle.
+
+THE DOOR
+${text || '(see the attached photo)'}
+${size ? `Size, given by the owner and final: ${cm(size.width)} x ${cm(size.height || size.depth)} cm.` : ''}
+${photos ? 'Photos are attached. Measure the panels in them.' : ''}
+${web ? 'Search the web for the product: its page, sizes, price and a description of its panels.' : 'You cannot browse. Use what you know of this product.'} Never invent a source or a price: leave them empty when you did not see them.
+
+${DOOR_GUIDE}
+
+${DOOR_REPLY}`;
+const doorFix = ({ text, photos, model }) => `You described a real door for a room planner. Compare the drawing made from it with the real door and correct it.
+
+THE DOOR
+${text || '(see the photos)'}
+
+The first ${photos === 1 ? 'image is a photo' : `${photos} images are photos`} of the real door. The last one is the drawing, seen from the front. Ignore the room, the light and the angle. Look at the number, place, size and kind of the panels, then the glass and its bars, grooves and boards, then the colour and the handle.
+
+YOUR DESCRIPTION
+${JSON.stringify(model)}
+
+${DOOR_GUIDE}
+
+Send the whole description again, corrected. ${DOOR_REPLY}`;
+
 const VIEWS = [[0.62, 0.42, 1], [0, 0.12, 1]];
 /** Pictures of a model for Claude to compare, on white: the renderer's background is see-through. */
-const picturesOf = (draft) => Promise.all(VIEWS.map(async (dir) => {
-  const img = await loadImage(renderPiece(draft, { width: 900, height: 700, dir }));
+async function onWhite(url) {
+  const img = await loadImage(url);
   const c = h('canvas', { width: img.width, height: img.height });
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, c.width, c.height);
   ctx.drawImage(img, 0, 0);
-  return toBlob(c.toDataURL('image/jpeg', 0.86));
-}));
+  return c.toDataURL('image/jpeg', 0.86);
+}
+const picturesOf = (draft) => Promise.all(VIEWS.map(async (dir) => toBlob(await onWhite(renderPiece(draft, { width: 900, height: 700, dir })))));
 
 /** The corrected model, with what the first pass found out about the product. */
 function corrected(first, second) {
@@ -111,13 +151,14 @@ function corrected(first, second) {
   return { ...second, materials: second.materials || first.materials, ...Object.fromEntries(keep.map((k) => [k, first[k]])) };
 }
 
-export function initCustom(store, { add }) {
+export function initCustom(store, { add, keepDoor, useDoor }) {
   const dlg = $('custom-dialog');
   let photos = [];
   let draft = null;
   const place = (d) => add({ ...d }, d.category === 'wall' ? 'wall' : 'centre');
-  const jobs = initJobs({ model, place });
+  const jobs = initJobs({ model: (job, signal) => (job.door ? modelDoor(job, signal) : model(job, signal)), place: (d, job) => (job?.door ? useDoor(d) : place(d)) });
   let tab = 'claude';
+  let door = false; // adding a door, not furniture
 
   const text = h('textarea', { rows: 3, id: 'cp-text', placeholder: 'Paste the product link, and the name: Structube Jett coffee table, brown' });
   const dims = h('input', { type: 'text', id: 'cp-dims', placeholder: '211 x 88 x 79 cm' });
@@ -135,12 +176,17 @@ export function initCustom(store, { add }) {
   const preview = h('div', { class: 'preview' });
   const paste = h('textarea', { rows: 6, id: 'cp-json', class: 'mono', placeholder: '{"name": …, "parts": […]}' });
 
-  const sizeRow = () => h('div', { class: 'field' }, h('label', { for: 'cp-dims' }, 'Size, if you know it (width × depth × height)'), dims);
+  const sizeRow = () => h('div', { class: 'field' }, h('label', { for: 'cp-dims' }, door ? 'Size, if you know it (width × height)' : 'Size, if you know it (width × depth × height)'), dims);
   const body = h('div', { class: 'dlg-body' });
   const TABS = { claude: 'Link or photo', file: '3D file', paste: 'Paste model' };
 
   function typedSize() {
     if (!dims.value.trim()) return null;
+    if (door) {
+      const [w, t] = (dims.value.match(/\d+(?:[.,]\d+)?/g) || []).map((v) => Number(v.replace(',', '.')) * (/"|in\b|inch/i.test(dims.value) ? 0.0254 : 0.01));
+      if (!(w > 0.3 && t > 1)) throw new Error('The size could not be read. Write it as width x height, like 76 x 203 cm or 30 x 80 in.');
+      return { width: w, height: t };
+    }
     const d = parseDimensionsText(dims.value);
     if (!d) throw new Error('The size could not be read. Write it as width x depth x height, like 211 x 88 x 79 cm.');
     return d;
@@ -152,12 +198,13 @@ export function initCustom(store, { add }) {
     const nav = h('div', { class: 'seg', role: 'tablist' }, Object.entries(TABS).map(([k, v]) => h('button', { type: 'button', role: 'tab', 'aria-selected': String(k === tab), onclick: () => { tab = k; render(); } }, v)));
     const parts = [];
     if (tab === 'claude') {
-      body.replaceChildren(nav, h('p', { class: 'note' }, 'Getting ready.'));
+      body.replaceChildren(door ? '' : nav, h('p', { class: 'note' }, 'Getting ready.'));
       const sample = await claudeSample();
       if (tab !== 'claude') return;
       parts.push(h('div', { class: 'field' }, h('label', { for: 'cp-text' }, 'Product link or name'), text),
+        door && h('p', { class: 'note' }, 'Many shops keep their pictures from being read by a link alone. Add a photo or a screenshot of the door for the closest match.'),
         h('div', { class: 'actions' }, h('label', { class: 'btn' }, 'Add photos', photoIn), strip), sizeRow());
-      if (sample) parts.push(h('div', { class: 'actions' }, go), status);
+      if (sample || door) parts.push(h('div', { class: 'actions' }, go), status);
       else {
         parts.push(h('p', { class: 'note' }, 'This page has no direct line to Claude. Copy the request, paste it into a Claude chat with your photos, then bring the answer back under Paste model.'),
           h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: copyPrompt }, 'Copy request'), h('a', { class: 'btn', href: 'https://claude.ai/new', target: '_blank', rel: 'noopener noreferrer' }, 'Open Claude')), status);
@@ -170,7 +217,7 @@ export function initCustom(store, { add }) {
         h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', onclick: () => { try { show(parseJson(paste.value)); } catch (e) { status.textContent = e.message; } } }, 'Show it')), status);
     }
     status.textContent = '';
-    body.replaceChildren(nav, ...parts, preview);
+    body.replaceChildren(...(door ? [] : [nav]), ...parts.filter(Boolean), preview);
   }
 
   async function copyPrompt() {
@@ -190,10 +237,10 @@ export function initCustom(store, { add }) {
 
   function generate() {
     const what = text.value.trim();
-    if (!what && !photos.length) { status.textContent = 'Name the piece or add a photo first.'; text.focus(); return; }
+    if (!what && !photos.length) { status.textContent = door ? 'Paste a link, name the door or add a photo first.' : 'Name the piece or add a photo first.'; text.focus(); return; }
     let size;
     try { size = typedSize(); } catch (e) { status.textContent = e.message; return; }
-    jobs.add({ name: titleOf(what), text: what, photos, size });
+    jobs.add({ name: titleOf(what, door), text: what, photos, size, door });
     text.value = dims.value = '';
     photos = [];
     drawStrip();
@@ -240,6 +287,37 @@ export function initCustom(store, { add }) {
     let pic;
     try { pic = renderPiece(made); } catch (e) { throw new Error(`The model could not be drawn: ${e.message}`); }
     return { draft: made, pic, note: `Ready, ${fmtDims([made.width, made.depth, made.height], store.state.settings.units)}${size || first.confidence === 'published' ? '' : ' (estimated)'}` };
+  }
+
+  /** A door: its design, then, with photos, a second look at the drawing beside them. It is kept in the catalogue. */
+  async function modelDoor(job, signal) {
+    const sample = await claudeSample();
+    if (!sample) throw new Error('This page cannot reach Claude right now.');
+    const limits = await sample.limits().catch(() => ({}));
+    const most = limits.images ? limits.images.maxCount || 6 : 0;
+    const images = job.photos.slice(0, most).map(toBlob);
+    if (!job.text && !images.length) throw new Error('Photos cannot be sent to Claude here. Add the door by name or link.');
+    const web = Boolean(limits.webSearch);
+    const compare = images.length > 0 && most > 1;
+    job.step('Studying the door', compare ? 0.6 : 0.97, web ? 60 : 30);
+    const id = genId('door');
+    const finish = (raw) => {
+      const d = cleanDesign({ ...raw, id, kind: raw.material || raw.kind, ...productInfo(raw, job.text), ...(job.size || {}) });
+      return d;
+    };
+    const first = await sample.json(doorPrompt({ text: job.text, size: job.size, photos: images.length, web }), { ...(images.length ? { images } : {}), ...(web ? { webSearch: true } : {}), modelTier: 'complex', signal });
+    let made = finish(first);
+    if (compare && !signal.aborted) {
+      job.step('Comparing with the photo', 0.97, 40);
+      try {
+        const own = images.slice(0, most - 1);
+        const second = await sample.json(doorFix({ text: job.text, photos: own.length, model: first }), { images: [...own, toBlob(await onWhite(pictureOfDoor(made, { width: 700, height: 900, dir: [0, 0, 1] })))], modelTier: 'complex', signal });
+        if (second?.face) made = finish({ ...second, ...Object.fromEntries(['name', 'brand', 'shop', 'price', 'url', 'width', 'height'].map((k) => [k, first[k]])) });
+      } catch (e) { if (!signal.aborted) console.warn('Kept the first door:', e?.code || e?.message); }
+    }
+    const pic = job.photos[0] ? resizeImageToDataUrl(await loadImage(job.photos[0]), 260, 0.8) : pictureOfDoor(made);
+    if (!signal.aborted) keepDoor({ ...made, photo: pic });
+    return { draft: made, pic, note: `Ready, ${fmtDims([made.width, made.height], store.state.settings.units)}${job.size || first.confidence === 'published' ? '' : ' (estimated)'}` };
   }
 
   function makeDraft(raw, { size, typed, photo }) {
@@ -292,14 +370,25 @@ export function initCustom(store, { add }) {
   $('custom-close').addEventListener('click', () => dlg.close());
   body.addEventListener('change', (e) => { if (e.target.type === 'file') e.target.value = ''; });
   $('custom-body').append(body);
-  return { open(q = '') { if (q) text.value = q; tab = 'claude'; render(); dlg.showModal(); } };
+  return { open(q = '', forDoor = false) {
+    if (door !== forDoor) { text.value = dims.value = ''; photos = []; drawStrip(); }
+    door = forDoor;
+    $('custom-title').textContent = door ? 'Add a door' : 'Add from any shop';
+    text.placeholder = door ? 'Paste the product link, and the name: Masonite Logan 2-panel interior door' : 'Paste the product link, and the name: Structube Jett coffee table, brown';
+    dims.placeholder = door ? '76 x 203 cm or 30 x 80 in' : '211 x 88 x 79 cm';
+    go.textContent = door ? 'Add it' : 'Model it';
+    if (q) text.value = q;
+    tab = 'claude';
+    render();
+    dlg.showModal();
+  } };
 }
 
 /** What to call a piece until its model is ready: the words typed, else the end of the link. */
-function titleOf(typed) {
+function titleOf(typed, door = false) {
   const words = typed.replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
   if (words) return words.slice(0, 60);
-  if (!typed) return 'Piece from your photo';
+  if (!typed) return door ? 'Door from your photo' : 'Piece from your photo';
   try {
     const u = new URL(typed.match(/https?:\/\/\S+/)[0]);
     const slug = decodeURIComponent(u.pathname).split('/').filter((s) => /[a-z]{3}/i.test(s)).pop();

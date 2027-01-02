@@ -25,13 +25,13 @@ function setup() {
 }
 
 /** A picture of one piece; `dir` is where the camera looks from (+x right, +y up, +z front). */
-export function renderPiece(item, { width = W, height = H, dir: from = null, type = 'image/webp' } = {}) {
+export function renderPiece(item, { width = W, height = H, dir: from = null, type = 'image/webp', obj: given = null } = {}) {
   kit ??= setup();
   const { renderer, scene, camera } = kit;
   renderer.setSize(width, height, false);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
-  const obj = buildFurniture(item);
+  const obj = given || buildFurniture(item);
   scene.add(obj);
   const flat = item.height < 0.05 && item.depth > 0.3;
   const dir = new THREE.Vector3(...(from || [0.62, flat ? 1.6 : 0.5, 1])).normalize();

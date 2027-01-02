@@ -5,6 +5,7 @@ import { pictureOf } from '../furniture/pictures.js';
 import { fmtDims } from '../utils/units.js';
 import { $, h } from './dom.js';
 import { thumb } from './thumbs.js';
+import { doorCards, findDoors } from './doors.js';
 
 const ALIASES = {
   sofa: 'couch settee', sectional: 'couch corner chaise', loveseat: 'couch two seater', 'tv-stand': 'tv unit console', wardrobe: 'closet armoire', dresser: 'chest of drawers',
@@ -12,12 +13,12 @@ const ALIASES = {
   ottoman: 'footstool', 'office-chair': 'desk chair', vanity: 'sink basin', 'cube-shelf': 'kallax shelves', picture: 'poster frame painting', rug: 'carpet', stool: 'bar stool',
 };
 const WORDS = { Sofas: 'sofa couch', Chairs: 'chair seat', Tables: 'table', Storage: 'storage cabinet', Beds: 'bed', 'Lights and screens': 'lamp light', Rugs: 'rug carpet', Decor: 'decor' };
-const ORDER = ['Sofas', 'Chairs', 'Tables', 'Storage', 'Beds', 'Rugs', 'Lights and screens', 'Decor', 'Kitchen', 'Bath', 'Stairs'];
+const ORDER = ['Sofas', 'Chairs', 'Tables', 'Storage', 'Beds', 'Rugs', 'Lights and screens', 'Doors', 'Decor', 'Kitchen', 'Bath', 'Stairs'];
 const label = (g) => (g === 'Lights and screens' && from === 'shops' ? 'Lamps' : g);
 const has = (text, q) => q.split(/\s+/).every((w) => text.toLowerCase().includes(w));
 let from = PRODUCTS.length ? 'shops' : 'basic';
 
-export function initLibrary(store, { add, openCustom, draggable = (el) => el }) {
+export function initLibrary(store, { add, openCustom, addDoor, useDoor, draggable = (el) => el }) {
   let group = 'All';
   let shop = '';
   let style = '';
@@ -35,7 +36,7 @@ export function initLibrary(store, { add, openCustom, draggable = (el) => el }) 
 
   function renderChips() {
     const list = from === 'shops' ? PRODUCTS : CATALOG;
-    const groups = ['All', ...[...new Set(list.map((m) => m.group))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))];
+    const groups = ['All', ...[...new Set([...list.map((m) => m.group), ...(from === 'shops' ? ['Doors'] : [])])].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b))];
     for (const b of source.children) b.setAttribute('aria-pressed', String(b.dataset.from === from));
     pick.hidden = look.hidden = from !== 'shops';
     chips.replaceChildren(...groups.map((g) => h('button', { type: 'button', class: 'chip', 'aria-pressed': String(g === group), onclick: () => { group = g; renderChips(); render(); } }, label(g))));
@@ -63,12 +64,14 @@ export function initLibrary(store, { add, openCustom, draggable = (el) => el }) 
     const real = PRODUCTS.filter((p) => (!shop || p.brand === shop) && (!style || p.style === style) && (q ? has(`${p.name} ${p.brand} ${p.group} ${WORDS[p.group] || ''} ${p.style || ''} ${p.description || ''}`, q) : group === 'All' || p.group === group))
       .sort((a, b) => ORDER.indexOf(a.group) - ORDER.indexOf(b.group));
     const basic = CATALOG.filter((m) => (q ? has(`${m.name} ${m.group} ${m.id} ${ALIASES[m.id] || ''}`, q) : group === 'All' || m.group === group));
-    const cards = from === 'shops' ? real.map((p) => productCard(p, u)) : basic.map((m) => basicCard(m, u));
+    const doors = from === 'shops' && !style && (q || group === 'Doors') ? doorCards(findDoors(store.state, q).filter((d) => !shop || d.shop === shop), store, useDoor) : [];
+    const cards = from === 'shops' ? [...real.map((p) => productCard(p, u)), ...doors] : basic.map((m) => basicCard(m, u));
     const on = (from !== 'shops') + Boolean(shop) + Boolean(style);
     toggle.textContent = on ? `Filters (${on})` : 'Filters';
     // On a phone the offer sits among the cards, so the controls stay short
     const offer = h('button', { type: 'button', class: 'card offer-card only-narrow', onclick: () => openCustom(search.value.trim()) }, h('b', {}, 'Add from any shop'), h('span', {}, "Paste a link, a photo or the maker's 3D file"));
-    grid.replaceChildren(offer, ...cards);
+    const door = group === 'Doors' && !q && from === 'shops' && h('button', { type: 'button', class: 'card offer-card', onclick: addDoor }, h('b', {}, 'Add a door from a link'), h('span', {}, 'Any shop, or your own photos'));
+    grid.replaceChildren(door || offer, ...cards);
     if (!cards.length) {
       const other = from === 'shops' ? basic.length : real.length;
       grid.append(h('div', { class: 'empty' }, h('p', {}, q ? `No "${search.value.trim()}" here.` : 'Nothing matches these filters.'),

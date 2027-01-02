@@ -287,6 +287,7 @@ export function slotMaterial(slot) {
     case 'stone': m = std(surface(kind, { roughness: 0.6 })); break;
     case 'ceramic': m = phys({ ...surface('fine', { roughness: 0.14 }), clearcoat: 0.6, clearcoatRoughness: 0.06 }); break;
     case 'glass': m = std({ roughness: 0.03, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide }); break;
+    case 'frost': m = std({ roughness: 0.55, transparent: true, opacity: 0.82, depthWrite: false, side: THREE.DoubleSide }); break;
     case 'mirror': m = std({ roughness: 0.02, metalness: 1 }); break;
     case 'rattan': m = std(surface(kind, { roughness: 0.75 })); break;
     case 'foliage': m = std(surface(kind, { roughness: 0.6, side: THREE.DoubleSide })); break;

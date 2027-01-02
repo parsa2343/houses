@@ -27,13 +27,14 @@
         <button type="button" class="tool" id="btn-undo" title="Undo (Ctrl+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h10a5 5 0 0 1 0 10H8M4 8l4-4M4 8l4 4"/></svg><span class="sr">Undo</span></button>
         <button type="button" class="tool" id="btn-redo" title="Redo (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8H10a5 5 0 0 0 0 10h6M20 8l-4-4M20 8l-4 4"/></svg><span class="sr">Redo</span></button>
         <button id="btn-install" class="btn" type="button" hidden>Install</button>
+        <button id="btn-save" class="btn primary" type="button">Save</button>
         <div class="menu">
-          <button id="btn-menu" class="btn primary" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="menu-list">Save</button>
+          <button id="btn-menu" class="tool" type="button" title="Menu" aria-haspopup="true" aria-expanded="false" aria-controls="menu-list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span class="sr">Menu</span></button>
           <div id="menu-list" class="menu-list" hidden>
             <button type="button" data-act="new"><b>New project</b><span>From a link, floor plans and photos, or from nothing</span></button>
-            <button type="button" data-act="houses"><b>My houses</b><span>Save this one under a name, open others</span></button>
-            <button type="button" data-act="save"><b>Project file</b><span>A file you can reopen on any device</span></button>
-            <button type="button" data-act="open"><b>Open project</b><span>Load a saved project file</span></button>
+            <button type="button" data-act="houses"><b>My houses</b><span>Open, rename, copy or share your homes</span></button>
+            <button type="button" data-act="save"><b>Download as a file</b><span>A file you can reopen on any device</span></button>
+            <button type="button" data-act="open"><b>Open a file</b><span>A project file you downloaded</span></button>
             <hr />
             <button type="button" data-act="png"><b>Picture of this view</b><span>PNG image</span></button>
             <button type="button" data-act="glb"><b>3D model for Blender</b><span>GLB with furniture and materials</span></button>

@@ -94,7 +94,7 @@ export function initPlanPanel(store, app) {
       return Array.from({ length: n }, (_, i) => { const p = [a0 + ((a1 - a0) * (i + 0.5)) / n, i % 2 ? b1 - 1.1 : b0 + 1.1]; return ridge === 'y' ? { x: p[1], y: p[0] } : { x: p[0], y: p[1] }; });
     };
     root.replaceChildren(...[
-      h('section', { class: 'sec' }, h('h3', {}, 'My houses'), h('p', { class: 'note' }, 'Save this home under a name, and open the ones you saved.'), h('div', { class: 'actions' }, btn('New project', () => app.newProject(), 'primary'), btn('Save or open a house', () => app.myHouses()))),
+      h('section', { class: 'sec' }, h('h3', {}, 'My houses'), h('p', { class: 'note' }, 'Open, rename, copy or share the homes you saved.'), h('div', { class: 'actions' }, btn('New project', () => app.newProject(), 'primary'), btn('My houses', () => app.myHouses()))),
       h('section', { class: 'sec' }, h('h3', {}, 'Start a new home from'),
         h('div', { class: 'actions' }, btn('A link, floor plans and photos', () => app.house()), btn('Build room by room', () => app.buildUp()), btn('Use room photos', () => app.roomPhotos()), btn('Empty room', () => app.newRoom())),
         field('Sample homes', h('select', { onchange: async (e) => { const p = SAMPLE_PLANS[e.target.value]; e.target.value = ''; if (p && await app.leave()) { app.loadPlan(p); app.settled(); } } }, h('option', { value: '' }, 'Choose…'), Object.entries(SAMPLE_PLANS).map(([k, p]) => h('option', { value: k }, p.label))))),

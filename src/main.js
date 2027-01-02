@@ -740,6 +740,7 @@ window.addEventListener('keydown', (e) => {
 
 const menu = $('menu-list');
 const toggleMenu = (on) => { menu.hidden = !on; $('btn-menu').setAttribute('aria-expanded', String(on)); };
+$('btn-save').addEventListener('click', () => houses.saveNow());
 $('btn-menu').addEventListener('click', (e) => { e.stopPropagation(); toggleMenu(menu.hidden); });
 window.addEventListener('click', () => toggleMenu(false));
 window.addEventListener('keydown', (e) => { if (e.key === 'Escape') toggleMenu(false); });

@@ -146,9 +146,24 @@ export function initHouses(store, app) {
       dlg.close();
       app.openRooms({ ...data, settings: { ...data.settings, saved: null, from: null } }, name);
       changed = true;
-      toast(`${name} is open. Save it here to keep it.`, 5000);
+      toast(`${name} is open. Press Save to keep it.`, 5000);
     } catch (e) { console.warn('Open a file:', e.message); toast('That file is not a house saved from this app.', 5000); }
   }
+
+  /** Asks for the name of a home; empty when given up. */
+  const named = async (title, name) => String((await app.ask(title, [['Name', name]], 'Save', ''))?.[0] || '').trim();
+  /** The Save button: into the home it is, or under a name the first time. */
+  const saveNow = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const on = now();
+      const name = on?.name || await named('Save this home', wish);
+      if (name) { await refresh(); await save(name, on?.id); }
+    } catch (e) { console.warn('Saving:', e?.code || e?.message); toast('The house could not be saved. Try again in a moment.', 5000); }
+    busy = false;
+    if (dlg.open) render();
+  };
 
   /** Before another home opens: save this one, let it go, or stay. Resolves to false to stay. */
   async function leave() {
@@ -204,7 +219,7 @@ export function initHouses(store, app) {
               if (!(await leave())) return;
               if (!mine) {
                 await during(`Opening ${q.name}`, (t) => { t.step(`Opening ${q.name}`, 0.95, 4); return copy(q, (d) => { dlg.close(); app.openRooms(d, q.name); }); });
-                toast(`Your own copy of ${q.name} is open. Save it to keep your changes.`, 5000);
+                toast(`Your own copy of ${q.name} is open. Press Save to keep your changes.`, 5000);
                 return;
               }
               const data = JSON.parse(await during(`Opening ${q.name}`, (t) => { t.step(`Opening ${q.name}`, 0.95, 4); return openHouse(q); }));
@@ -220,19 +235,17 @@ export function initHouses(store, app) {
   }
   function render() {
     const current = now();
-    const name = h('input', { type: 'text', maxlength: 60, value: current?.name || wish, placeholder: 'For example: Our house', oninput: (e) => { wish = e.target.value; }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); (current ? over : fresh)(); } } });
-    const fresh = guard(() => save(name.value), 'The house could not be saved.');
-    const over = guard(() => save(name.value, current.id), 'The house could not be saved.');
-    body.replaceChildren(
-      h('div', { class: 'actions' }, btn('New project', () => { dlg.close(); app.newProject(); })),
-      h('section', { class: 'photo-room' }, h('label', { class: 'field' }, h('span', {}, 'Name of the house in view'), name),
-        h('div', { class: 'actions' }, current ? btn(`Save changes to ${current.name}`, over, 'primary') : btn('Save this house', fresh, 'primary'), current && btn('Save as a new one', fresh),
-          h('label', { class: 'btn' }, 'Open a file', h('input', { type: 'file', accept: '.json,application/json', class: 'sr', onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; openFile(f); } })))),
-      holder);
+    body.replaceChildren(...[
+      current && h('p', { class: 'note' }, `Open now: ${current.name}`),
+      h('div', { class: 'actions' }, btn('New project', () => { dlg.close(); app.newProject(); }),
+        current && btn('Make a copy', guard(async () => { const name = await named('Make a copy', `${current.name}, copy`); if (name) await save(name); }, 'The copy could not be made.')),
+        h('label', { class: 'btn' }, 'Open a file', h('input', { type: 'file', accept: '.json,application/json', class: 'sr', onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; openFile(f); } }))),
+      holder].filter(Boolean));
     paintList();
   }
   return {
     leave,
+    saveNow,
     changed: () => changed,
     settle(v) { changed = v; settled = true; follow(); },
     /** The home that comes with the app, for a first visit. */

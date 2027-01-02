@@ -19,7 +19,7 @@ function glow(kelvin) {
 export const warmthOf = (item) => Math.max(WARMTH.min, Math.min(WARMTH.max, Number(item?.options?.warmth) || WARMTH.usual));
 
 /** A lamp follows the time of day until someone switches it. */
-export const isLit = (item, evening) => item?.options?.on ?? Boolean(evening);
+export const isLit = (item, evening) => item?.options?.on ?? (isFire(item) || Boolean(evening)); // a fire burns until it is put out
 
 /** Seen by an eye that has settled at 3050 K, as it does among lamps, so white walls look white; similar brightness at any warmth. */
 export function lampColor(kelvin) {

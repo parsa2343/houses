@@ -4,7 +4,7 @@
  */
 
 import * as fx from './fixtures.js';
-import { PLANTS, plant } from './plants.js';
+import { PLANTS, POTS, plant } from './plants.js';
 import { box, cyl, tube } from './parts.js';
 import { stairs } from './stairs.js';
 
@@ -92,6 +92,27 @@ function sofa(w, d, h, o) {
   const in0 = -w / 2 + aw;
   const inW = w - aw * 2;
   const P = [];
+  if (o.arms === 'wood') {
+    // A show-wood frame: slim posts, a flat rest over them, rails under loose cushions that lean back
+    const iw = w - 0.11;
+    const sh = Math.min(seat, 0.42);
+    const ay = Math.min(h * 0.73, sh + 0.19);
+    for (const s of [-1, 1]) {
+      const x = s * (w / 2 - 0.032);
+      P.push(tube('legs', [[x, 0.012, d / 2 - 0.05], [x, sh * 0.6, d / 2 - 0.075], [x, ay - 0.014, d / 2 - 0.1]], 0.0165), tube('legs', [[x, 0.012, -d / 2 + 0.03], [x, sh * 0.7, -d / 2 + 0.14], [x, ay - 0.014, -d / 2 + 0.16]], 0.0165));
+      P.push(box('legs', s * (w / 2 - 0.064), s * (w / 2), ay - 0.024, ay, -d / 2 + 0.1, d / 2 - 0.01, { r: 0.011 }), box('legs', x - 0.011, x + 0.011, sh - 0.19, sh - 0.135, -d / 2 + 0.12, d / 2 - 0.08, { r: 0.005 }));
+    }
+    P.push(box('legs', -iw / 2, iw / 2, sh - 0.185, sh - 0.14, d / 2 - 0.1, d / 2 - 0.078, { r: 0.005 }), box('legs', -iw / 2, iw / 2, sh - 0.2, sh - 0.155, -d / 2 + 0.13, -d / 2 + 0.152, { r: 0.005 }));
+    const H = h - sh + 0.09;
+    const back = (z, t) => ({ p: [0, sh - 0.07 + H / 2, z], d: [iw - 0.01, H, t], rot: [-13, 0, 0] });
+    for (const i of range(n)) {
+      const cx = -iw / 2 + (iw / n) * (i + 0.5);
+      P.push(box('main', cx - iw / n / 2 + 0.004, cx + iw / n / 2 - 0.004, sh - 0.14, sh, -d / 2 + 0.2, d / 2 - 0.02, { r: 0.04, puff: 0.16 }));
+      const b = back(-d / 2 + 0.165, 0.125);
+      P.push({ s: 'box', m: 'main', ...b, p: [cx, b.p[1], b.p[2]], d: [iw / n - 0.01, H, 0.125], r: 0.045, puff: 0.14 });
+    }
+    return P;
+  }
   P.push(box('main', in0 - 0.01, -in0 + 0.01, lh, base, -d / 2 + 0.03, d / 2 - 0.02, { r: 0.012 }));
   const backTop = o.back === 'cushion' ? h - 0.09 : h;
   P.push(box('main', in0 - (o.arms === 'none' ? 0 : 0.01), -in0 + (o.arms === 'none' ? 0 : 0.01), lh, backTop, -d / 2, -d / 2 + bd, { r: 0.045 }));
@@ -141,7 +162,7 @@ function sofa(w, d, h, o) {
   }
   if (o.pillows === 'yes') {
     const e = Math.min(0.44, h - seat + 0.06);
-    for (const s of [-1, 1]) P.push({ s: 'box', m: 'accent', p: [s * (inW / 2 - e / 2 - 0.02), seat + e / 2 - 0.02, zb + backT + 0.12], d: [e, e, 0.13], r: 0.06, puff: 0.2, rot: [-18, -s * 14, 0] });
+    for (const s of [-1, 1]) P.push({ s: 'box', m: s < 0 ? 'accent' : 'accent2', p: [s * (inW / 2 - e / 2 - 0.02), seat + e / 2 - 0.02, zb + backT + 0.12], d: [e, e, 0.13], r: 0.06, puff: 0.2, rot: [-18, -s * 14, 0] });
   }
   P.push(...legs(o.legs, w, d, lh));
   return P;
@@ -336,11 +357,9 @@ function bench(w, d, h, o) {
 function tableTop(shape, w, d, y0, y1) {
   if (shape === 'round') return { s: 'cyl', m: 'top', p: [0, (y0 + y1) / 2, 0], d: [w, y1 - y0, d], r: 0.006 };
   if (shape === 'pill') {
-    const r = Math.min(w, d) / 2;
-    const pts = [];
-    for (const i of range(17)) { const a = -Math.PI / 2 + (i / 16) * Math.PI; pts.push([w / 2 - r + Math.cos(a) * r, Math.sin(a) * r]); }
-    for (const i of range(17)) { const a = Math.PI / 2 + (i / 16) * Math.PI; pts.push([-w / 2 + r + Math.cos(a) * r, Math.sin(a) * r]); }
-    return { s: 'ext', m: 'top', plane: 'xz', p: [0, (y0 + y1) / 2, 0], t: y1 - y0, r: 0.004, pts };
+    // A full oval, a little squarer than an ellipse
+    const pts = range(56).map((i) => { const a = (i / 56) * Math.PI * 2; const [c, s] = [Math.cos(a), Math.sin(a)]; return [(w / 2) * Math.sign(c) * Math.abs(c) ** 0.84, (d / 2) * Math.sign(s) * Math.abs(s) ** 0.84]; });
+    return { s: 'ext', m: 'top', plane: 'xz', p: [0, (y0 + y1) / 2, 0], t: y1 - y0, r: 0.007, smooth: true, pts };
   }
   return box('top', -w / 2, w / 2, y0, y1, -d / 2, d / 2, { r: 0.004 });
 }
@@ -349,9 +368,10 @@ function table(w, d, h, o) {
   const t = o.top === 'thick' ? 0.05 : 0.028;
   const P = [tableTop(o.shape || 'rect', w, d, h - t, h)];
   const y = h - t;
-  const round = o.shape === 'round';
-  const iw = round ? w * 0.72 : w;
-  const id = round ? d * 0.72 : d;
+  const round = o.shape === 'round' || o.shape === 'pill';
+  // Under a round or oval top the legs stand in from the corners, so that it covers them
+  const iw = round ? w * (o.shape === 'pill' ? 0.8 : 0.78) : w;
+  const id = round ? d * (o.shape === 'pill' ? 0.8 : 0.78) : d;
   if (o.base === 'pedestal') {
     P.push({ s: 'lathe', m: 'legs', p: [0, 0, 0], pts: [[0, 0], [Math.min(w, d) * 0.31, 0], [Math.min(w, d) * 0.3, 0.012], [Math.min(w, d) * 0.16, 0.035], [0.05, 0.12], [0.035, y * 0.5], [0.05, y * 0.86], [0.13, y], [0, y]] });
   } else if (o.base === 'trestle') {
@@ -373,7 +393,7 @@ function table(w, d, h, o) {
       }
     }
   }
-  if (o.shelf === 'yes') P.push(box('top', -w / 2 + 0.05, w / 2 - 0.05, h * 0.28, h * 0.28 + 0.018, -d / 2 + 0.05, d / 2 - 0.05));
+  if (o.shelf === 'yes') P.push(box('top', -iw / 2 + 0.05, iw / 2 - 0.05, h * 0.28, h * 0.28 + 0.018, -id / 2 + 0.05, id / 2 - 0.05));
   return P;
 }
 
@@ -625,7 +645,7 @@ function island(w, d, h, o) {
     const c = -bw / 2 + ((i + 0.5) * bw) / n;
     const s = Math.min(0.5, bw / n - 0.08) / 2;
     const [z0, z1] = [dz - bd / 2 + 0.13, dz + bd / 2 - 0.1];
-    const top = (a, b, e, f) => box('top', a, b, h - 0.04, h, e, f);
+    const top = (a, b, e, f) => box('top', a, b, h - 0.04, h, e, f, { r: 0 }); // pieces round the sink, without a line between them
     return [...P, ...baseCabinets(bw, bd, h - 0.01, { ...o, sink: 'yes' }).filter((p) => p.m !== 'top').map((p) => shift(p, 0, 0, dz)),
       box('main', -w / 2 + 0.03, w / 2 - 0.03, 0.02, h - 0.04, -d / 2 + over - 0.02, -d / 2 + over), top(-w / 2, c - s, -d / 2, d / 2), top(c + s, w / 2, -d / 2, d / 2), top(c - s, c + s, -d / 2, z0), top(c - s, c + s, z1, d / 2)];
   }
@@ -790,10 +810,14 @@ const sconce = (w, d, h) => [
   box('metal', -w * 0.3, w * 0.3, h * 0.2, h * 0.8, -d / 2, -d / 2 + 0.015, { r: 0.003 }), box('metal', -w / 2, w / 2, 0.004, h - 0.004, -d / 2 + 0.015, d / 2, { r: 0.004 }),
   box('bulb', -w / 2 + 0.012, w / 2 - 0.012, h - 0.004, h, -d / 2 + 0.025, d / 2 - 0.012), box('bulb', -w / 2 + 0.012, w / 2 - 0.012, 0, 0.004, -d / 2 + 0.025, d / 2 - 0.012),
 ];
-const tableLamp = (w, d, h) => [
+const tableLamp = (w, d, h, o) => (o?.style === 'dome' ? [
+  // A mushroom: a glowing half round on a thick stem
+  { s: 'lathe', m: 'base', p: [0, 0, 0], pts: [[0, 0], [w * 0.2, 0], [w * 0.21, 0.01], [w * 0.17, 0.03], [w * 0.15, h * 0.3], [w * 0.15, h * 0.56], [0, h * 0.57]] },
+  { s: 'lathe', m: 'shade', p: [0, h * 0.56, 0], sz: d / w, pts: [[w * 0.47, 0], [w * 0.5, h * 0.02], [w * 0.47, h * 0.17], [w * 0.36, h * 0.32], [w * 0.2, h * 0.41], [0.0001, h * 0.44]] }, { s: 'sph', m: 'bulb', p: [0, h * 0.68, 0], d: [0.05, 0.06, 0.05] },
+] : [
   { s: 'lathe', m: 'base', p: [0, 0, 0], pts: [[0, 0], [w * 0.2, 0], [w * 0.27, h * 0.08], [w * 0.29, h * 0.2], [w * 0.2, h * 0.38], [w * 0.07, h * 0.47], [w * 0.06, h * 0.52], [0, h * 0.52]] },
   { s: 'lathe', m: 'shade', p: [0, h * 0.54, 0], sz: d / w, smooth: false, pts: shadePts(w / 2, w * 0.37, h * 0.46) }, { s: 'sph', m: 'bulb', p: [0, h * 0.7, 0], d: [0.06, 0.08, 0.06] },
-];
+]);
 const pendant = (w, d, h, o) => {
   const H = o.style === 'globe' ? w : w * 0.55;
   const P = [cyl('metal', 0, 0, H * 0.95, h, 0.006), cyl('metal', 0, 0, h - 0.02, h, 0.1)];
@@ -848,17 +872,56 @@ function tilePanel(w, d, h, o) {
   }
   return P;
 }
-/** Dried branches in a round vase. */
-function vase(w, d, h) {
-  const [ph, pr] = [h * 0.46, Math.min(w, d) * 0.36];
-  const P = [{ s: 'lathe', m: 'pot', p: [0, 0, 0], pts: [[0, 0], [pr * 0.6, 0], [pr * 0.95, ph * 0.3], [pr, ph * 0.5], [pr * 0.8, ph * 0.78], [pr * 0.42, ph * 0.93], [pr * 0.5, ph], [pr * 0.4, ph], [pr * 0.34, ph * 0.9], [0, ph * 0.88]] }];
-  for (const i of range(13)) {
+/** Cut greenery in a vase: thin twigs that branch, small leaves in pairs and a few blossoms. */
+function vase(w, d, h, o) {
+  const tall = o?.style === 'bottle';
+  const r = (i) => { const v = Math.sin(i * 91.7 + 1.3) * 43758.5; return v - Math.floor(v); };
+  const [ph, pr] = tall ? [h * 0.5, Math.min(w, d) * 0.24] : [h * 0.46, Math.min(w, d) * 0.36];
+  const neck = tall ? pr * 0.4 : pr * 0.42;
+  const P = [{ s: 'lathe', m: 'pot', p: [0, 0, 0], pts: tall
+    ? [[0, 0], [pr * 0.62, 0], [pr * 0.9, ph * 0.12], [pr, ph * 0.32], [pr * 0.86, ph * 0.55], [pr * 0.5, ph * 0.76], [neck, ph * 0.9], [pr * 0.5, ph], [pr * 0.42, ph], [pr * 0.34, ph * 0.9], [0, ph * 0.86]]
+    : [[0, 0], [pr * 0.6, 0], [pr * 0.95, ph * 0.3], [pr, ph * 0.5], [pr * 0.8, ph * 0.78], [pr * 0.42, ph * 0.93], [pr * 0.5, ph], [pr * 0.4, ph], [pr * 0.34, ph * 0.9], [0, ph * 0.88]] }];
+  const size = Math.min(1, (h - ph) / 0.25);
+  const sprig = (root, end, n, seed) => {
+    const bend = [(root[0] + end[0]) / 2 - (end[0] - root[0]) * 0.18, (root[1] + end[1]) / 2 + (end[1] - root[1]) * 0.1, (root[2] + end[2]) / 2 - (end[2] - root[2]) * 0.18];
+    const at = (t) => [0, 1, 2].map((k) => root[k] * (1 - t) ** 2 + 2 * bend[k] * t * (1 - t) + end[k] * t * t);
+    P.push(tube('stem', range(5).map((k) => at(k / 4)), 0.0012));
+    const out = Math.atan2(end[2] - root[2], end[0] - root[0]);
+    for (const j of range(n)) {
+      const t = 0.25 + (0.73 * j) / (n - 1);
+      const q = at(t);
+      for (const side of [-1, 1]) {
+        const a = out + side * (0.9 + r(seed + j * 3) * 0.5) + j * 1.1;
+        const l = (0.026 + r(seed + j * 7 + side) * 0.014) * (1.1 - 0.35 * t) * size;
+        P.push({ s: 'leaf', m: 'leaf', p: q, to: [q[0] + Math.cos(a) * l * 0.86, q[1] + l * (0.25 + 0.5 * r(seed + j)), q[2] + Math.sin(a) * l * 0.86], w: l * 0.46, up: [0, 1, 0], shape: 'oval', arch: 0.08, fold: 0.2, tone: Math.floor(r(seed + j * 11 + side) * 4) });
+      }
+    }
+    return at;
+  };
+  for (const i of range(15)) {
     const a = i < 4 ? (i * Math.PI) / 2 + 0.12 : i * 2.39996; // four reach out to the full width
-    const k = i < 4 ? 1 : 0.3 + 0.6 * (((i * 5) % 9) / 8);
-    const [x, z, y] = [Math.cos(a) * (w / 2 - 0.02) * k, Math.sin(a) * (d / 2 - 0.02) * k, h - 0.02 - (h - ph) * 0.45 * k * k];
-    P.push(tube('stem', [[0, ph * 0.9, 0], [x * 0.35, (ph + y) / 2, z * 0.35], [x, y, z]], 0.0016));
-    for (const j of range(7)) { const t = 0.5 + j * 0.083; const s = j % 2 ? 1 : -1; const at = [x * t * t, ph + (y - ph) * t, z * t * t]; P.push({ s: 'leaf', m: 'leaf', p: at, to: [at[0] + Math.cos(a + s) * 0.022, at[1] + 0.014, at[2] + Math.sin(a + s) * 0.022], w: 0.011, up: [0, 1, 0] }); }
+    const k = i < 4 ? 1 : 0.15 + 0.7 * r(i);
+    const end = [Math.cos(a) * (w / 2 - 0.02) * k, h - 0.015 - (h - ph) * 0.5 * k * k - (i > 4 ? r(i + 30) * 0.05 * size : 0), Math.sin(a) * (d / 2 - 0.02) * k];
+    const at = sprig([Math.cos(a) * neck * 0.4, ph * 0.9, Math.sin(a) * neck * 0.4], end, 8, i * 13);
+    for (const s of [-1, 1]) {
+      const root = at(0.5 + 0.12 * s);
+      const b = a + s * 0.9;
+      const l = (h - ph) * 0.26;
+      const lim = (v, m) => Math.max(-m, Math.min(m, v));
+      sprig(root, [lim(root[0] + Math.cos(b) * l * 0.7, w / 2 - 0.02), Math.min(h - 0.02, root[1] + l * 0.7), lim(root[2] + Math.sin(b) * l * 0.7, d / 2 - 0.02)], 4, i * 29 + s);
+    }
+    if (i % 2) for (const q of range(3)) { const p = at(0.86 + q * 0.06); P.push({ s: 'sph', m: 'bloom', p: [p[0] + (r(i + q) - 0.5) * 0.012, p[1] + 0.006, p[2] + (r(i * 3 + q) - 0.5) * 0.012], d: [0.009 * size, 0.008 * size, 0.009 * size] }); }
   }
+  return P;
+}
+/** Two books lying on each other, and a bowl beside them. */
+function booksAndBowl(w, d, h, o) {
+  const bw = o.bowl === 'yes' ? w * 0.56 : w;
+  const x1 = -w / 2 + bw;
+  const book = (m, a, b, y0, y1, z) => [box(m, a, b, y0, y0 + 0.003, -z, z), box(m, a, b, y1 - 0.003, y1, -z, z), box(m, a, a + 0.003, y0, y1, -z, z), box('paper', a + 0.003, b - 0.003, y0 + 0.003, y1 - 0.003, -z + 0.004, z - 0.004)];
+  const t = o.bowl === 'yes' ? Math.min(0.03, h * 0.36) : h / 2;
+  const P = [...book('book2', -w / 2, x1, 0, t, d / 2), ...book('book1', -w / 2 + bw * 0.07, x1 - bw * 0.05, t, t * 2, d / 2 - 0.014)];
+  if (o.bowl === 'yes') { const r = (w - bw) / 2 - 0.004; P.push({ s: 'lathe', m: 'bowl', p: [w / 2 - r, 0, 0], pts: [[0, 0], [r * 0.45, 0], [r * 0.5, h * 0.08], [r * 0.82, h * 0.42], [r, h * 0.94], [r * 0.97, h], [r * 0.92, h * 0.95], [r * 0.74, h * 0.48], [r * 0.4, h * 0.2], [0, h * 0.17]] }); }
   return P;
 }
 /** Flat shapes in place of the painted picture. */
@@ -931,7 +994,7 @@ const SOFA_OPTS = {
   back: { label: 'Back', values: { cushion: 'Loose cushions', tight: 'Tight', tufted: 'Tufted' } },
   seats: count('Seat cushions', 1, 5), legs: LEGS, pillows: YES('Throw pillows'),
 };
-const sofaSlots = (kind, c, a = '#a8583c') => ({ main: S(kind, c, 'Upholstery'), accent: S('linen', a, 'Pillows'), legs: S('wood', WALNUT, 'Legs') });
+const sofaSlots = (kind, c, a = '#a8583c') => ({ main: S(kind, c, 'Upholstery'), accent: S('linen', a, 'Pillow on the left'), accent2: S('linen', a, 'Pillow on the right'), legs: S('wood', WALNUT, 'Legs') });
 
 /** cat: behaviour group. place: 'wall' | 'centre'. dims in centimetres [w, d, h]. */
 const M = (id, group, name, dims, fn, slots, { cat = 'solid', options = {}, set = {}, place = 'wall', elev = 0, sizes = null } = {}) => ({
@@ -941,7 +1004,7 @@ const M = (id, group, name, dims, fn, slots, { cat = 'solid', options = {}, set 
 const BED_SIZES = { 'Twin (39 × 75 in)': [107, 203], 'Full (54 × 75 in)': [145, 203], 'Queen (60 × 80 in)': [160, 215], 'King (76 × 80 in)': [201, 215], '140 × 200 cm': [148, 212], '160 × 200 cm': [168, 212], '180 × 200 cm': [188, 212] };
 const TV_SIZES = Object.fromEntries([43, 50, 55, 65, 75, 85].map((i) => [`${i} in screen`, [+(i * 2.54 * 0.8716 + 1).toFixed(1), null, +(i * 2.54 * 0.4903 + 1.5).toFixed(1)]]));
 
-const FIRE = (color) => ({ main: S('painted', color, 'Mantel'), hearth: S('marble', '#e9e7e3', 'Hearth'), frame: S('metal', '#1d1e20', 'Surround'), dark: S('plastic', '#0e0f10', 'Vents'), logs: S('bark', '#5a4334', 'Logs'), flame: S('light', '#ff9a3c', 'Flames'), glass: S('glass', '#20242a', 'Glass') });
+const FIRE = (color) => ({ main: S('painted', color, 'Mantel'), hearth: S('marble', '#e9e7e3', 'Hearth'), frame: S('metal', '#1d1e20', 'Surround'), dark: S('plastic', '#0e0f10', 'Vents'), logs: S('bark', '#3d2e25', 'Logs'), flame: S('fire', '#ff9a3c', 'Flames'), ember: S('ember', '#ff7a2c', 'Coals'), lining: S('lining', '#a08c72', 'Inside'), glass: S('glass', '#20242a', 'Glass') });
 
 export const CATALOG = [
   M('sofa', 'Sofas', 'Track-arm sofa', [218, 94, 84], sofa, sofaSlots('linen', '#b7ada0'), { options: SOFA_OPTS, set: { arms: 'track', back: 'cushion', seats: '3', legs: 'tapered', pillows: 'yes' } }),
@@ -1042,7 +1105,7 @@ export const CATALOG = [
   M('speaker', 'Lights and screens', 'Floor speaker', [22, 30, 100], fx.speaker, { main: S('wood', WALNUT, 'Cabinet'), dark: S('plastic', '#17181a', 'Drivers'), metal: S('metal', '#8f9395', 'Rings') }),
   M('floor-lamp', 'Lights and screens', 'Floor lamp', [42, 42, 155], floorLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), metal: S('metal', BRASS, 'Metal'), base: S('marble', '#efece7', 'Base'), legs: S('wood', OAK, 'Legs') }, { options: { style: { label: 'Style', values: { classic: 'Classic', tripod: 'Tripod', arc: 'Arc' } } }, set: { style: 'classic' } }),
   M('arc-lamp', 'Lights and screens', 'Arc lamp', [150, 34, 200], floorLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), metal: S('metal', BRASS, 'Metal'), base: S('marble', '#efece7', 'Base'), legs: S('wood', OAK, 'Legs') }, { set: { style: 'arc' } }),
-  M('table-lamp', 'Lights and screens', 'Table lamp', [34, 34, 52], tableLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), base: S('ceramic', '#8d9a8f', 'Base') }, { cat: 'small', elev: 55 }),
+  M('table-lamp', 'Lights and screens', 'Table lamp', [34, 34, 52], tableLamp, { shade: S('light', '#f6e9cf', 'Shade'), bulb: S('light', '#ffe2b0', 'Bulb'), base: S('ceramic', '#8d9a8f', 'Base') }, { cat: 'small', elev: 55, options: { style: { label: 'Style', values: { shade: 'Fabric shade', dome: 'Mushroom' } } }, set: { style: 'shade' } }),
   M('wall-sconce', 'Lights and screens', 'Wall light, up and down', [20, 9, 11], sconce, { metal: S('metal', BLACK, 'Body'), bulb: S('light', '#ffe9c8', 'Light') }, { cat: 'wall', elev: 165 }),
   M('pendant', 'Lights and screens', 'Pendant light', [50, 50, 90], pendant, { shade: S('rattan', '#c9a670', 'Shade'), bulb: S('light', '#fff0d2', 'Bulb'), metal: S('metal', BLACK, 'Cord') }, { cat: 'ceiling', place: 'centre', options: { style: { label: 'Style', values: { woven: 'Woven', dome: 'Dome', globe: 'Globe', sputnik: 'Rods with bulbs' } } }, set: { style: 'woven' } }),
 
@@ -1051,11 +1114,12 @@ export const CATALOG = [
   M('stairs', 'Stairs', 'Staircase', [95, 390, 310], stairs, { tread: S('wood', OAK, 'Steps'), riser: S('painted', WHITE, 'Risers'), post: S('metal', BLACK, 'Balusters'), rail: S('wood', OAK, 'Handrail'), under: S('painted', WHITE, 'Underneath') }, { cat: 'stairs', options: { shape: { label: 'Shape', values: { straight: 'Straight', l: 'Quarter turn', u: 'Half turn' } }, under: { label: 'Underneath', values: { open: 'Open steps', closed: 'Boarded slope' } }, corner: { label: 'In the corner', values: { flat: 'Landing', winder: 'Wedge steps' } }, turn: { label: 'Turns to the', values: { left: 'Left', right: 'Right' } }, rail: { label: 'Handrail', values: { left: 'Left side', right: 'Right side', both: 'Both sides', wall: 'On the wall', none: 'None' } } }, set: { shape: 'straight', turn: 'left', rail: 'left' } }),
 
   M('rug', 'Decor', 'Area rug', [240, 170, 1.2], rug, { main: S('rug', '#cfc3ae', 'Pile'), border: S('rug', '#8a7a66', 'Border') }, { cat: 'rug', place: 'centre', options: { border: YES('Border'), shape: { label: 'Shape', values: { rect: 'Rectangle', round: 'Round' } } }, set: { border: 'yes', shape: 'rect' } }),
-  M('plant', 'Decor', 'Potted plant', [75, 75, 160], plant, { leaf: S('leaf', '#4c6b41', 'Leaves'), stem: S('foliage', '#6f8a4c', 'Leaf stalks'), trunk: S('bark', '#7a6248', 'Stem'), pot: S('ceramic', '#d8d2c6', 'Pot'), soil: S('soil', '#4a392c', 'Soil') }, { options: { kind: { label: 'Plant', values: PLANTS } }, set: { kind: 'fiddle' } }),
+  M('plant', 'Decor', 'Potted plant', [75, 75, 160], plant, { leaf: S('leaf', '#4c6b41', 'Leaves'), stem: S('foliage', '#6f8a4c', 'Leaf stalks'), trunk: S('bark', '#7a6248', 'Stem'), pot: S('ceramic', '#d8d2c6', 'Pot'), basket: S('rattan', '#b08d5c', 'Basket'), soil: S('soil', '#4a392c', 'Soil') }, { options: { kind: { label: 'Plant', values: PLANTS }, pot: { label: 'Pot', values: POTS } }, set: { kind: 'fiddle', pot: 'straight' } }),
   M('mirror', 'Decor', 'Mirror', [70, 3, 170], mirrorPiece, { frame: S('metal', BLACK, 'Frame'), mirror: S('mirror', '#e8edf0', 'Mirror') }, { cat: 'wall', elev: 5, options: { shape: { label: 'Shape', values: { arch: 'Arched', rect: 'Rectangle', round: 'Round' } } }, set: { shape: 'arch' } }),
   M('picture', 'Decor', 'Framed art', [70, 3, 100], picture, { frame: S('wood', OAK, 'Frame'), mount: S('painted', '#faf8f3', 'Mount'), art: S('art', '#c46a4a', 'Art'), paper: S('painted', '#efe7d9', 'Paper'), tone1: S('painted', '#8c8a64', 'First shape'), tone2: S('painted', '#c9a06c', 'Second shape'), tone3: S('painted', '#a9683f', 'Third shape') }, { cat: 'wall', elev: 110, options: { design: { label: 'Design', values: { sun: 'Sun and sea', shapes: 'Soft shapes', hills: 'Hills', arches: 'Half rounds' } } }, set: { design: 'sun' } }),
   M('tile-panel', 'Decor', 'Tiled wall panel', [120, 1.2, 50], tilePanel, { tile1: S('stone', '#4a3d35', 'Tiles'), tile2: S('gloss', '#d9cbb4', 'Second tile'), tile3: S('gloss', '#8c6b4c', 'Third tile'), tile4: S('gloss', '#b9c0bf', 'Fourth tile'), grout: S('painted', '#8f8a82', 'Grout') }, { cat: 'wall', elev: 90, options: { tiles: { label: 'Tiles', values: { mosaic: 'Mixed strips', large: 'Large tiles', slab: 'One slab' } } }, set: { tiles: 'mosaic' } }),
-  M('vase', 'Decor', 'Branches in a vase', [34, 34, 46], vase, { pot: S('ceramic', '#b89c84', 'Vase'), stem: S('bark', '#6d5a3c', 'Stems'), leaf: S('leaf', '#77733f', 'Leaves') }, { cat: 'small', elev: 75 }),
+  M('vase', 'Decor', 'Branches in a vase', [34, 34, 46], vase, { pot: S('ceramic', '#b89c84', 'Vase'), stem: S('bark', '#6d5a3c', 'Stems'), leaf: S('leaf', '#77733f', 'Leaves'), bloom: S('painted', '#e9dfae', 'Blossom') }, { cat: 'small', elev: 75, options: { style: { label: 'Vase', values: { round: 'Round', bottle: 'Tall' } } }, set: { style: 'round' } }),
+  M('books', 'Decor', 'Books and a bowl', [34, 24, 9], booksAndBowl, { book1: S('cotton', '#e6e1d6', 'Top book'), book2: S('cotton', '#a9a79c', 'Lower book'), paper: S('painted', '#f4f1e8', 'Pages'), bowl: S('ceramic', '#8d8679', 'Bowl') }, { cat: 'small', elev: 42, options: { bowl: YES('Bowl') }, set: { bowl: 'yes' } }),
   M('curtains', 'Decor', 'Curtains', [220, 14, 240], curtains, { main: S('linen', '#e8e1d5', 'Fabric'), metal: S('metal', BLACK, 'Rod') }, { cat: 'wall' }),
   M('piano', 'Decor', 'Upright piano', [148, 58, 121], piano, { main: S('gloss', '#17171a', 'Case'), keys: S('gloss', '#f8f6ef', 'White keys'), black: S('gloss', '#121212', 'Black keys'), brass: S('metal', BRASS, 'Pedals') }),
   M('fireplace', 'Decor', 'Fireplace with mantel', [150, 42, 122], fx.fireplace, FIRE('#f4f3ef'), { set: { warmth: 1900 } }),
@@ -1089,6 +1153,7 @@ export function itemSlots(item) {
   const base = item.spec?.slots || MODELS.get(item.model)?.slots || { main: S('painted', item.color || '#8b8378', 'Main') };
   const out = {};
   for (const [k, v] of Object.entries(base)) out[k] = { ...v, ...(item.slots?.[k] || {}) };
+  if (base.accent2 && item.slots?.accent && !item.slots.accent2) out.accent2 = { ...out.accent2, ...item.slots.accent }; // one colour given: both pillows
   return out;
 }
 

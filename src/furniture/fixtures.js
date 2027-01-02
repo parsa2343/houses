@@ -299,8 +299,6 @@ export const speaker = (w, d, h) => [box('main', -w / 2 + 0.015, w / 2 - 0.015, 
 
 // ---------------------------------------------------------------- fireplaces and heat pump
 
-const flame = (x, w, h) => [[-w / 2, 0], [-w * 0.42, h * 0.3], [-w * 0.16, h * 0.55], [-w * 0.05, h], [w * 0.12, h * 0.62], [w * 0.4, h * 0.42], [w / 2, 0]].map(([a, b]) => [x + a, b]);
-
 /** A gas or wood fire behind glass under a mantel. Taller than 1.5 m, the chimney goes on above the mantel. */
 export function fireplace(w, d, h) {
   const [hx, zb, zf, hz] = [w / 2, -d / 2, d / 2 - 0.07, d / 2];
@@ -316,16 +314,32 @@ export function fireplace(w, d, h) {
   return P;
 }
 
-/** The firebox itself, its opening ow to each side, facing +z. */
+/** The firebox itself, its opening ow to each side, facing +z: a lined box with a grate, split logs, coals and flames. */
 function fire(ow, y0, y1, zb, zf) {
   const f = 0.05;
-  const z = Math.max(zb + 0.1, zf - 0.16);
+  const [bx, by] = [ow - f, y0 + 0.02]; // inside half width, floor
+  const z = Math.max(zb + 0.12, zf - 0.17);
+  const high = y1 - 0.14 - by; // from the floor to the top of the glass
+  const r = (i) => { const v = Math.sin(i * 127.1 + 3.7) * 43758.5; return v - Math.floor(v); };
+  const log = (x, y, dz, len, dia, turn, lean) => {
+    const [c, s, t] = [Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180), Math.sin((lean * Math.PI) / 180)];
+    return tube('logs', range(5).map((k) => { const u = (k / 4 - 0.5) * len; return [x + u * c, y + u * t + Math.sin(k * 2.1 + x * 9) * 0.006, z + dz + u * s + Math.cos(k * 1.7) * 0.005]; }), dia / 2);
+  };
+  const L = bx * 2;
   return [
-    box('frame', -ow, ow, y0, y1, zb, zb + 0.02), box('frame', -ow, ow, y0, y0 + 0.02, zb, zf),
+    box('frame', -ow, ow, y0, y1, zb, zb + 0.008), box('lining', -bx, bx, by, y1 - 0.1, zb + 0.008, zb + 0.02), box('frame', -ow, ow, y0, by, zb, zf),
+    box('lining', -bx, -bx + 0.012, by, y1 - 0.1, zb + 0.02, zf - 0.03), box('lining', bx - 0.012, bx, by, y1 - 0.1, zb + 0.02, zf - 0.03),
     box('frame', -ow, -ow + f, y0, y1, zf - 0.02, zf + 0.012, { r: 0.003 }), box('frame', ow - f, ow, y0, y1, zf - 0.02, zf + 0.012, { r: 0.003 }), box('frame', -ow + f, ow - f, y1 - 0.14, y1, zf - 0.02, zf + 0.012, { r: 0.003 }), box('frame', -ow + f, ow - f, y0, y0 + 0.09, zf - 0.02, zf + 0.012, { r: 0.003 }),
     ...range(4).map((i) => box('dark', -ow + f + 0.02, ow - f - 0.02, y1 - 0.12 + i * 0.026, y1 - 0.108 + i * 0.026, zf + 0.012, zf + 0.015)),
-    ...[[-0.1, 0.05, 0.13], [0.12, 0.03, 0.12], [0, 0.09, 0.11]].map(([x, up, len], i) => ({ s: 'cyl', m: 'logs', p: [x * ow * 2, y0 + 0.12 + up, z + (i - 1) * 0.02], d: [0.075, len * ow * 7, 0.075], rot: [0, i * 14 - 14, 84 + i * 6] })),
-    ...[[-0.42, 0.13, 0.2], [-0.2, 0.17, 0.3], [0.02, 0.2, 0.36], [0.25, 0.16, 0.27], [0.45, 0.11, 0.17]].map(([x, fw, fh], i) => ({ s: 'ext', m: 'flame', plane: 'xy', p: [0, y0 + 0.13, z + 0.045 + (i % 2) * 0.012], t: 0.006, smooth: true, pts: flame(x * ow, fw * ow * 2, fh * (y1 - y0 - 0.2) * 1.7) })),
+    ...range(2).map((i) => box('dark', -ow + f + 0.02, ow - f - 0.02, y0 + 0.022 + i * 0.026, y0 + 0.034 + i * 0.026, zf + 0.012, zf + 0.015)),
+    ...range(9).map((i) => box('dark', -L * 0.36 + i * L * 0.09 - 0.005, -L * 0.36 + i * L * 0.09 + 0.005, by + 0.085, by + 0.097, z - 0.075, z + 0.085)),
+    ...[-1, 1].map((q) => box('dark', -L * 0.38, L * 0.38, by + 0.085, by + 0.097, z + q * 0.07 - 0.006, z + q * 0.07 + 0.006)),
+    ...[-1, 1].flatMap((q) => [-1, 1].map((k) => box('dark', q * L * 0.33 - 0.006, q * L * 0.33 + 0.006, by, by + 0.09, z + k * 0.07 - 0.006, z + k * 0.07 + 0.006))),
+    // Coals heaped on the grate and fallen under it
+    ...range(64).map((i) => { const [a, q] = [(r(i) - 0.5) * L * 0.78, r(i + 200)]; const k = 0.022 + r(i + 90) * 0.026; return { s: 'sph', m: 'ember', p: [a, by + (i % 3 ? 0.105 + 0.022 * (1 - Math.abs(a) / (L * 0.4)) * r(i + 41) : 0.012), z + (q - 0.5) * 0.15], d: [k * 1.3, k * 0.8, k] }; }),
+    log(-L * 0.02, by + 0.145, -0.045, L * 0.72, 0.082, 3, 1.5), log(L * 0.03, by + 0.14, 0.045, L * 0.66, 0.07, -5, -2),
+    log(-L * 0.13, by + 0.205, 0.0, L * 0.46, 0.064, 17, 9), log(L * 0.15, by + 0.2, 0.005, L * 0.42, 0.06, -21, -10), log(L * 0.02, by + 0.25, -0.01, L * 0.34, 0.05, 8, 5),
+    ...[[-0.055, 0.86, 0.8, 0.01], [-0.015, 0.78, 0.92, -0.03], [0.022, 0.84, 0.74, 0.02], [0.06, 0.74, 0.56, -0.01]].map(([dz, k, t, x], n) => ({ s: 'sheet', m: 'flame', n, p: [x * L, by + 0.1 + (high - 0.11) * t * 0.5, z + dz], d: [L * k, (high - 0.11) * t, 0.002] })),
     box('glass', -ow + f, ow - f, y0 + 0.09, y1 - 0.14, zf - 0.012, zf - 0.008)];
 }
 
@@ -345,7 +359,7 @@ export function cornerFireplace(w, d, h, o = {}) {
   const inner = body(k);
   const side = [[-hx, -hz], inner[1], inner[2], at(ow, zf), at(ow, zf - 0.34)];
   const other = [[-hx, -hz], at(-ow, zf - 0.34), at(-ow, zf), inner[3], inner[4]];
-  const turn = (p) => { const [x, y, z] = p.p; const [X, Z] = at(x, z); return { ...p, p: [X, y, Z], rot: [p.rot?.[0] || 0, (p.rot?.[1] || 0) + 45, p.rot?.[2] || 0] }; };
+  const turn = (p) => { const [x, y, z] = p.p || [0, 0, 0]; const [X, Z] = at(x, z); return { ...p, p: [X, y, Z], rot: [p.rot?.[0] || 0, (p.rot?.[1] || 0) + 45, p.rot?.[2] || 0] }; };
   const P = [slab('hearth', body(0), 0, 0.02), slab('main', inner, 0.02, y0), slab('main', side, y0, y1), slab('main', other, y0, y1), slab('main', inner, y1, shelf - 0.05), slab('main', body(0.03), shelf - 0.09, shelf - 0.045), slab('main', body(0), shelf - 0.045, shelf, 0.004),
     ...fire(ow, y0, y1, zf - 0.32, zf).map(turn)];
   if (o.surround === 'stone') { const [s, t] = [0.13, Math.min(0.1, shelf - 0.1 - y1)]; P.push(...[box('frame', -ow - s, -ow, 0.02, y1 + t, zf - 0.02, zf + 0.008), box('frame', ow, ow + s, 0.02, y1 + t, zf - 0.02, zf + 0.008), box('frame', -ow, ow, y1, y1 + t, zf - 0.02, zf + 0.008), box('frame', -ow, ow, 0.02, y0, zf - 0.02, zf + 0.008)].map(turn)); }

@@ -26,6 +26,7 @@ import { loadLight, saveLight } from '../platform.js';
 import { ToiletVisit } from './fixtures.js';
 import { fmt, fmtDims } from '../utils/units.js';
 import { pointOnWall } from '../geometry/faces.js';
+import { fireTime } from './fire.js';
 import { buildOutside, hasOutside, isApartment, outsideEvening } from './outside.js';
 import { Reflections, choosePlanes } from './reflections.js';
 import { hangViews } from './viewPictures.js';
@@ -140,6 +141,7 @@ export class Walkthrough3D {
     this.lookTouchMoved = 0;
 
     this.lights = [];
+    this.calm = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.outside = null; // { group, yard, top, ground }
     this.showOutside = false; // seen from the outside in the 3D view
     this.openDoors = new Map(); // door id -> open, kept while storeys change
@@ -226,7 +228,7 @@ export class Walkthrough3D {
     }
     if (this.outside) {
       this.outside.group.position.y = -s.y;
-      this.outside.group.visible = s === this.active && (this.showOutside || (walk && s.index >= this.outside.ground));
+      this.outside.group.visible = s === this.active && (this.showOutside || (walk && this.looksOut && s.index >= this.outside.ground));
       this.outside.panes.forEach((g, i) => { if (g) g.visible = i !== s.index; });
     }
   }
@@ -311,10 +313,11 @@ export class Walkthrough3D {
     const open = walk || this.showOutside;
     outsideEvening(evening);
     this.exterior?.userData.evening(Boolean(evening));
-    this.scene.background = (open && this.sunDir && this.sky(Boolean(evening))) || new THREE.Color(bg);
+    const veiled = walk && !this.looksOut; // only soft light in the windows
+    this.scene.background = veiled ? this.haze(Boolean(evening)) : (open && this.sunDir && this.sky(Boolean(evening))) || new THREE.Color(bg);
     windowGlass.opacity = walk ? 0.05 : evening ? 0.12 : 0.35;
     this.ground.material.color.set(bg);
-    this.ground.visible = !(open && this.skyTex);
+    this.ground.visible = !veiled && !(open && this.skyTex);
     this.reflectRoom(baked && this.shotOf(this.S, this.here), baked ? 0.3 : evening ? 0.12 : walk ? 0.36 : 0.42);
     // Indoors the light comes off the floor as much as from above, which keeps the ceiling bright
     this.hemi.color.set(walk && !evening ? 0xf1f5fb : 0xffffff);
@@ -469,19 +472,21 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   }
 
   /** One small piece of the work on the light of all storeys. */
-  traceStep(now) {
+  traceStep(now, moving = false) {
     const t = this.tracer;
     if (!t.usable || this.baking || !this.storeys.some((s) => s.roomsStale)) return;
-    if (now - this.lastMove < (this.walkMode ? 200 : 600)) return;
+    if (!moving && now - this.lastMove < (this.walkMode ? 200 : 600)) return;
+    if (moving && !this.tracing && (!t.trace || this.storeys.some((s) => s.houseRoot && this.within(s, () => t.stale)))) return; // gathering shapes would be felt in the step
     if (!t.trace) { t.setup(); return; }
     if (this.tracing) {
       const s = this.tracing;
       this.within(s, () => {
         if (!t.job) { this.tracing = null; return; }
-        const size = t.slice(now);
+        let size = t.slice(now);
         if (!size) return;
+        if (moving) size = Math.ceil(size * 0.4);
         const done = t.advance(size);
-        t.sent(now);
+        t.sent(now, size);
         if (!done) return;
         const { job, layout } = t;
         this.baking = true;
@@ -496,6 +501,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
           });
         }, () => { this.baking = false; s.roomsStale = false; });
       });
+      if (t.slow && !this.coarse) { this.coarse = true; this.tracing = null; this.each(() => this.relight()); }
       return;
     }
     const todo = this.order.filter((s) => s.roomsStale && s.houseRoot);
@@ -660,7 +666,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       if (isFire(f)) { // in front of its glass
         const [u, v] = f.model === 'fireplace' ? [0, f.depth / 2 + 0.06] : [f.width * 0.11 + 0.05, f.depth * 0.11 + 0.05];
         const [cos, sin] = [Math.cos(f.rotation || 0), Math.sin(f.rotation || 0)];
-        return { x: f.x + u * cos - v * sin, z: f.y + u * sin + v * cos, y: (f.elevation || 0) + 0.55, power: 4, color: lampColor(warmthOf(f)), on: f.options?.on };
+        return { x: f.x + u * cos - v * sin, z: f.y + u * sin + v * cos, y: (f.elevation || 0) + 0.55, power: 4, color: lampColor(warmthOf(f)), on: f.options?.on ?? true };
       }
       const arc = f.model === 'arc-lamp' || f.options?.style === 'arc';
       const dx = arc ? f.width / 2 - 0.16 : 0;
@@ -711,7 +717,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     for (const { obj } of hid) obj.visible = true;
     this.stage(s);
     for (const g of [s.wells.above, s.wells.below]) { g.visible = true; for (const c of g.children) c.visible = true; }
-    if (this.outside) this.outside.group.visible = s.index >= this.outside.ground;
+    if (this.outside) this.outside.group.visible = this.looksOut && s.index >= this.outside.ground;
     const lined = light.shotAt.value.w;
     light.shotAt.value.w = 0;
     scene.environment = this.studio;
@@ -730,6 +736,45 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     [light.roomMix.value, light.beamOn.value, scene.environment, scene.environmentIntensity] = [mix, beams, env, power];
     this.stage(this.active);
     if (s === this.active && room.id === this.here) { this.relit = true; }
+  }
+
+  /** Whether windows show what is outside. */
+  get looksOut() { return this.real.state.settings.outlook !== false; }
+
+  /** What windows show otherwise: plain soft daylight, or the dark of the evening. */
+  haze(evening) {
+    this.hazes ??= {};
+    return this.hazes[evening] ??= (() => {
+      const c = document.createElement('canvas');
+      c.width = 4; c.height = 256;
+      const x = c.getContext('2d');
+      const g = x.createLinearGradient(0, 0, 0, 256);
+      for (const [t, v] of evening ? [[0, '#1a2233'], [0.5, '#2b3447'], [0.56, '#232a38'], [1, '#14181f']] : [[0, '#eaf2f8'], [0.45, '#fbfcfb'], [0.56, '#f4f4ef'], [1, '#dcdeda']]) g.addColorStop(t, v);
+      x.fillStyle = g; x.fillRect(0, 0, 4, 256);
+      const t = new THREE.CanvasTexture(c);
+      t.mapping = THREE.EquirectangularReflectionMapping;
+      t.colorSpace = THREE.SRGBColorSpace;
+      return t;
+    })();
+  }
+
+  /** Whether a fire in sight is due its next picture. Fires move while all else stands still. */
+  fireDue(now) {
+    const gap = now - (this.fireLook || now);
+    this.fireLook = now;
+    if (gap > 0 && gap < 300) this.beat = (this.beat || 16) + (gap - (this.beat || 16)) * 0.08;
+    // While the light is still being worked out the card has better things to do
+    const wait = this.lightsReady ? Math.max(42, Math.min(220, (this.beat || 16) * 2.6)) : 260;
+    if (now - (this.fireAt || 0) < wait || this.calm.matches || document.hidden) return false;
+    const seen = this.store.state.furniture.some((f) => {
+      if (!isFire(f) || f.options?.on === false || !this.furnitureObjects.get(f.id)?.obj.visible) return false;
+      const at = new THREE.Vector3(f.x, (f.elevation || 0) + 0.5, f.y);
+      if (at.distanceTo(this.camera.position) > (this.walkMode ? 8 : 16)) return false;
+      const p = at.project(this.camera);
+      return p.z < 1 && Math.abs(p.x) < 1.25 && Math.abs(p.y) < 1.4;
+    });
+    if (seen) this.fireAt = now;
+    return seen;
   }
 
   /** The painted sky, made once per sun direction and time of day. */
@@ -1170,7 +1215,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** What a storey is built from: when this is the same, it stands as it is. */
   keysOf(floors) {
-    const { units, evening, pixelsPerMeter, outside, look, saved, kind, floor, views, shots, cover, scenery, from, ...set } = this.real.state.settings;
+    const { units, evening, pixelsPerMeter, outside, outlook, look, saved, kind, floor, views, shots, cover, scenery, from, ...set } = this.real.state.settings;
     if (hasOutside(this.real.state)) set.front = look?.doorColor || 'plain'; // the front door is part of the storey
     const { thumbs, ...photos } = this.real.state.roomPhotos;
     const steps = (l) => stairsOf(l).map((f) => [f.x, f.y, f.width, f.depth, f.height, f.rotation, f.options, f.slots]);
@@ -1312,17 +1357,17 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   }
 
   /** The garden, while the storey in view opens onto it. */
-  get yard() { return (this.active.index === this.outside?.ground && this.S === this.active && this.outside.yard) || null; }
+  get yard() { return (this.looksOut && this.active.index === this.outside?.ground && this.S === this.active && this.outside.yard) || null; }
 
   /** The height you stand at away from the stairs: 0 indoors and on a balcony, less in the garden of a raised house. Null where nobody can stand. */
   footing(x, z) {
     if (isIndoors(this.rooms, x, z)) return 0;
-    for (const d of this.outside?.decks[this.S.index] || []) { const h = d.at(x, z); if (h !== null) return h; }
+    for (const d of (this.looksOut && this.outside?.decks[this.S.index]) || []) { const h = d.at(x, z); if (h !== null) return h; }
     return this.yard?.contains(x, z) ? this.yard.height(x, z) : null;
   }
 
   /** An outer door that has nothing to stand on behind it. */
-  leadsNowhere(d) { return d.entrance && !this.yard && !this.outside?.decks[this.S.index]?.some((q) => q.id === d.id); }
+  leadsNowhere(d) { return d.entrance && !this.yard && !(this.looksOut && this.outside?.decks[this.S.index]?.some((q) => q.id === d.id)); }
 
   /** Looks at the house from outside: in the 3D view all of it with its roof, walking from the garden. */
   setOutside(on) {
@@ -1455,7 +1500,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
     const lid = (walk || this.showOutside) && this.real.state.settings.showCeiling;
     for (const s of this.storeys) if (s.ceilingGroup) s.ceilingGroup.visible = lid;
     this.S.wellBelow = !this.showOutside && (walk || !room || this.stairsDown.some((s) => pointInPolygon(s.x, s.y, room.outer)));
-    if (this.exterior) this.exterior.visible = walk;
+    if (this.exterior) this.exterior.visible = walk && this.looksOut;
     this.cullRooms();
     if (walk) for (const { s } of this.sight) this.within(s, () => { for (const m of this.houseRoot.getObjectByName('Floor').children) m.visible = true; });
     this.stage(this.active);
@@ -1732,12 +1777,13 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
       this.measurePace(now);
       this.lastMove = now;
       this.renderNow(false);
+      if (this.walkMode && !this.lightsReady) this.traceStep(now, true);
     } else {
       this.pace.last = 0;
       if (this.relit) { this.relit = false; this.applyDaylight(false); this.dirty = false; this.renderNow(true); return; }
       if (!this.settled && !this.held && !this.drag && now - this.lastMove > 220) this.renderNow(true);
       else if (this.overlayDirty) this.drawOverlay();
-      else if (this.settled) { if (!this.baking && !this.tracing && now - this.lastMove > 300 && this.reflect()) return; this.traceStep(now); this.reportLight(now); }
+      else if (this.settled) { if (this.fireDue(now)) this.renderNow(true); if (!this.baking && !this.tracing && now - this.lastMove > 300 && this.reflect()) return; this.traceStep(now); this.reportLight(now); }
     }
   }
 
@@ -1766,6 +1812,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
 
   /** Moving frames are drawn directly; the still picture that follows adds contact shadows at full density. */
   renderNow(still = false) {
+    fireTime.value = (performance.now() / 1000) % 3600;
     this.dirty = false;
     this.settled = still;
     if (this.store.state.cameraMode3D === 'orbit') this.updateCutaway();
@@ -2208,7 +2255,7 @@ const near = (l) => Math.hypot(l.x - this.camera.position.x, l.z - this.camera.p
   canSwing(id) { const d = this.doorControllers.find((q) => q.id === id); return Boolean(d) && d.style !== 'passage' && !this.leadsNowhere(d); }
 
   /** Whether a door leads outside, and whether that is the garden. */
-  leadsOut(id) { const d = this.doorControllers.find((q) => q.id === id); return d?.entrance && this.outside ? (this.S.index === this.outside.ground && !isApartment(this.real.state) ? 'garden' : this.S.index >= this.outside.ground ? 'above' : null) : null; }
+  leadsOut(id) { const d = this.doorControllers.find((q) => q.id === id); return d?.entrance && this.outside && this.looksOut ? (this.S.index === this.outside.ground && !isApartment(this.real.state) ? 'garden' : this.S.index >= this.outside.ground ? 'above' : null) : null; }
   isDoorOpen(id) { return Boolean(this.doorControllers.find((q) => q.id === id)?.isOpen); }
   swingAll(open) { for (const d of this.doorControllers) if (d.isOpen !== open) this.toggleDoor(d); }
 

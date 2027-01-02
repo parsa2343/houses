@@ -110,12 +110,16 @@ export function buildFurniture(item, onReady) {
   for (const [slot, geo] of geometryFor(item)) {
     const s = { ...(slots[slot] || { kind: 'painted', color: '#b8b0a4' }) };
     if (s.kind === 'light' && isLamp(item)) { s.warmth = warmthOf(item); s.on = item.options?.on; }
+    if (item.options?.on === false && ['fire', 'ember', 'lining'].includes(s.kind)) { // the fire is out
+      if (s.kind === 'fire') continue;
+      Object.assign(s, s.kind === 'ember' ? { kind: 'bark', color: '#2b2725' } : { kind: 'stone' });
+    }
     if (s.picture && !item.slots?.[slot]) s.image = pictureOf(s.picture); // a colour of your own replaces the picture
     const mat = slotMaterial(item.textureUrl && slot === Object.keys(slots)[0] ? { ...s, image: item.textureUrl } : s);
     const mesh = new THREE.Mesh(mat.userData.fitUV ? fitUV(geo, mat.userData.weave) : geo, mat);
     mesh.name = slot;
     mesh.userData.sharedGeo = true;
-    mesh.castShadow = s.kind !== 'glass' && !(item.category === 'rug') && s.kind !== 'light';
+    mesh.castShadow = !['glass', 'fire', 'ember'].includes(s.kind) && !(item.category === 'rug') && s.kind !== 'light';
     mesh.receiveShadow = true;
     root.add(mesh);
   }

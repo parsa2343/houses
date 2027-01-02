@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { lampColor } from '../furniture/warmth.js';
 import { canPaint, paintSurface } from './shaderPaint.js';
 import { quality } from '../utils/quality.js';
+import { fireMaterial } from './fire.js';
 
 const SIZE = 512;
 const textures = new Map();
@@ -145,7 +146,7 @@ function paint(kind) {
 const META = {
   wood: [1.1, 0.4], linen: [0.32, 1.6], cotton: [0.2, 0.7], rug: [0.6, 4], boucle: [0.3, 3.5], velvet: [0.35, 0.5], leather: [0.32, 0.8],
   marble: [1.4, 0], stone: [0.7, 0.3], concrete: [2.4, 0.5], flake: [1.1, 0.3], rattan: [0.12, 1.6], metal: [0.5, 0], plaster: [1.2, 0.3], foliage: [0.12, 0], leaf: [1, 0], soil: [0.22, 0], bark: [0.3, 0], fine: [0.5, 0],
-  planks: [2.56, 0.8], strip: [2.56, 0.8], herringbone: [1.6, 0.8], tile: [1.2, 1.2], brick: [0.88, 4],
+  planks: [2.56, 0.8], strip: [2.56, 0.8], slabs: [2.4, 0.5], herringbone: [1.6, 0.8], tile: [1.2, 1.2], brick: [0.88, 4],
 };
 
 function tex(kind) {
@@ -177,7 +178,7 @@ function hideRepeat(m, kind) {
   if (LOOSE.has(kind)) m.defines.TILE_FREE = 1;
   else if (kind === 'planks') m.defines.TILE_ROWS = 16;
   else if (kind === 'strip') m.defines.TILE_ROWS = 32;
-  else if (kind === 'tile') m.defines.TILE_CELLS = 2;
+  else if (kind === 'tile' || kind === 'slabs') m.defines.TILE_CELLS = 2;
   return m;
 }
 
@@ -192,24 +193,25 @@ function wrapped(canvas, m, srgb, sharp = 1) {
   return t;
 }
 
-const SHINY = new Set(['planks', 'strip', 'herringbone', 'tile', 'marble', 'concrete', 'flake', 'wood', 'leather', 'leaf', 'metal', 'fine', 'rattan']);
+const SHINY = new Set(['planks', 'strip', 'herringbone', 'tile', 'slabs', 'marble', 'concrete', 'flake', 'wood', 'leather', 'leaf', 'metal', 'fine', 'rattan']);
 
 /** Large surfaces: fine colour, relief and gloss maps painted on the graphics card. */
 function detailed(kind) {
   if (!canPaint(kind)) return null;
   const m = META[kind][0];
   const small = quality.smallTextures ? 2 : 1;
-  const size = (['planks', 'strip', 'herringbone', 'wood', 'leaf'].includes(kind) ? 2048 : ['soil', 'bark', 'fine'].includes(kind) ? 512 : 1024) / small;
+  const size = (['planks', 'strip', 'herringbone', 'wood', 'leaf', 'slabs'].includes(kind) ? 2048 : ['soil', 'bark', 'fine'].includes(kind) ? 512 : 1024) / small;
   const map = paintSurface(kind, 'map', size, m);
   if (!map) return null;
   return {
-    map: kind === 'plaster' || kind === 'fine' ? null : wrapped(map, m, true, kind === 'planks' || kind === 'strip' || kind === 'herringbone' || kind === 'tile' ? 4 : 2), // plaster is all relief
+    map: kind === 'plaster' || kind === 'fine' ? null : wrapped(map, m, true, kind === 'planks' || kind === 'strip' || kind === 'herringbone' || kind === 'tile' || kind === 'slabs' ? 8 : 2), // plaster is all relief
     normalMap: kind === 'marble' ? null : wrapped(paintSurface(kind, 'normal', size, m), m),
     roughnessMap: SHINY.has(kind) ? wrapped(paintSurface(kind, 'rough', size / 2, m), m) : null,
   };
 }
 
 function drawn(kind) {
+  if (kind === 'slabs') return drawn('marble');
   if (kind === 'leaf' || kind === 'soil' || kind === 'bark' || kind === 'fine') return null;
   const { c, b } = paint(kind);
   const [m, bump] = META[kind];
@@ -279,7 +281,7 @@ export function slotMaterial(slot) {
     case 'wood': m = std(surface(kind, { roughness: 0.53 })); break;
     case 'painted': m = std(surface('fine', { roughness: 0.55 })); break;
     case 'gloss': m = phys({ ...surface('fine', { roughness: 0.18 }), normalMap: null, clearcoat: 0.7, clearcoatRoughness: 0.08 }); break;
-    case 'metal': m = std(surface(kind, { roughness: 0.3, metalness: 0.92 })); break;
+    case 'metal': m = std(surface(kind, { roughness: 0.34, metalness: 0.62 })); break;
     case 'plastic': m = std(surface('fine', { roughness: 0.42 })); break;
     case 'marble': m = phys(surface(kind, { roughness: 0.2, clearcoat: 0.4, clearcoatRoughness: 0.1 })); break;
     case 'stone': m = std(surface(kind, { roughness: 0.6 })); break;
@@ -292,6 +294,8 @@ export function slotMaterial(slot) {
     case 'soil': m = std(surface(kind, { roughness: 1 })); break;
     case 'bark': m = std(surface(kind, { roughness: 0.9 })); break;
     case 'light': m = std({ roughness: 0.8, emissive: col, emissiveIntensity: 0.35, side: THREE.DoubleSide }); m.userData.lamp = true; m.userData.on = slot.on; if (slot.warmth) m.emissive.setRGB(...lampColor(slot.warmth)); break;
+    case 'fire': case 'ember': m = fireMaterial(kind); break;
+    case 'lining': m = std(surface('plaster', { roughness: 0.95, emissive: new THREE.Color('#ff6a1c'), emissiveIntensity: 0.10 })); break;
     case 'screen': m = phys({ roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.04 }); break;
     case 'art': m = std({ color: 0xffffff, roughness: 0.9 }); if (typeof document !== 'undefined') m.map = image ? imageTexture(image) : abstractArt(color); m.userData.fitUV = true; break;
     default: m = std({ roughness: 0.7 });
@@ -317,14 +321,14 @@ export function setLampLevel(evening) {
 
 export const FLOORS = {
   oak: { label: 'Oak planks', kind: 'planks', color: '#cda57a', roughness: 0.6 },
-  strip: { label: 'Narrow wood strips', kind: 'strip', color: '#d3a878', roughness: 0.42 },
+  strip: { label: 'Narrow wood strips', kind: 'strip', color: '#d3a878', roughness: 0.38 },
   walnut: { label: 'Walnut planks', kind: 'planks', color: '#7d583f', roughness: 0.55 },
   ash: { label: 'Pale ash planks', kind: 'planks', color: '#e3d2b8', roughness: 0.62 },
   herringbone: { label: 'Oak herringbone', kind: 'herringbone', color: '#c49b6d', roughness: 0.55 },
   tile: { label: 'Stone tile, 60 cm', kind: 'tile', color: '#dedad2', roughness: 0.35 },
   concrete: { label: 'Polished concrete', kind: 'concrete', color: '#b9b7b1', roughness: 0.4 },
   flake: { label: 'Speckled garage floor', kind: 'flake', color: '#c9c6be', roughness: 0.45 },
-  marble: { label: 'Marble', kind: 'marble', color: '#f0eeea', roughness: 0.2 },
+  marble: { label: 'Marble tile, 60 × 120 cm', kind: 'slabs', color: '#f0eeea', roughness: 0.2 },
   carpet: { label: 'Carpet', kind: 'rug', color: '#cfc7ba', roughness: 1 },
 };
 

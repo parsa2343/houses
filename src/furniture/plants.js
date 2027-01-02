@@ -37,32 +37,84 @@ const GROW = {
     });
     return P;
   },
+  /** An open crown: a few limbs leave the trunk steeply and fork into twigs, each with slim leaves in pairs. */
   olive(h, ph, r) {
     const P = [];
     const k = h / 1.6;
-    const trunk = [[0, ph * 0.8, 0], [0.025 * k, h * 0.34, 0.01], [-0.01, h * 0.5, 0.015], [0.01, h * 0.7, 0]];
-    P.push(tube('trunk', trunk, 0.014 * k));
-    for (const i of range(20)) {
-      const a = i * TURN;
-      const v = i / 19;
-      const from = along(trunk, 0.72 + 0.28 * v);
-      const reach = (0.27 + 0.09 * Math.sin(Math.PI * v)) * k;
-      const e = -0.3 + v * 1.75;
-      const end = move(from, [Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)], reach);
-      const pts = [from, move(mixP(from, end, 0.55), [0, 1, 0], 0.03 * k), end];
-      P.push(tube('trunk', pts, 0.0042 * k));
-      for (const j of range(5)) {
-        const root = along(pts, 0.3 + j * 0.16);
-        const b = a + (j % 2 ? 1 : -1) * 0.95 + (r() - 0.5) * 0.6;
-        const f = e + (r() - 0.35) * 0.8;
-        const twig = j === 4 ? [root, move(end, [Math.cos(a), 0.4, Math.sin(a)], 0.06 * k)] : [root, move(root, [Math.cos(b) * Math.cos(f), Math.sin(f), Math.sin(b) * Math.cos(f)], (0.12 + r() * 0.07) * k)];
-        P.push(tube('trunk', twig, 0.0018 * k));
-        const face = Math.atan2(twig[1][2] - twig[0][2], twig[1][0] - twig[0][0]);
-        for (const q of range(7)) for (const side of [-1, 1]) {
-          const len = (0.05 + r() * 0.022) * k;
-          P.push(leafAt(along(twig, 0.12 + q * 0.14), face + side * (0.75 + r() * 0.4), 0.15 + r() * 0.7, len, len * 0.27, { shape: 'lance', arch: 0.05, fold: 0.15, tone: Math.floor(r() * 4) }));
-        }
+    const grow = (from, a, e, len, rad, steps = 5, lift = 0.25) => {
+      const pts = [from];
+      for (const i of range(steps)) {
+        const q = pts.at(-1);
+        const b = a + (r() - 0.5) * 0.5;
+        const f = Math.min(1.45, e + (lift * i) / steps + (r() - 0.5) * 0.22);
+        pts.push(move(q, [Math.cos(b) * Math.cos(f), Math.sin(f), Math.sin(b) * Math.cos(f)], len / steps));
       }
+      P.push(tube('trunk', pts, rad));
+      return pts;
+    };
+    const leaves = (pts, n, big) => {
+      const face = Math.atan2(pts.at(-1)[2] - pts[0][2], pts.at(-1)[0] - pts[0][0]);
+      for (const q of range(n)) for (const side of [-1, 1]) {
+        const t = 0.1 + (0.88 * q) / (n - 1);
+        const len = (0.042 + r() * 0.024) * k * big * (1.1 - 0.3 * t);
+        P.push(leafAt(along(pts, t), face + side * (0.55 + r() * 0.55) + (q % 2) * 0.5, 0.1 + r() * 0.95, len, len * 0.23, { shape: 'lance', arch: 0.03 + r() * 0.06, fold: 0.16, tone: Math.floor(r() * 4) }));
+      }
+    };
+    const trunk = [[0, ph * 0.8, 0], [0.014 * k, h * 0.28, 0.006], [-0.008 * k, h * 0.42, 0.01], [0.006 * k, h * 0.56, 0], [0.0, h * 0.68, 0.008]];
+    P.push(tube('trunk', trunk, 0.0115 * k));
+    for (const i of range(9)) {
+      const v = i / 8;
+      const a = i * TURN + 0.4;
+      const limb = grow(along(trunk, 0.52 + 0.47 * v), a, 0.5 + v * 0.55, (0.42 - 0.14 * v) * k, 0.0052 * k, 6);
+      for (const j of range(7)) {
+        const root = along(limb, 0.22 + j * 0.12);
+        const twig = grow(root, a + (j % 2 ? 1 : -1) * (0.5 + r() * 0.7), 0.25 + r() * 0.75, (0.13 + r() * 0.1) * k, 0.0016 * k, 3, 0.3);
+        leaves(twig, 7, 1);
+      }
+      leaves(limb.slice(-3), 6, 1);
+    }
+    return P;
+  },
+  /** A young fig or rubber-like tree: upright stems, glossy oval leaves set closely all the way up. */
+  ficus(h, ph, r) {
+    const P = [];
+    const k = h / 1.5;
+    const trunk = [[0, ph * 0.8, 0], [-0.012 * k, h * 0.3, 0.008], [0.01 * k, h * 0.45, 0], [0, h * 0.97, 0.006]];
+    P.push(tube('trunk', trunk, 0.0095 * k));
+    const dress = (pts, n, from, big) => {
+      for (const i of range(n)) {
+        const t = from + ((0.99 - from) * i) / (n - 1);
+        const a = i * TURN + r() * 0.5;
+        const at = along(pts, t);
+        const e = 0.15 + 0.9 * t + (r() - 0.5) * 0.4;
+        const base = move(at, [Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)], 0.012 * k);
+        const len = (0.088 + r() * 0.03) * k * big * (1.1 - 0.35 * t);
+        P.push(tube('stem', [at, base], 0.0013 * k), leafAt(base, a, e, len, len * (0.44 + r() * 0.08), { shape: 'oval', arch: 0.09 + r() * 0.08, fold: 0.24, tone: t > 0.9 ? 2 : Math.floor(r() * 3.3) }));
+      }
+    };
+    dress(trunk, 24, 0.66, 1);
+    for (const i of range(13)) {
+      const v = i / 12;
+      const a = i * TURN;
+      const from = along(trunk, 0.6 + 0.3 * v);
+      const e = 0.35 + 0.75 * v;
+      const len = (0.34 - 0.13 * v) * k;
+      const end = move(from, [Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)], len);
+      const pts = [from, move(mixP(from, end, 0.55), [0, -1, 0], 0.02 * k), end];
+      P.push(tube('trunk', pts, 0.0032 * k));
+      dress(pts, 13, 0.16, 0.95);
+    }
+    return P;
+  },
+  /** A tuft of arching strap leaves, for shelves and tables. */
+  tuft(h, ph, r) {
+    const P = [];
+    for (const i of range(34)) {
+      const v = i / 33;
+      const a = i * TURN + (r() - 0.5) * 0.3;
+      const e = 0.35 + v * 1.1 + (r() - 0.5) * 0.15;
+      const len = (h - ph) * (0.72 + 0.3 * r());
+      P.push(leafAt([Math.cos(a) * 0.012, ph * (0.9 + 0.12 * v), Math.sin(a) * 0.012], a, e, len, 0.012 + len * 0.075, { shape: 'blade', arch: 0.16 - v * 0.1, fold: 0.34, tone: 1 + Math.floor(r() * 2) }));
     }
     return P;
   },
@@ -117,7 +169,8 @@ const GROW = {
   },
 };
 
-export const PLANTS = { fiddle: 'Fiddle leaf', monstera: 'Monstera', palm: 'Palm', olive: 'Olive tree', snake: 'Snake plant' };
+export const PLANTS = { fiddle: 'Fiddle leaf', monstera: 'Monstera', palm: 'Palm', olive: 'Olive tree', ficus: 'Ficus', tuft: 'Tuft of long leaves', snake: 'Snake plant' };
+export const POTS = { straight: 'Straight', round: 'Round', basket: 'Basket' };
 
 /** Stretches the stems and leaves so the plant spans exactly w x d x h, its stem still in the middle of the pot. */
 function fill(P, w, d, h, y0) {
@@ -139,8 +192,14 @@ export function plant(w, d, h, o) {
   const pr = Math.min(0.17, Math.min(w, d) * 0.32);
   const e = Math.min(0.006, pr * 0.05);
   const y = ph * 0.86; // the soil
-  const P = [{ s: 'lathe', m: 'pot', p: [0, 0, 0], smooth: false, pts: [[0, 0], [pr * 0.72 - e, 0], [pr * 0.72, e], [pr * 0.8, ph * 0.3], [pr * 0.9, ph * 0.65], [pr - e * 0.3, ph - e], [pr - e, ph], [pr * 0.94, ph], [pr * 0.93, ph - e], [pr * 0.89, y - 0.01], [0, y - 0.01]] },
+  const wall = o.pot === 'round' ? [[0, 0], [pr * 0.55 - e, 0], [pr * 0.58, e], [pr * 0.9, ph * 0.24], [pr * 1.06, ph * 0.5], [pr * 1.03, ph * 0.74], [pr * 0.93, ph - e * 2], [pr * 0.94, ph], [pr * 0.88, ph], [pr * 0.87, ph - e * 2], [pr * 0.89, y - 0.01], [0, y - 0.01]]
+    : o.pot === 'basket' ? [[0, 0], [pr * 0.84 - e, 0], [pr * 0.86, e], [pr * 1.0, ph * 0.3], [pr * 1.04, ph * 0.6], [pr * 1.0, ph - e * 2], [pr * 0.99, ph], [pr * 0.93, ph], [pr * 0.92, ph - e * 2], [pr * 0.89, y - 0.01], [0, y - 0.01]]
+      : null;
+  const pot = o.pot === 'basket' ? 'basket' : 'pot';
+  const P = [{ s: 'lathe', m: pot, p: [0, 0, 0], smooth: Boolean(wall), pts: wall || [[0, 0], [pr * 0.72 - e, 0], [pr * 0.72, e], [pr * 0.8, ph * 0.3], [pr * 0.9, ph * 0.65], [pr - e * 0.3, ph - e], [pr - e, ph], [pr * 0.94, ph], [pr * 0.93, ph - e], [pr * 0.89, y - 0.01], [0, y - 0.01]] },
     { s: 'lathe', m: 'soil', p: [0, 0, 0], pts: [[pr * 0.91, y - 0.01], [pr * 0.86, y], [pr * 0.6, y + 0.004], [pr * 0.3, y + 0.009], [0, y + 0.011]] }];
+  // Handles of a basket
+  if (o.pot === 'basket') for (const q of [-1, 1]) P.push(tube('basket', range(7).map((i) => { const a = (i / 6) * Math.PI; return [Math.cos(a) * 0.05, ph - 0.004 + Math.sin(a) * 0.035, q * pr * 0.99]; }), 0.005));
   for (const i of range(26)) {
     const q = pr * 0.8 * Math.sqrt(r());
     const s = 0.006 + r() * 0.012;

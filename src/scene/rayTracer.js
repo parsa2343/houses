@@ -17,10 +17,14 @@ import { isIndoors, pointInPolygon } from '../geometry/rooms.js';
 
 // Quick, then clean, then finest (Best quality only); a single lamp needs fewer rays than a sky seen through windows
 const SAMPLES = { base: { map: [28, 256, 1024], probes: [40, 256, 640] }, lamp: { map: [10, 96, 384], probes: [20, 128, 320] } };
+const MARK = 'planwalk-coarse-light';
+const remembered = () => { try { return localStorage.getItem(MARK) === '1'; } catch { return false; } };
+const remember = () => { try { localStorage.setItem(MARK, '1'); } catch { /* found out again next time */ } };
+const SAMPLES_SLOW = { base: { map: [14, 72, 256], probes: [24, 128, 320] }, lamp: { map: [6, 32, 128], probes: [12, 64, 160] } };
 const level = () => (quality.best ? 2 : 1);
 const SECONDS = { base: 10, lamp: 3 }; // most time the clean version of a layer may take
 const MAX_LIGHTS = 16;
-const VERSION = 4; // raise when the tracing changes, so light stored by an older version is not used
+const VERSION = 5; // raise when the tracing changes, so light stored by an older version is not used
 /** What belongs to one storey: each keeps its own shapes, grids and light, and they take turns in the tracer. */
 const OWN = ['shape', 'charts', 'places', 'probes', 'map', 'job', 'shell', 'volume', 'sum', 'stale', 'bvh', 'paint'];
 export const tracerSet = () => ({ ...Object.fromEntries(OWN.map((k) => [k, null])), stale: true });
@@ -211,8 +215,10 @@ export class RayTracer {
   constructor(renderer) {
     this.renderer = renderer;
     this.able = Boolean(renderer.extensions.has('EXT_color_buffer_float'));
-    this.tooSlow = false;
-    this.budget = 4000;
+    this.slow = !quality.best && remembered(); // a modest graphics card: fewer points and rays, but always real light
+    this.budget = 8000;
+    this.frame = 16; // time between two looks at the card
+    this.asked = 0;
     this.spent = this.traced = 0;
     this.stale = true;
     this.ready = false;
@@ -235,9 +241,10 @@ export class RayTracer {
     this.bvh?.dispose?.();
   }
 
-  get usable() { return this.able && (!this.tooSlow || quality.best); }
+  get usable() { return this.able; }
+  get rays() { return this.slow ? SAMPLES_SLOW : SAMPLES; }
   get fine() { return quality.fine; }
-  get points() { return this.fine ? 1.1e6 : 2.6e5; } // most points in the light map
+  get points() { return this.slow ? 1.1e5 : this.fine ? 1.1e6 : 2.6e5; } // most points in the light map
 
   setup() {
     const u = (v) => ({ value: v });
@@ -368,7 +375,7 @@ export class RayTracer {
     if (!list.length) return;
     const W = this.fine ? 2048 : 1024;
     const area = list.reduce((a, c) => a + (c.u1 - c.u0) * (c.v1 - c.v0), 0);
-    let gap = Math.max(this.fine ? 0.02 : 0.04, Math.sqrt(area / this.points), ...list.map((c) => (c.u1 - c.u0) / (W - 2)));
+    let gap = Math.max(this.slow ? 0.05 : this.fine ? 0.02 : 0.04, Math.sqrt(area / this.points), ...list.map((c) => (c.u1 - c.u0) / (W - 2)));
     // Doors go last, so that opening one leaves the places of the walls as they were
     list.sort((a, b) => a.leaf - b.leaf || Math.round(((b.v1 - b.v0) - (a.v1 - a.v0)) * 1e3));
     let H;
@@ -453,7 +460,7 @@ export class RayTracer {
     u.sunTint.value.copy(sun);
     u.sunDir.value.copy(sunDir);
     u.bounce.value.copy(bounce);
-    u.follow.value = this.fine ? 2 : 1;
+    u.follow.value = this.fine && !this.slow ? 2 : 1;
   }
 
   /** Readies a grid of points to trace: where each is, and which way it faces. */
@@ -464,7 +471,7 @@ export class RayTracer {
   }
 
   get layers() { return this.kept.get(this.layout); }
-  get layout() { return `${VERSION} ${this.fine ? 'f' : 'c'} ${this.shape}`; }
+  get layout() { return `${VERSION} ${this.slow ? 's' : this.fine ? 'f' : 'c'} ${this.shape}`; }
 
   /** Lays the points to trace for a new layout, and lets go of the layouts used longest ago. */
   open(rooms, height) {
@@ -509,9 +516,9 @@ export class RayTracer {
     const clean = this.layers.has(layer.name) ? level() : 0;
     const kind = layer.lamp ? 'lamp' : 'base';
     for (const g of [this.map, this.probes]) if (g) g.n = g.row = 0;
-    let samples = SAMPLES[kind].map[clean];
-    if (clean === 1 && this.map && this.spent) samples = Math.min(samples, Math.max(SAMPLES[kind].map[0] + 8, Math.round(((this.traced / this.spent) * SECONDS[kind] * 1000) / (this.map.W * this.map.H))));
-    this.job = { name: layer.name, clean, stages: [...(this.map ? [[this.map, samples]] : []), [this.probes, SAMPLES[kind].probes[clean]]] };
+    let samples = this.rays[kind].map[clean];
+    if (clean === 1 && this.map && this.spent) samples = Math.min(samples, Math.max(this.rays[kind].map[0] + 8, Math.round(((this.traced / this.spent) * SECONDS[kind] * 1000) / (this.map.W * this.map.H))));
+    this.job = { name: layer.name, clean, stages: [...(this.map ? [[this.map, samples]] : []), [this.probes, this.rays[kind].probes[clean]]] };
   }
 
   /** Traces a slice of the layer in hand. True once it is done. */
@@ -615,23 +622,28 @@ export class RayTracer {
    */
   slice(now) {
     const gl = this.renderer.getContext();
+    const since = now - this.asked;
+    this.asked = now;
+    if (since > 0 && since < 400) this.frame += (since - this.frame) * 0.1;
     if (this.fence) {
       if (gl.getSyncParameter(this.fence, gl.SYNC_STATUS) !== gl.SIGNALED && now - this.sentAt < 4000) return 0;
       gl.deleteSync(this.fence);
       this.fence = null;
       const took = now - this.sentAt;
-      this.traced += this.budget;
+      this.traced += this.size || this.budget;
       this.spent += took;
-      if (took < 26) this.budget = Math.min(600000, this.budget * 1.5);
-      else if (took > 45) this.budget = Math.max(1500, this.budget * 0.5);
-      // Under about 60,000 rays' worth a second it would take minutes: leave the simple light in place
-      if (this.spent > 2500 && this.traced / this.spent < 60) this.tooSlow = true;
+      // The card is only looked at once a frame, so a slow frame says nothing about the tracing itself
+      if (took < this.frame * 1.6 + 2) this.budget = Math.min(600000, this.budget * 1.5);
+      else if (took > Math.max(50, this.frame * 2.6)) this.budget = Math.max(5000, this.budget * 0.6);
+      // The fine map would take minutes here: a coarser one still holds every shadow
+      if (!this.slow && !quality.best && this.spent > 4000 && this.traced / this.spent < 260) { this.slow = true; remember(); return 0; }
       if (this.spent > 5000) { this.spent /= 2; this.traced /= 2; }
     }
     return this.usable ? this.budget : 0;
   }
 
-  sent(now) {
+  sent(now, size) {
+    this.size = size;
     const gl = this.renderer.getContext();
     this.fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();

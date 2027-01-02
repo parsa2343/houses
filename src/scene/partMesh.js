@@ -387,6 +387,7 @@ export function partGeometry(p) {
   else if (p.s === 'loft') g = loftGeometry(p);
   else if (p.s === 'pillow') g = pillowGeometry(p.d, p.pinch);
   else if (p.s === 'tub') g = tubGeometry(p);
+  else if (p.s === 'sheet') { g = new THREE.PlaneGeometry(p.d[0], p.d[1]); const { uv } = g.attributes; for (let i = 0; i < 4; i++) uv.setX(i, uv.getX(i) + p.n * 2); } // a sheet of flames; its number rides along in u
   if (!g) return null;
   const m = new THREE.Matrix4();
   if (p.rot) m.makeRotationFromEuler(new THREE.Euler(...p.rot.map((v) => (v * Math.PI) / 180)));
@@ -409,7 +410,7 @@ export function buildPartGeometry(parts, { width, depth, height }) {
     const g = partGeometry(p);
     if (!g) continue;
     n++;
-    if (p.s !== 'leaf') {
+    if (p.s !== 'leaf' && p.s !== 'sheet') {
       // Every part is cut from its own piece of wood or cloth, so no two show the same grain
       const { uv } = g.attributes;
       const [u, v] = [(n * 0.7548) % 1, (n * 0.5698) % 1].map((k) => k * 4);
